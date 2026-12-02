@@ -13,7 +13,7 @@ const ownerNumber = /^\+[1-9][0-9]{7,14}$/;
 const pictureLimit = 6 * 1024 * 1024;
 const framesLimit = 40 * 1024 * 1024;
 const framesPerRequest = 4;
-const requestsAtOnce = 16;
+const requestsAtOnce = 50;
 const fromHome = (path, home) => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 const kindOf = ({ uti, mime, name }) => (/^image\//i.test(mime) || /image|heic|jpeg|png|gif/i.test(uti) || pictureName.test(name) ? "picture"
   : /^video\//i.test(mime) || /movie|video|mpeg-4|quicktime/i.test(uti) || videoName.test(name) ? "video" : null);
