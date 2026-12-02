@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- A text that began with the word Thorbit, or with `/thbt`, `/tbt` or `/tt`, was silently ignored. Those were left over from a private setup where a second program shared the phone number. Every text from the owner is now answered.
 - Permission the owner gave earlier in a conversation was not counted. The judgment now reads the whole conversation in view, treats his earlier texts as his words, and includes a text he sends while the assistant is working.
 - Checking on a running site crawl or audit was refused in scheduled runs, and a scheduled task could not start the work it was set up for, because runs were never offered tools that change things.
 

@@ -40,11 +40,9 @@ test("routes direct owner texts, with or without the old prefix", () => {
   const row = { id: 1, chat_id: 1, sender: owner, is_from_me: false, is_group: false, text: " /EA  rundown " };
   assert.equal(assistantText(row, owner), "rundown");
   assert.equal(assistantText({ ...row, text: "Plain text" }, owner), "Plain text");
-  assert.equal(assistantText({ ...row, text: "An older Reviews text" }, owner, 1), null);
+  assert.equal(assistantText({ ...row, text: "An older text" }, owner, 1), null);
   assert.equal(assistantText(row, owner, 1), "rundown");
-  for (const alias of ["/thbt", "thorbit", "/tbt", "/tt"]) {
-    assert.equal(assistantText({ ...row, text: alias + " status" }, owner), null);
-  }
+  assert.equal(assistantText({ ...row, text: "Thorbit, what is new on my site?" }, owner), "Thorbit, what is new on my site?", "no word at the start of a text is set aside");
   assert.equal(assistantText({ ...row, text: "What is Thorbit?" }, owner), "What is Thorbit?");
   for (const change of [{ sender: "+15551234568" }, { text: " " }, { is_from_me: true },
     { is_group: true }, { type: "edited" }]) {

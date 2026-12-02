@@ -429,7 +429,7 @@ test("malformed watcher frames do not admit rows or prevent a later direct reply
       "[invalid-" + privateMarker, "null", "[]", '{"id":9000}', row(9001, privateMarker, { is_group: "false" }),
       row(9002, privateMarker, { chat_id: Number.MAX_SAFE_INTEGER + 1 }),
       JSON.stringify({ type: "status", id: 9003 }), row(100, privateMarker),
-      row(101, "/thbt " + privateMarker), row(102, privateMarker, { sender: other }),
+      row(102, privateMarker, { sender: other }),
       row(103, privateMarker, { is_group: true }), row(104, privateMarker, { is_from_me: true }),
       row(105, "/ea " + text, { type: "message" }),
     ],

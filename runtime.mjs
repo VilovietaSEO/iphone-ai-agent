@@ -2,5 +2,5 @@ export { requestOpenRouterCompletion as requestImessageCompletion, defaultOpenRo
   from "./adapters/openrouter-client.mjs";
 
 export {
-  directSendArgs, executiveReplyPrefix, executiveTextPrefix, explicitReviewsRoute, imessagePhonePattern,
+  directSendArgs, executiveReplyPrefix, executiveTextPrefix, imessagePhonePattern,
 } from "./imessage/routing.mjs";
