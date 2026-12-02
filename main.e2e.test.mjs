@@ -357,7 +357,7 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
           EA_DATA_DIR: join(home, "data"), IMSG_BIN: binary, EA_OWNER_NUMBER: owner,
           MCP_SCRAPER_API_KEY: scraperKey, IMESSAGE_OPENROUTER_KEY: modelKey, EA_STATE_VAULT: vault,
           EA_TIME_ZONE: zone, EA_DIRECT_AFTER_ROWID: String(directAfter),
-          EA_AUTONOMY: "0", EA_JUDGE: "0", EA_TAPBACK: "0", EA_TRANSCRIPT: "0",
+          EA_AUTONOMY: "0", EA_JUDGE: "0", EA_TAPBACK: "0", EA_TRANSCRIPT: "0", EA_THORBIT: "0",
           ...env,
         },
         stdio: ["ignore", "pipe", "pipe"],

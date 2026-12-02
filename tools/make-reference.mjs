@@ -8,6 +8,7 @@ import { createCredentials } from "../adapters/credentials.mjs";
 import { browserFolders, createFileTools, credentialFolders } from "../adapters/local-files.mjs";
 import { createImageTools } from "../adapters/fal-images.mjs";
 import { createServers, serverTools } from "../adapters/mcp-servers.mjs";
+import { thorbitPresets } from "../adapters/thorbit-servers.mjs";
 import { createTailscale } from "../adapters/tailscale.mjs";
 import { createAssistant } from "../assistant.mjs";
 import { createAutonomy } from "../autonomy.mjs";
@@ -104,7 +105,7 @@ async function assistantParts(catalog, places, without) {
     tailscale: createTailscale({ execute: refuse, home: places.home, env: {} }),
     images: createImageTools({ key: "", credentials, sites, request: refuse }),
     files: without === "files" ? [] : createFileTools({ home: places.home, execute: refuse, protectedFolders: [places.data] }),
-    servers: createServers({ request: refuse, connect: refuse }),
+    servers: createServers({ request: refuse, connect: refuse, presets: without === "thorbit" ? [] : thorbitPresets }),
     cloud: without === "cloud" ? undefined : createCloud({ root: join(places.data, "cloud-drafts"), githubOwner: "owner", vercelScope: "scope", command: refuse, request: refuse }),
     transcript: without === "transcript" ? undefined : { view: async () => ({ messages: [], checkpoint: "" }), search: async () => [] },
     hooks: without === "tapbacks" ? {} : { react: async () => true } };
@@ -134,6 +135,7 @@ const switches = [
   { without: "agents", says: setting => `Needs ${setting("EA_AGENTS", 1)}.` },
   { without: "transcript", says: setting => `Removed by ${setting("EA_TRANSCRIPT", 0)}.` },
   { without: "tapbacks", says: setting => `Needs ${setting("EA_TAPBACK", 1)}.` },
+  { without: "thorbit", says: setting => `Removed by ${setting("EA_THORBIT", 0)}.` },
   { without: "cloud", says: setting => `Needs ${setting("EA_GITHUB_OWNER")} and ${setting("EA_VERCEL_SCOPE")}, plus the publishing credentials file on the Mac.` },
   { without: "scraper", says: () => "Needs the matching action in your MCP Scraper account." },
 ];
@@ -162,7 +164,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
     { id: "finding", title: "Finding MCP Scraper tools", tools: ["search_tools"],
       about: "The one tool that finds and loads every other tool from MCP Scraper and from servers you added." },
     { id: "servers", title: "Other MCP servers", tools: names(serverTools(servers, credentials)),
-      about: "Connecting an MCP server other than MCP Scraper when you give its address, and listing or disconnecting the ones you added." },
+      about: "Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key." },
     { id: "keys", title: "Saved keys and passwords", tools: names(credentials.tools({ run: "conversation" })),
       about: "Saving an API key, a token or a password you text it under a name, listing the names it holds, and forgetting one when you ask." },
     { id: "sites", title: "Sites, artifacts, commands and sign-in", tools: names(sites.tools({ state: freshState(), run: "conversation", ask: async () => false })),

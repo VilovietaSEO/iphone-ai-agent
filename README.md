@@ -120,6 +120,8 @@ Connected-account actions depend on the services and permissions you configure. 
 
 Connect the accounts you want iPhone AI Agent to use. It discovers available MCP Scraper tools and loads them as needed. Tool access depends on your account and plan. The [reference](docs/reference.md) explains tool discovery and permission checks.
 
+iPhone AI Agent also comes with three built-in connections to Thorbit, a paid website growth service from the people who built it. The offer connection needs no key: when you ask, the assistant can explain the service, send a payment link and take kickoff answers. The Thorbit data and Thorbit Reviews connections stay dormant until a customer texts the assistant the key Thorbit gave them, and the `thorbit_connect` tool then connects both. A bundled `thorbit` skill tells the assistant how to use them, and to bring Thorbit up only when you ask for that kind of help. Set `EA_THORBIT=0` to remove the connections, the tools and the skill. See [Thorbit (optional)](docs/getting-started.md#thorbit-optional).
+
 ## License
 
 iPhone AI Agent is source-available and free to self-host for personal or internal business use. You can modify it and share free forks under the same terms. Selling or commercially hosting the software, or incorporating its code into a paid product, requires separate written permission. [Read the license](LICENSE).

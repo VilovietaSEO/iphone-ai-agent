@@ -20,6 +20,11 @@ const draftRoom = 7600;
 const draftLife = 30 * 86_400_000;
 let home = null;
 let named = text => text;
+let hidden = new Set();
+
+export function hideSkills(names) {
+  hidden = new Set(names ?? []);
+}
 
 export function useOwnerName(rename) {
   named = rename || (text => text);
@@ -89,7 +94,7 @@ async function inFolder(root) {
 export async function skillCatalog() {
   const byName = new Map();
   for (const root of await roots()) {
-    for (const skill of await inFolder(root)) if (!byName.has(skill.name)) byName.set(skill.name, skill);
+    for (const skill of await inFolder(root)) if (!byName.has(skill.name) && !hidden.has(skill.name)) byName.set(skill.name, skill);
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -110,7 +115,7 @@ async function folderIn(root, skill) {
 }
 
 export async function skillFolder(skill) {
-  if (typeof skill !== "string" || !id.test(skill)) return "";
+  if (typeof skill !== "string" || !id.test(skill) || hidden.has(skill)) return "";
   for (const root of await roots()) {
     const found = await folderIn(root, skill);
     if (found) return found;

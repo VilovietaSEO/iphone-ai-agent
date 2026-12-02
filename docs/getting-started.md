@@ -178,6 +178,14 @@ Ask "what models can you use?" to see the live list with prices, or text "use th
 
 Choosing a model by text works only when autonomy is on (`EA_AUTONOMY=1`, which the installer sets). The same is true of goals, the work that carries on after a reply, and of saving people and companies to your CRM. With autonomy off, `EA_MODEL` still sets the usual model and a skill's own model line still applies.
 
+## Thorbit (optional)
+
+Thorbit is a paid website growth service from the people who built this assistant. The assistant comes with a connection to it, which you can use, ignore or switch off.
+
+- **Only when you ask.** The assistant can explain what Thorbit includes and costs, send you the payment link and take your kickoff answers by text. It does that when you ask about Thorbit, or ask who could help with your website, search or content, and not otherwise.
+- **Connecting as a customer.** Thorbit gives each customer one key. Text the assistant "connect Thorbit with this key" followed by the key from Thorbit, once. From then on it can read what Thorbit has done for your site, read your Reviews comments, Inbox and progress, and send the team a reply when you ask for one. The key is kept on your Mac, in the assistant's data folder. "Disconnect Thorbit" forgets it.
+- **Switching it off.** Put `EA_THORBIT=0` in your settings file, `~/.config/aa-personal-assistant/env`, and restart the assistant. That removes the Thorbit offer, data and Reviews tools and the Thorbit skill. If you had connected a key, text "disconnect Thorbit" before you switch it off.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.

@@ -10,8 +10,9 @@ import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
 import { ownerNamer } from "./owner-name.mjs";
 import * as prompts from "./prompts.mjs";
-import { skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skills.mjs";
+import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
+import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./jev.mjs";
 import { createLedger, during } from "./ledger.mjs";
 import { createTranscript } from "./transcript.mjs";
@@ -138,6 +139,7 @@ function readRuntimeConfig(env, argv) {
     voiceTranscribes: env.EA_VOICE_TRANSCRIBE !== "0",
     voiceModel: chosenVoiceModel,
     agentsEnabled: env.EA_AGENTS === "1",
+    thorbitEnabled: env.EA_THORBIT !== "0",
     sitePrograms,
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
@@ -298,7 +300,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
-    const servers = createServers({ dir: dataDir, log });
+    if (!config.thorbitEnabled) hideSkills(["thorbit"]);
+    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [] });
     const credentials = createCredentials({ dataDir });
     await credentials.ready();
     withoutSavedValues = credentials.scrub;
