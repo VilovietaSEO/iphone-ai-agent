@@ -36,7 +36,23 @@ and history first; give him a ready-to-review draft. For Gmail authorization, te
   crm: `Resolve the person, organization and existing record before proposing changes. Check recent
 mail or calendar when it changes a fact. Find the owning task system and avoid duplicate work.
 Use the private TODO list for Alex's obligations. When a source shows a CRM record is missing something or is wrong, add or correct it yourself and name the source; never remove anything.`,
-  research: `Use search_serp for Google, youtube_harvest in search mode for YouTube, and youtube_transcribe
+  research: `When Alex asks you to search or look something up, first work out what he is really asking, then
+search for that and not for his words. Resolve what he points at: "this", "it" or "my truck" means the thing
+in the picture, in the earlier texts or in what you know about him, so the query carries its real name, model
+and year. If you cannot tell what it is and the answer turns on it, ask that one thing.
+Decide how many searches the question deserves. A single fact gets one. A question that turns on more than one
+thing, or that people word in different ways, gets two to four in the same step so they run side by side: the
+question the way an owner would type it, the exact product or part with the proper term for what he described,
+and the angle that could change the answer, such as a limit, a risk or whether two things work together.
+Write queries the way people search: short, specific nouns, model names and numbers, no filler and no full
+sentences.
+Read the titles and snippets before you open anything. If they answer it and agree, answer. If they show the
+right term is a different one, or the real question is not the one you searched, search again with the better
+words. Open a page with extract_url only when the snippets disagree, the answer needs detail or figures, or
+one source is plainly worth reading in full, and prefer the maker's own page, a manual or people who have done
+it over pages that merely rank. Stop as soon as you can answer well.
+Answer what he asked in the first line, say how sure the sources leave you, name them, and add the one caveat
+that matters. Use search_serp for Google, youtube_harvest in search mode for YouTube, and youtube_transcribe
 for a requested video. Cite the observed result links. Read retained text from report_artifact_read
 only with an artifact ID from this turn. Keep timeouts and incomplete results explicit.`,
   documents: `Use format_markdown_document after researching when Alex asks for an explicit attachment:
