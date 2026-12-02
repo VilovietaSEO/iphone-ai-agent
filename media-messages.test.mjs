@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ownerRoute } from "./main.mjs";
+import { ownerRoute } from "./messages.mjs";
 import { createMedia, mediaNote } from "./imessage/media-messages.mjs";
 
 const owner = "+15551234567";
@@ -13,7 +13,7 @@ const stranger = "+15557654321";
 const onMac = process.platform === "darwin";
 const noWait = async () => {};
 const onePixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const sample = fileURLToPath(new URL("./imessage/fixtures/five-seconds.mov", import.meta.url));
+const sample = fileURLToPath(new URL("./fixtures/five-seconds.mov", import.meta.url));
 
 async function messagesHome(t) {
   const home = await mkdtemp(join(tmpdir(), "aa-media-test-"));
@@ -138,6 +138,6 @@ test("it looks at a picture and watches a video with the Mac's own programs, and
   assert.deepEqual([fewer.frames, fewer.secondsApart], [2, 2.5], "a cap on frames spreads them over the whole video");
   assert.match((await watch.run({ message: 51, item: 1, question: "What is it?" })).error, /That one is a picture\. Look at it with attachment_view/);
 
-  const broken = createMedia({ owner, database, home, wait: noWait, helper: "/usr/bin/false", source: join(home, "missing.swift") });
+  const broken = createMedia({ owner, database, home, wait: noWait, frameHelper: "/usr/bin/false", frameHelperSource: join(home, "missing.swift") });
   assert.match((await broken.tools({ complete })[1].run({ message: 52, item: 2, question: "What is it?" })).error, /could not be opened on this Mac/);
 });

@@ -19,8 +19,8 @@ const usual = "usual/everyday";
 const design = "design/big-one";
 const fresh = () => ({ version: 1, owner, zone, cursor: 5, tasks: [], history: [] });
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
-const trusting = async kind => ({ asked: "asked", fact: "fact", midturn: "add", announcement: "answer" })[kind] ?? null;
-const refusing = async kind => ({ asked: "not_asked", fact: "fact", midturn: "add", announcement: "answer" })[kind] ?? null;
+const trusting = async kind => ({ go_ahead: "go", fact: "fact", midturn: "add", announcement: "answer" })[kind] ?? null;
+const refusing = async kind => ({ go_ahead: "ask_first", fact: "fact", midturn: "add", announcement: "answer" })[kind] ?? null;
 const refusal = status => Object.assign(new Error(`Assistant model unavailable (HTTP ${status}).`), { status });
 const description = "Design a landing page from a brief: layout, type and colour. Use when Alex asks for a page design.";
 

@@ -48,6 +48,16 @@ export function emptyOwnerMessage(row, owner, directAfter = 0) {
     row.id > directAfter && !row.text.replaceAll("￼", "").trim();
 }
 
+export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, signal } = {}) {
+  const body = assistantText(watchEvent, owner, directAfter);
+  if (body !== null) {
+    return media ? { find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
+  }
+  if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;
+  return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??
+    (media ? await media.find(watchEvent, "", { signal }) : null) };
+}
+
 export const tapbacks =["like", "love", "laugh", "emphasis", "question", "dislike"];
 
 export function macMessages(binary, owner, { intakeSignal, effectSignal } = {}) {

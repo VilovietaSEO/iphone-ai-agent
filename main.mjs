@@ -32,7 +32,7 @@ import { ensureOwnerContext, loadOwnerContext, memoryStore, WorkerStateError, is
 import { defaultOpenRouterModel, openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
 import { modelPattern } from "./model-choice.mjs";
 import { seedSchedules, startLocalTimer } from "./schedules.mjs";
-import { assistantText, emptyOwnerMessage, macMessages } from "./messages.mjs";
+import { macMessages, ownerRoute } from "./messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
 
@@ -146,16 +146,6 @@ function readRuntimeConfig(env, argv) {
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
   };
-}
-
-export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, signal } = {}) {
-  const body = assistantText(watchEvent, owner, directAfter);
-  if (body !== null) {
-    return media ? { find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
-  }
-  if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;
-  return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??
-    (media ? await media.find(watchEvent, "", { signal }) : null) };
 }
 
 export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail }) {

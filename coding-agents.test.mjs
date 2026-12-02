@@ -167,10 +167,10 @@ async function household(t, { replies = [], enabled = true, withAutonomy = false
     tailscale: { address: async () => assistantAddress } });
   const judged = [];
   const judge = async (kind, context) => {
-    if (kind !== "asked") return { fact: "fact", midturn: "add", announcement: "answer" }[kind] ?? null;
+    if (kind !== "go_ahead") return { fact: "fact", midturn: "add", announcement: "answer" }[kind] ?? null;
     judged.push(context);
     const [said, change] = context.split("\n\nThe change his assistant wants to make:\n");
-    return (/with edit access/i.test(said) && /^Let Codex and Claude Code work in the folder /.test(change)) || (/so you can reach it/i.test(said) && /^Make a setup file for the computer /.test(change)) ? "asked" : "not_asked";
+    return (/with edit access/i.test(said) && /^Let Codex and Claude Code work in the folder /.test(change)) || (/so you can reach it/i.test(said) && /^Make a setup file for the computer /.test(change)) ? "go" : "ask_first";
   };
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });

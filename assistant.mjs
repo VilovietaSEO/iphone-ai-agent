@@ -1,4 +1,4 @@
-import { askedTalk, standingRules } from "./jev.mjs";
+import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "./go-ahead.mjs";
 import { actionTools } from "./actions.mjs";
 import { during, periodRange, periods } from "./ledger.mjs";
 import { calendarRows } from "./ontime.mjs";
@@ -263,7 +263,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     if (availableSkills.length) authoring.push(loadSkill);
     const artifacts = new Set();
     const deferred = Boolean(box);
-    const rules = () => autonomy?.rules?.() ?? { allow: [], ask: [] };
+    const rules = () => autonomy?.rules?.() ?? noStandingRules;
     const ownersTask = Boolean(runRequest) && (runRequest.category === "watch" || runRequest.category === "briefing") &&
       runRequest.origin !== "self" && !runRequest.focus && typeof runRequest.id === "string";
     const tools = new Map([...(deferred ? [] : scopedReads(artifacts)), ...authoring, ...todoTools(state, now, todoAllowed),
@@ -482,14 +482,14 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
         } });
     }
     const siteRun = !runRequest ? "conversation" : { goal: "goal", upkeep: "sweep", nightly: "nightly" }[runRequest.category] ?? "scheduled";
-    const askedForSite = async wanted => !runRequest && Boolean(judge) &&
-      await judge("asked", `What Alex just texted:\n${said()}\n\nThe change his assistant wants to make:\n${wanted}`, { background: talk }) === "asked";
+    const mayChangeSite = async wanted => !runRequest && Boolean(judge) &&
+      await judge(goAheadKind, `What Alex just texted:\n${said()}\n\nThe change his assistant wants to make:\n${wanted}`, { background: talk }) === goAheadVerdict.go;
     const keepSiteSetting = change => {
       change(state);
       runRequest?.journal?.push(change);
     };
-    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: askedForSite, mutate: keepSiteSetting }) : []),
-      ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: askedForSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : [])];
+    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []),
+      ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : [])];
     const fileTool = agents?.enabled ? agents.sendSetupFile : null;
     for (const tool of local) outside.add(tool.name);
     for (const tool of files) {
@@ -650,60 +650,28 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const atOnce = 8;
     const runMay = name => changesThings(name) && !tools.get(name)?.schema;
     const effectAllowed = name => !effect(name) || !runRequest || acting.has(name) || runMay(name);
-    let talk = runRequest ? "" : askedTalk(transcriptView?.messages, state.history);
-    const canon = value => (Array.isArray(value) ? `[${value.map(canon).join(",")}]` : value && typeof value === "object"
-      ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canon(value[key])}`).join(",")}}` : JSON.stringify(value) ?? "null");
-    const keyOf = (name, change) => `${name}\n${canon(change)}`;
-    const heldChanges = new Map();
-    const cleared = new Set();
-    const looked = new Set();
-    const runContext = () => (ownersTask ? `The scheduled task Alex set up, as it was saved when he asked for it:\n${runRequest.title}\n${runRequest.instruction}`
+    let talk = runRequest ? "" : conversationSoFar(transcriptView?.messages, state.history);
+    const runSituation = () => (ownersTask ? `The scheduled task Alex set up, as it was saved when he asked for it:\n${runRequest.title}\n${runRequest.instruction}`
       : `${runRequest.category === "goal" && runRequest.goal?.origin !== "inferred" ? "A background goal Alex asked the assistant to work on" : "A run the assistant is doing by itself, which Alex did not ask for by text"} (${runRequest.category}):\n${runRequest.title}\n${String(runRequest.instruction ?? "").slice(0, 1200)}`);
-    const hisRequest = async (name, change) => {
+    const goAhead = createGoAhead({ judge, rules, log, conversation: () => talk,
+      ownerTextsInView: () => [said(), ...(transcriptView?.messages ?? []).filter(message => message.role === "user").map(message => message.content),
+        ...(state.history ?? []).map(pair => pair.user)],
+      ownerSaid: transcript?.ownerSaid ? quote => transcript.ownerSaid(quote) : undefined,
+      onCleared: toolName => recordActivity(state, now(), `Went ahead after a second look: ${toolName}`.slice(0, 160)) });
+    if (goAhead.secondLookTool) tools.set(goAhead.secondLookTool.name, goAhead.secondLookTool);
+    const mayGoAhead = async (name, change) => {
       const tool = acting.get(name) ?? (changesThings(name) ? tools.get(name) : undefined);
       if (runRequest && acting.has(name)) return draftsSaved++ < draftsPerRun;
-      if (cleared.has(keyOf(name, change))) return true;
+      if (goAhead.wasCleared(name, change)) return true;
       if (runRequest && tool && !runMay(name)) return false;
       if (!runRequest && !usedConnectedData && !tool?.outward && !rules().ask.length) return true;
-      const what = tool?.describe ? await tool.describe(change) : `${name} ${JSON.stringify(change).slice(0, 6000)}`;
-      const focus = runRequest ? `${runContext()}${standingRules(rules())}\n\nThe change his assistant wants to make while carrying it out:\n${what}`
-        : `What Alex just texted:\n${said()}${standingRules(rules())}\n\nThe ${tool?.outward && !tool.write ? "action that reaches other people, which" : "change"} his assistant wants to make:\n${what}`;
-      const go = Boolean(judge) && await judge("asked", focus, { background: talk }) === "asked";
-      if (!go && judge) heldChanges.set(keyOf(name, change), focus);
-      return go;
+      return goAhead.mayGoAhead({ toolName: name, toolArguments: change,
+        situation: runRequest ? runSituation() : `What Alex just texted:\n${said()}`,
+        changeDescription: tool?.describe ? await tool.describe(change) : `${name} ${JSON.stringify(change).slice(0, 6000)}`,
+        changeLabel: runRequest ? "The change his assistant wants to make while carrying it out"
+          : `The ${tool?.outward && !tool.write ? "action that reaches other people, which" : "change"} his assistant wants to make` });
     };
-    const flat = value => String(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
-    const secondLook = judge ? " If you are confident he would not mind, make your case with second_look." : "";
-    if (judge) {
-      tools.set("second_look", { name: "second_look",
-        schema: z.strictObject({
-          tool: z.string().trim().min(1).max(120).describe("The name of the tool that was held."),
-          arguments: z.record(z.string(), z.unknown()).describe("The exact arguments you gave it."),
-          why: z.string().trim().min(10).max(600).describe("Why Alex would want this done without being asked: what he said, set up or always does that it follows from."),
-          hisWords: z.string().trim().min(8).max(300).optional().describe("When something he said earlier covers it, his exact words. Find them with conversation_search if they are out of view.") }),
-        description: "Use this when the runtime held something and you are confident Alex would not want to be asked about it. Being held is a first judgment, not a verdict: think about whether it really needs his say, and if it does not, say why here. A second decision weighs your case, and a quote of his own words is checked against the saved conversation. If it clears, call the held tool again with the same arguments. If it does not, tell him in one line and carry on.",
-        run: async ({ tool: name, arguments: change, why, hisWords }) => {
-          const key = keyOf(name, change);
-          const focus = heldChanges.get(key);
-          if (!focus) return { error: "Nothing with that tool and those exact arguments is being held. Call the tool itself first." };
-          if (looked.has(key)) return { cleared: false, note: "That change already had its second look. Tell him what you would do and carry on." };
-          looked.add(key);
-          let quote = "";
-          if (hisWords) {
-            const wanted = flat(hisWords);
-            const inView = [said(), ...(transcriptView?.messages ?? []).filter(item => item.role === "user").map(item => item.content),
-              ...(state.history ?? []).map(pair => pair.user)].some(item => flat(item).includes(wanted));
-            const found = inView ? {} : await Promise.resolve(transcript?.ownerSaid?.(hisWords)).catch(() => null);
-            quote = found ? `\n\nSomething Alex said${found.at ? ` on ${found.at.slice(0, 10)}` : ""}, checked against the saved conversation and confirmed as his own text:\n“${hisWords}”`
-              : "\n\nThe assistant also quoted words it says are his. They were not found in the saved conversation, so give them no weight.";
-          }
-          const verdict = await judge("asked", `${focus}\n\nThis was held once and the assistant is asking for a second look. Its own case for going ahead, which is its reasoning and not his words:\n${why}${quote}`, { background: talk });
-          if (verdict !== "asked") return { cleared: false, note: "Still held after a second look. Tell him in one line what you would do, and carry on with everything else." };
-          cleared.add(key);
-          recordActivity(state, now(), `Went ahead after a second look: ${name}`.slice(0, 160));
-          return { cleared: true, next: "Call the tool again now with the same arguments." };
-        } });
-    }
+    const secondLook = goAhead.secondLookHint;
     const signal = AbortSignal.any([AbortSignal.timeout(runRequest?.timeoutMs ?? (runRequest?.category === "briefing" ? 900_000 : runRequest ? 300_000 : 480_000)),
       ...[hooks?.signal, runRequest?.signal].filter(Boolean)]);
     let settled;
@@ -842,7 +810,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
               }
             } else if (effect(name) && made.has(`${name}\n${given[position]}`)) {
               result = { error: "You already made this exact change in this turn." };
-            } else if (effect(name) && !await hisRequest(name, parsed)) {
+            } else if (effect(name) && !await mayGoAhead(name, parsed)) {
               result = { error: runRequest && acting.has(name) ? "That is as many drafts as one run may save. Report the ones you saved."
                 : runRequest ? `This did not look like something the run calls for or Alex would wave through, so it was not made.${secondLook} Otherwise say in your report what you would do, and he can tell you to.`
                 : changesThings(name)

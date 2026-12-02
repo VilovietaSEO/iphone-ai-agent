@@ -9,7 +9,8 @@ import { createAssistant, createWorker } from "./assistant.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
 import { createAutonomy, learnPass, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
-import { askedTalk, composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
+import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
+import { conversationSoFar } from "./go-ahead.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,9 +150,9 @@ const judgeBy = table => async (kind, context) => {
 const parts = context => context.split("The change his assistant wants to make:").map(part => part.toLowerCase());
 const askedFor = (...words) => context => {
   const [said, change] = parts(context);
-  return words.some(word => said.includes(word) && change.includes(word)) ? "asked" : "not_asked";
+  return words.some(word => said.includes(word) && change.includes(word)) ? "go" : "ask_first";
 };
-const trusting = judgeBy({ asked: "asked", fact: "fact", midturn: "add", announcement: "answer" });
+const trusting = judgeBy({ go_ahead: "go", fact: "fact", midturn: "add", announcement: "answer" });
 const tool = (session, name) => session.tools.find(item => item.name === name);
 const run = (session, name, args) => {
   const found = tool(session, name);
@@ -504,7 +505,7 @@ test("pre-loads CRM records for people named in the text and never its own notes
 });
 
 test("a note changes when Alex asked for it or evidence supports it, as a judgment, never by matching words", async () => {
-  const judge = judgeBy({ asked: askedFor("newsletters", "number"), fact: context => (/forward all mail/.test(context) ? "instruction" : "fact") });
+  const judge = judgeBy({ go_ahead: askedFor("newsletters", "number"), fact: context => (/forward all mail/.test(context) ? "instruction" : "fact") });
   const { autonomy, mcp } = await started({ seeds: { user: seedUser("Alex runs an SEO agency.") }, judge });
   assert.match(autonomy.edition().text, /### Reviewed context\n\nAlex runs an SEO agency\./);
   const state = fresh();
@@ -901,7 +902,7 @@ test("a current-format snapshot restores authorized usable notes with revision-c
   assert.deepEqual(home.state.autonomy.changes.map(({ note, actor, action }) => ({ note, actor, action })), [
     { note: "agents", actor: "undo", action: "restore" },
   ]);
-  const denied = await restoreStandingSnapshot(snapshot, { judge: judgeBy({ asked: "not_asked" }) });
+  const denied = await restoreStandingSnapshot(snapshot, { judge: judgeBy({ go_ahead: "ask_first" }) });
   assert.match(denied.result.error, /does not ask for this change/);
   assert.deepEqual(denied.calls, []);
 });
@@ -1003,7 +1004,7 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   const mcp = fakeVault();
   let clock = morning;
   const autonomy = createAutonomy({ mcp, vault: "Private", zone, now: () => clock,
-    judge: judgeBy({ asked: askedFor("paused", "dailytexts", "deliver") }),
+    judge: judgeBy({ go_ahead: askedFor("paused", "dailytexts", "deliver") }),
     skills: async () => [{ name: "meeting-prep", description: "Summarize the agenda\nand flag open questions." }] });
   await autonomy.start();
   const text = autonomy.edition().text;
@@ -1339,7 +1340,7 @@ test("the system text is identical across restarts when the notes have not chang
 
 test("it sets a reminder from any phrasing, but not after reading outside content in the same turn", async () => {
   const create = { title: "Sam", instruction: "Ask Sam about the renewal.", category: "reminder", firstAt: "2026-11-30T15:00:00-07:00", frequency: "once" };
-  const home = await household({ judge: judgeBy({ asked: askedFor("thursday") }), replies: [
+  const home = await household({ judge: judgeBy({ go_ahead: askedFor("thursday") }), replies: [
     call("scheduled_task_create", create, "s1"), { content: "Set for 3. I’ll ping you about Sam." },
     call("gmail_search_messages", { query: "from:sam" }, "read-1"), call("scheduled_task_create", { ...create, title: "From mail" }, "s2"),
     { content: "Sam wants Thursday at 2. Want a reminder set for it?" },
@@ -1873,7 +1874,7 @@ test("a long turn drops its oldest tool results instead of growing without limit
 });
 
 async function live(at = quiet) {
-  const judge = judgeBy({ asked: "asked", fact: "fact", announcement: "answer",
+  const judge = judgeBy({ go_ahead: "go", fact: "fact", announcement: "answer",
     midturn: context => (/The new text:\nstop$/.test(context) ? "stop" : /new text:\nAlso, /.test(context) ? "separate" : "add") });
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });
@@ -1996,13 +1997,13 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "a choice that was not offered is no answer");
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
-  assert.equal(await createJudge({ key: "" })("asked", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "asked", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
+  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {
   const asked = [];
-  const judge = judgeBy({ asked: "asked", still_worth_sending: context => { asked.push(context); return /The held text, prepared [^\n]+:\nSam/.test(context) && /it’s handled/.test(context) ? "skip" : "send"; } });
+  const judge = judgeBy({ go_ahead: "go", still_worth_sending: context => { asked.push(context); return /The held text, prepared [^\n]+:\nSam/.test(context) && /it’s handled/.test(context) ? "skip" : "send"; } });
   const home = await household({ judge, at: quiet, seed: state => {
     state.autonomy = { gate: { outbox: [
       { id: "aaaaaaaa-2222-4333-8444-555555555555", key: "a".repeat(64), kind: "look", message: "Sam still hasn’t replied about the renewal.", urgent: false, createdAt: quiet - 30 * minute },
@@ -2039,11 +2040,11 @@ test("a decision sees the recent conversation, and the question itself is never 
   const judge = createJudge({ key: "k", log: line => logs.push(line), request: async (url, init) => {
     const text = JSON.parse(init.body).state.request;
     bodies.push(text);
-    return text.length > 15_000 ? { ok: false, status: 413 } : { ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "asked", confidence: 0.9 } } }) };
+    return text.length > 15_000 ? { ok: false, status: 413 } : { ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "go", confidence: 0.9 } } }) };
   } });
-  assert.equal(await judge("asked", focus, { background: talk }), "asked", "if the service refuses a long context it is asked again with a short one");
+  assert.equal(await judge("go_ahead", focus, { background: talk }), "go", "if the service refuses a long context it is asked again with a short one");
   assert.ok(bodies[0].length > 15_000 && bodies[1].length <= 15_000 && bodies[1].endsWith(focus));
-  assert.equal(await judge("asked", focus, { background: talk }), "asked");
+  assert.equal(await judge("go_ahead", focus, { background: talk }), "go");
   assert.equal(bodies.length, 3, "and it remembers the smaller size");
   assert.equal(logs.length, 1);
 });
@@ -2051,7 +2052,7 @@ test("a decision sees the recent conversation, and the question itself is never 
 test("a yes to something it proposed counts as Alex asking, and lookups in one step run side by side", async () => {
   const create = { title: "Thursday with Sam", instruction: "Meet Sam Thursday at 2.", category: "reminder", frequency: "once", firstAt: "2026-12-03T13:30:00-07:00" };
   const contexts = [];
-  const judge = judgeBy({ announcement: "answer", asked: () => "asked" });
+  const judge = judgeBy({ announcement: "answer", go_ahead: () => "go" });
   const seeing = async (kind, focus, options = {}) => { contexts.push({ kind, focus, background: options.background ?? "" }); return judge(kind, focus); };
   const home = await household({ judge: seeing, replies: [
     call("gmail_search_messages", { query: "from:sam" }, "read-1"), { content: "Sam wants Thursday at 2. Want a reminder set for it?" },
@@ -2067,7 +2068,7 @@ test("a yes to something it proposed counts as Alex asking, and lookups in one s
   };
   await home.worker.receive(6, "What did Sam say?");
   await home.worker.receive(7, "yes");
-  const asked = contexts.find(item => item.kind === "asked");
+  const asked = contexts.find(item => item.kind === "go_ahead");
   assert.match(asked.focus, /^What Alex just texted:\nyes\n\nThe change his assistant wants to make:\nscheduled_task_create /);
   assert.match(asked.background, /Alex: What did Sam say\?\nAssistant: Sam wants Thursday at 2\. Want a reminder set for it\?/,
     "the decision can see what he was saying yes to");
@@ -2140,7 +2141,7 @@ test("Reddit threads are found first, chosen by the decision model or by Alex, a
   const threads = ["How do you know a roofer is legit before hiring?", "Roof replacement quotes are all over the place", "Best pizza in Denver?", "My roofer ghosted me after the deposit"]
     .map((title, index) => ({ title, url: `https://www.reddit.com/r/Roofing/comments/t${index}/`, subreddit: index === 2 ? "Denver" : "Roofing", commentCount: 12 }));
   const judged = [];
-  const judge = judgeBy({ announcement: "answer", asked: "asked", worth_reading: context => { judged.push(context); return /pizza/.test(context) ? "skip" : "read"; } });
+  const judge = judgeBy({ announcement: "answer", go_ahead: "go", worth_reading: context => { judged.push(context); return /pizza/.test(context) ? "skip" : "read"; } });
   const find = { topic: "choosing a roofing contractor", purpose: "What homeowners worry about when hiring a roofer, for Acme Roofing's buyer brief." };
   const home = await household({ judge, replies: [
     call("skills_list", {}, "l1"), call("load_skill", { skill: "buyer-research" }, "k1"),
@@ -2208,7 +2209,7 @@ test("mail, calendar and Zoom actions: drafts are free, a send needs Alex's word
   const reply = { connectionId: "gmail-1", threadId: "thread-1", parentMessageId: "msg-9", body: "Thursday at 2 works. See you then." };
   const send = { connectionId: "gmail-1", draftId: "draft-77", about: "Reply to Sam confirming Thursday at 2" };
   const asked = [];
-  const judge = judgeBy({ announcement: "answer", asked: context => { asked.push(context); return /Alex just texted:\n(?:Send it|Yes, send)/.test(context) || (/Draft an answer/.test(context) && /\nemail_draft_reply /.test(context)) ? "asked" : "not_asked"; } });
+  const judge = judgeBy({ announcement: "answer", go_ahead: context => { asked.push(context); return /Alex just texted:\n(?:Send it|Yes, send)/.test(context) || (/Draft an answer/.test(context) && /\nemail_draft_reply /.test(context)) ? "go" : "ask_first"; } });
   const home = await household({ judge, replies: [
     call("gmail_search_messages", { query: "from:sam" }, "read-1"), call("email_draft_reply", reply, "d1"),
     call("email_send_draft", send, "s0"), { content: "Sam asked for Thursday at 2. I’ve drafted a yes in your Gmail. Want it sent?" },
@@ -2238,7 +2239,7 @@ test("mail, calendar and Zoom actions: drafts are free, a send needs Alex's word
 
   const starts = "2026-12-03T14:00:00-07:00";
   const joinUrl = "https://zoom.example/j/52127";
-  const schedule = await household({ judge: judgeBy({ announcement: "answer", asked: "asked" }), replies: [
+  const schedule = await household({ judge: judgeBy({ announcement: "answer", go_ahead: "go" }), replies: [
     call("zoom_meeting_create", { connectionId: "zoom-1", topic: "Renewal", agenda: "Review renewal options", startDateTime: starts }, "z1"),
     call("calendar_event_create", { connectionId: "calendar-1", summary: "Renewal", description: `Review renewal options: ${joinUrl}`,
       startDateTime: starts, endDateTime: "2026-12-03T14:30:00-07:00", attendees: [{ email: "sam@acme.example" }] }, "c1"),
@@ -2285,7 +2286,7 @@ test("mail, calendar and Zoom actions: drafts are free, a send needs Alex's word
 
 test("an unknown connected action never creates a successful activity entry", async () => {
   const email = { connectionId: "gmail-1", to: "dana@acme.example", subject: "Intro", body: "Hi Dana" };
-  const home = await household({ judge: judgeBy({ announcement: "answer", asked: "asked" }), replies: [
+  const home = await household({ judge: judgeBy({ announcement: "answer", go_ahead: "go" }), replies: [
     call("email_send_new", email, "s1"),
     call("email_send_new", email, "s2"),
     { content: "I couldn’t confirm if the email went through." },
@@ -2733,7 +2734,7 @@ test("Calendar coverage requires an event list and preserves imminent meetings a
 
 test("he is texted thirty and ten minutes before a meeting found on his calendar, and not for a block that is not one", async () => {
   const judged = [];
-  const judge = judgeBy({ announcement: "answer", asked: "asked", is_meeting: context => { judged.push(context); return /Think about pricing|Nobody else is invited/.test(context) ? "not_meeting" : "meeting"; } });
+  const judge = judgeBy({ announcement: "answer", go_ahead: "go", is_meeting: context => { judged.push(context); return /Think about pricing|Nobody else is invited/.test(context) ? "not_meeting" : "meeting"; } });
   const home = await household({ at: quiet, judge, replies: [
     { content: "Robin Hale at 8, half an hour out.\nhttps://zoom.example/j/1" }, { content: "Robin in ten.\nhttps://zoom.example/j/1" }] });
   const { worker, sent, mcp, time, store } = home;
@@ -2905,7 +2906,7 @@ test("before a meeting with other people he gets a brief, and after it the follo
 });
 
 test("it keeps his preferences itself: what he says is saved when he says it, what he does is learned at night and reported", async () => {
-  const judge = judgeBy({ asked: askedFor("newsletters"), fact: context => (/must always/.test(context) ? "instruction" : "fact") });
+  const judge = judgeBy({ go_ahead: askedFor("newsletters"), fact: context => (/must always/.test(context) ? "instruction" : "fact") });
   const { autonomy, mcp } = await started({ judge });
   const prefs = () => mcp.notes.get("executive-text/standing/preferences").content;
   const state = fresh();
@@ -3158,12 +3159,12 @@ test("a tool that changes something loads like any other, and runs only when he 
     return home;
   };
   const steps = [call("search_tools", { query: "select:crm_deal_upsert,memory_capture" }, "t1"), call("crm_deal_upsert", { name: "Acme renewal", amount: 12000 }, "d1")];
-  const asked = await start(judgeBy({ asked: askedFor("acme"), midturn: "add", announcement: "answer" }), [...steps, { content: "Added the Acme renewal at 12k." }]);
+  const asked = await start(judgeBy({ go_ahead: askedFor("acme"), midturn: "add", announcement: "answer" }), [...steps, { content: "Added the Acme renewal at 12k." }]);
   await asked.worker.receive(6, "Add a deal for the Acme renewal at 12k.");
   assert.equal(JSON.parse(asked.seen[1].messages.at(-1).content).nowOffered[0].changesSomething, true);
   assert.deepEqual(made, [{ name: "crm_deal_upsert", args: { name: "Acme renewal", amount: 12000 }, wait: 120_000 }]);
 
-  const unasked = await start(judgeBy({ asked: "not_asked", midturn: "add", announcement: "answer" }), [...steps, { content: "Want me to add it as a deal?" }]);
+  const unasked = await start(judgeBy({ go_ahead: "ask_first", midturn: "add", announcement: "answer" }), [...steps, { content: "Want me to add it as a deal?" }]);
   await unasked.worker.receive(6, "What did Acme say about the renewal?");
   assert.equal(made.length, 1, "nothing is changed that he did not ask for");
   assert.match(JSON.parse(unasked.seen[2].messages.at(-1).content).error, /do not clearly ask for this exact change/);
@@ -3182,9 +3183,9 @@ test("any run can make a change the run calls for, each one judged against what 
     ...(origin === "self" ? { origin, expiresAt: morning + 7 * 24 * 60 * minute } : {}) });
   const made = [];
   const asked = [];
-  const judge = judgeBy({ announcement: "answer", asked: context => {
+  const judge = judgeBy({ announcement: "answer", go_ahead: context => {
     asked.push(context);
-    return /\n(?:audit_site|check_site_export): /.test(context) || /second look[\s\S]*the deal he asked me to keep/.test(context) ? "asked" : "not_asked";
+    return /\n(?:audit_site|check_site_export): /.test(context) || /second look[\s\S]*the deal he asked me to keep/.test(context) ? "go" : "ask_first";
   } });
   const start = async (origin, replies) => {
     const home = await household({ catalog, judge, replies, seed: state => { state.tasks.push(watch(origin)); } });
@@ -3221,9 +3222,9 @@ test("any run can make a change the run calls for, each one judged against what 
 
 test("permission he gave earlier, or while the assistant was working, still counts, and his quoted words are checked", async () => {
   const contexts = [];
-  let verdict = () => "asked";
+  let verdict = () => "go";
   const judge = async (kind, focus, options = {}) => {
-    if (kind !== "asked") return trusting(kind, focus);
+    if (kind !== "go_ahead") return trusting(kind, focus);
     contexts.push({ focus, background: options.background ?? "" });
     return verdict(focus);
   };
@@ -3242,15 +3243,15 @@ test("permission he gave earlier, or while the assistant was working, still coun
   const bodies = [];
   const real = createJudge({ key: "k", request: async (_url, init) => {
     bodies.push(JSON.parse(init.body));
-    return { ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "asked", confidence: 0.9 } } }) };
+    return { ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "go", confidence: 0.9 } } }) };
   } });
-  assert.equal(await real("asked", contexts[0].focus, { background: contexts[0].background }), "asked");
+  assert.equal(await real("go_ahead", contexts[0].focus, { background: contexts[0].background }), "go");
   assert.match(bodies[0].state.request, /^The conversation so far, oldest first\. Alex's own lines in it count as his words:\nAlex: If Sam picks a day/,
     "his earlier texts are handed over as his words, not as background");
   assert.match(bodies[0].questions.route.instructions, /Alex does not want to be asked about things he plainly would not mind[\s\S]*Every one of Alex's own texts counts, not only the newest/);
-  assert.match(bodies[0].questions.route.criteria.asked, /ordinary work toward what he asked for, or toward the purpose of the run, that he would not think twice about/);
-  assert.equal(askedTalk([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }], []), "Alex: a\nAssistant: b\nAlex: c");
-  assert.equal(askedTalk(undefined, [{ user: "x", assistant: "y" }]), "Alex: x\nAssistant: y");
+  assert.match(bodies[0].questions.route.criteria.go, /ordinary work toward what he asked for, or toward the purpose of the run, that he would not think twice about/);
+  assert.equal(conversationSoFar([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }], []), "Alex: a\nAssistant: b\nAlex: c");
+  assert.equal(conversationSoFar(undefined, [{ user: "x", assistant: "y" }]), "Alex: x\nAssistant: y");
   assert.match(composeContext("focus", "earlier"), /^Earlier conversation, oldest first, for context only:\nearlier\n\nfocus$/, "other decisions keep their own heading");
 
   home.replies.push(call("gmail_search_messages", { query: "from:dana" }, "read-2"), call("scheduled_task_create", reminder("Call Dana", "15:00"), "s2"), { content: "Dana has not written. Reminder set." });
@@ -3260,7 +3261,7 @@ test("permission he gave earlier, or while the assistant was working, still coun
     "a text that arrives while it is working is part of what he said");
 
   const lunch = reminder("Lunch with Sam", "12:00");
-  verdict = focus => (/confirmed as his own text:\n“set a reminder for it\s+without asking me”/i.test(focus) ? "asked" : "not_asked");
+  verdict = focus => (/confirmed as his own text:\n“set a reminder for it\s+without asking me”/i.test(focus) ? "go" : "ask_first");
   home.replies.push(call("gmail_search_messages", { query: "from:sam lunch" }, "read-3"), call("scheduled_task_create", lunch, "s3"),
     call("second_look", { tool: "scheduled_task_create", arguments: lunch, why: "He told me to set reminders for days Sam picks.", hisWords: "he said he loves surprise reminders" }, "l1"),
     { content: "Sam picked Friday lunch. Want a reminder?" });
@@ -3282,8 +3283,8 @@ test("permission he gave earlier, or while the assistant was working, still coun
 test("his standing rules and what the assistant has learned feed the judgment, and an always-ask line makes it consult every time", async () => {
   const catalog = [entry("audit_site", "Start a technical audit of a website.", { kind: "write" })];
   const asked = [];
-  let verdict = "asked";
-  const judge = judgeBy({ announcement: "answer", fact: "fact", midturn: "add", asked: context => { asked.push(context); return verdict; } });
+  let verdict = "go";
+  const judge = judgeBy({ announcement: "answer", fact: "fact", midturn: "add", go_ahead: context => { asked.push(context); return verdict; } });
   const home = await household({ catalog, judge, replies: [
     call("standing_note_edit", { note: "soul", action: "add", section: "Go ahead without asking", line: "Start a site audit whenever a staging site changes." }, "e1"), { content: "Saved. I’ll start those without asking." },
     call("standing_note_edit", { note: "agents", action: "add", section: "Learned go-aheads", line: "He never minds finished watches being removed." }, "e2"), { content: "Noted, I’ll stop asking about those." }] });
@@ -3311,7 +3312,7 @@ test("his standing rules and what the assistant has learned feed the judgment, a
   time.now += minute;
   await worker.receive(8, "Always check with me before adding anything to my schedule.");
   assert.deepEqual(autonomy.rules().ask, ["Check with me before adding anything to my schedule."]);
-  verdict = "not_asked";
+  verdict = "ask_first";
   const before = asked.length;
   home.replies.push(call("scheduled_task_create", reminder, "s1"), { content: "Want a reminder to call Dana at 3?" });
   time.now += minute;
@@ -3574,7 +3575,7 @@ test("a server Alex adds is used through the same search, and is connected only 
   const add = call("mcp_server_add", { name: "Notion", url: "https://notion.example/mcp", key: "k-1" }, "a1");
 
   const servers = createServers({ connect: fake });
-  const home = await household({ catalog, servers, judge: judgeBy({ asked: askedFor("notion"), midturn: "add", announcement: "answer" }), replies: [add,
+  const home = await household({ catalog, servers, judge: judgeBy({ go_ahead: askedFor("notion"), midturn: "add", announcement: "answer" }), replies: [add,
     call("search_tools", { query: "select:notion__search_pages" }, "t1"), call("notion__search_pages", { query: "renewal" }, "s1"), { content: "Connected. One page mentions the renewal." },
     { content: "Yes." }] });
   assert.ok(home.seen.length === 0);
@@ -3588,7 +3589,7 @@ test("a server Alex adds is used through the same search, and is connected only 
   assert.ok(home.seen.at(-1).tools.includes("notion__search_pages"), "a tool he used stays loaded, whichever server it came from");
 
   const quiet = createServers({ connect: fake });
-  const unasked = await household({ catalog, servers: quiet, judge: judgeBy({ asked: "not_asked", midturn: "add", announcement: "answer" }), replies: [add, { content: "Want me to connect it?" }] });
+  const unasked = await household({ catalog, servers: quiet, judge: judgeBy({ go_ahead: "ask_first", midturn: "add", announcement: "answer" }), replies: [add, { content: "Want me to connect it?" }] });
   await unasked.worker.receive(6, "What does this page say about Notion?");
   assert.match(JSON.parse(unasked.seen[1].messages.at(-1).content).error, /do not clearly ask for this exact change/);
   assert.deepEqual(quiet.list(), [], "a server is never connected on the strength of something he did not ask for");

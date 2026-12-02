@@ -73,7 +73,7 @@ async function household(t, { replies = [] } = {}) {
   const seen = [];
   const logs = [];
   const log = line => logs.push(String(line));
-  const judge = async kind => ({ fact: "fact", midturn: "add", announcement: "answer", asked: "asked" }[kind] ?? null);
+  const judge = async kind => ({ fact: "fact", midturn: "add", announcement: "answer", go_ahead: "go" }[kind] ?? null);
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name) });
     return replies.shift();

@@ -1204,9 +1204,9 @@ test("checks discovered read prefetch and authorized write before calling the pe
       const assistant = createAssistant({
         mcp, statePath: "ea/state",
         judge: async (kind, detail) => {
-          assert.equal(kind, "asked");
+          assert.equal(kind, "go_ahead");
           judgeCalls.push(detail);
-          return detail.includes("denied") ? "not_asked" : "asked";
+          return detail.includes("denied") ? "ask_first" : "go";
         },
         complete: async (messages, tools) => {
           for (const entry of messages.filter(item => item.role === "tool")) {
