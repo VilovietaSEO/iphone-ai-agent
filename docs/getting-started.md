@@ -65,6 +65,15 @@ A transcription can mishear a name or a number, so the assistant knows the words
 
 If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant sends the recording to OpenRouter to be transcribed, on the same key it already uses. OpenRouter bills that to your account at the transcription model's price, which is small. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
 
+
+## Pictures and videos
+
+Text the assistant a picture or a video, with or without words, and it looks before it answers. A screenshot, a photo of a document, a clip of something on site: send it the way you would send it to a person.
+
+A video is sampled on your Mac, one frame every two seconds, and its sound is transcribed. By default the assistant looks at up to 60 frames, so a long video is spread out to cover all of it. You can ask it to look closer ("go frame by frame through the first ten seconds").
+
+Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
+
 ## What it does without being asked
 
 With `EA_AUTONOMY=1` in your settings, which the installer sets, the assistant also:

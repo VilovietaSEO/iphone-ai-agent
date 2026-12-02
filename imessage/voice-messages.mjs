@@ -16,7 +16,7 @@ const isSound = ({ uti = "", mime = "", name = "" }) =>
   uti === "com.apple.coreaudio-format" || /audio/i.test(uti) || /^audio\//i.test(mime) || soundName.test(name);
 const fromHome = (path, home) => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 
-const runProgram = (file, args, { input, signal, timeout = 20_000 } = {}) => new Promise(resolve => {
+export const runProgram = (file, args, { input, signal, timeout = 20_000 } = {}) => new Promise(resolve => {
   const failed = { code: 1, out: Buffer.alloc(0) };
   let child;
   try {

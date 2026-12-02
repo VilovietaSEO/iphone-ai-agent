@@ -818,7 +818,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
             } else if (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id))) return parsed;
             else result = { error: "Use only evidence IDs from successful reads in this run: the evidenceId value each of those results carried." };
           } else {
-            if (outside.has(name)) usedConnectedData = true;
+            if (outside.has(name) || tool.outsideContent) usedConnectedData = true;
             if (!tool.schema && !tool.write) {
               usedConnectedData = true;
               toolUses.add(name);

@@ -34,6 +34,7 @@ import { modelPattern } from "./model-choice.mjs";
 import { seedSchedules, startLocalTimer } from "./schedules.mjs";
 import { assistantText, emptyOwnerMessage, macMessages } from "./messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
+import { createMedia } from "./imessage/media-messages.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -136,6 +137,7 @@ function readRuntimeConfig(env, argv) {
     sitesEnabled: env.EA_SITES !== "0",
     filesEnabled: env.EA_FILES !== "0",
     voiceEnabled: env.EA_VOICE !== "0",
+    mediaEnabled: env.EA_MEDIA !== "0",
     voiceTranscribes: env.EA_VOICE_TRANSCRIBE !== "0",
     voiceModel: chosenVoiceModel,
     agentsEnabled: env.EA_AGENTS === "1",
@@ -144,6 +146,16 @@ function readRuntimeConfig(env, argv) {
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
   };
+}
+
+export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, signal } = {}) {
+  const body = assistantText(watchEvent, owner, directAfter);
+  if (body !== null) {
+    return media ? { find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
+  }
+  if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;
+  return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??
+    (media ? await media.find(watchEvent, "", { signal }) : null) };
 }
 
 export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail }) {
@@ -344,8 +356,11 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       dataDir, usualModel: model,
     }) : undefined;
     if (autonomy) await autonomy.start();
+    const transcribe = config.voiceTranscribes ? createTranscriber({ key: modelKey, model: config.voiceModel,
+      onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
+    const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
     const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: openRouterAccountUsage(modelKey), zone, log,
-      extras: [...serverTools(servers, credentials), ...skillTools()], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
+      extras: [...serverTools(servers, credentials), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
       if (!scheduledTask) throw new SetupError("No scheduled task has that title.");
@@ -378,17 +393,12 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       process.exitCode = 1;
       stop();
     };
-    const voice = config.voiceEnabled ? createVoiceMessages({
-      log,
-      transcribe: config.voiceTranscribes ? createTranscriber({ key: modelKey, model: config.voiceModel,
-        onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined,
-    }) : undefined;
+    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe }) : undefined;
     const intake = createMessagesIntake({
       cursor: state.cursor,
       signal: abort.signal,
       baseline: worker.baseline,
-      route: watchEvent => assistantText(watchEvent, owner, directAfter) ??
-        (voice && emptyOwnerMessage(watchEvent, owner, directAfter) ? { find: () => voice.find(watchEvent, { signal: abort.signal }) } : null),
+      route: watchEvent => ownerRoute(watchEvent, { owner, directAfter, voice, media, signal: abort.signal }),
       verifyChat: messages.verifyChat,
       admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
       wakeTimers() {

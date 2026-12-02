@@ -85,7 +85,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 112 of its own in 18 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 114 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -224,6 +224,17 @@ When each one is offered differs, so the last column says.
 | `skill_drafts` | See the skills you drafted in background runs that are waiting for the owner's answer, or read one in full. | In a conversation only, never in background work. |
 | `skill_draft_approve` | Save a drafted skill exactly as it was sent to the owner, once the owner says to keep it. | In a conversation only, never in background work. |
 | `skill_draft_discard` | Drop a drafted skill the owner turned down, or one you have replaced with a saved skill. | In a conversation only, never in background work. |
+
+### Pictures and videos you text it
+
+Looking at a picture and watching a video that arrives in a text, including a text with no words. A video is sampled every two seconds on the Mac and its sound is transcribed.
+
+Each is offered in a conversation only, never in background work.
+
+| Tool | What it does |
+| --- | --- |
+| `attachment_view` | Look at a picture the owner texted you and get back what it shows: the scene, the people, any words in it. |
+| `video_watch` | Watch a video the owner texted you. |
 
 ### Finding MCP Scraper tools
 
@@ -545,6 +556,7 @@ Remove the leading "# " to use one.
 | `EA_SITE_PROGRAMS` | Programs the site tools may run, by name. The default is git,gh,vercel,netlify. Add any other program installed on this Mac. You can also text the assistant to add one. | `git,gh,vercel,netlify` |
 | `EA_SITES` | 0 removes the site-building tools. | `0` |
 | `EA_FILES` | 0 removes the tools that search, list and read files on this Mac. | `0` |
+| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture, or frames of the video, to your model on OpenRouter. | `0` |
 | `EA_VOICE` | 0 stops the assistant from reading voice messages you send it. It reads the transcription your iPhone makes, which is already on this Mac. | `0` |
 | `EA_VOICE_TRANSCRIBE` | 0 keeps the sound of a voice message on this Mac. Without it, a voice message that arrives with no transcription is sent to OpenRouter to be transcribed, billed to your OpenRouter key. | `0` |
 | `EA_VOICE_MODEL` | The OpenRouter transcription model used when a voice message arrives with no transcription. | `openai/whisper-large-v3-turbo` |

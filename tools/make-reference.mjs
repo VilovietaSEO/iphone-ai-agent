@@ -8,6 +8,7 @@ import { createCredentials } from "../adapters/credentials.mjs";
 import { browserFolders, createFileTools, credentialFolders } from "../adapters/local-files.mjs";
 import { createImageTools } from "../adapters/fal-images.mjs";
 import { createServers, serverTools } from "../adapters/mcp-servers.mjs";
+import { createMedia } from "../imessage/media-messages.mjs";
 import { thorbitPresets } from "../adapters/thorbit-servers.mjs";
 import { createTailscale } from "../adapters/tailscale.mjs";
 import { createAssistant } from "../assistant.mjs";
@@ -22,6 +23,7 @@ import { todoTools } from "../todos.mjs";
 import { createToolbox } from "../toolbox.mjs";
 import { createTranscript } from "../transcript.mjs";
 
+const mediaTools = () => createMedia({ owner: "+15550000000" }).tools({ complete: async () => ({ content: "" }) });
 const root = fileURLToPath(new URL("..", import.meta.url));
 const referencePath = join(root, "docs", "reference.md");
 const settingsFile = "~/.config/aa-personal-assistant/env";
@@ -120,7 +122,7 @@ async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tai
     throw new Captured();
   };
   const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, zone: "UTC",
-    ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools()] });
+    ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const work = kind === "conversation" ? assistant.reply(freshState(), ["Build this.", ...inUse.map(name => `/${name}`)].join(" "), hooks)
     : assistant.run(freshState(), { title: "Reference", category: kind, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
       goal: { id: "reference", title: "Reference", asked: "", objective: "", notes: "", steps: 0 } });
@@ -161,6 +163,8 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Work that carries on after a reply, people waiting on you, the CRM, the notes the assistant keeps about you, how it runs itself, and which model does what." },
     { id: "skill-tools", title: "Skill tools", tools: [loadSkill.name, "skills_list", ...names(skillTools())],
       about: "Listing and loading skills, saving and removing the ones the assistant writes, and handling the drafts it suggests." },
+    { id: "media", title: "Pictures and videos you text it", tools: mediaTools().map(tool => tool.name),
+      about: "Looking at a picture and watching a video that arrives in a text, including a text with no words. A video is sampled every two seconds on the Mac and its sound is transcribed." },
     { id: "finding", title: "Finding MCP Scraper tools", tools: ["search_tools"],
       about: "The one tool that finds and loads every other tool from MCP Scraper and from servers you added." },
     { id: "servers", title: "Other MCP servers", tools: names(serverTools(servers, credentials)),
