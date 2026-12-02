@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { fanOut } from "../fan-out.mjs";
 import { runProgram } from "./voice-messages.mjs";
 
 const placeholder = "￼";
@@ -10,7 +11,9 @@ const pictureName = /\.(?:heic|heif|jpe?g|png|gif|webp|tiff?|bmp)$/i;
 const videoName = /\.(?:mov|mp4|m4v|3gp)$/i;
 const ownerNumber = /^\+[1-9][0-9]{7,14}$/;
 const pictureLimit = 6 * 1024 * 1024;
-const framesLimit = 18 * 1024 * 1024;
+const framesLimit = 40 * 1024 * 1024;
+const framesPerRequest = 4;
+const requestsAtOnce = 16;
 const fromHome = (path, home) => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 const kindOf = ({ uti, mime, name }) => (/^image\//i.test(mime) || /image|heic|jpeg|png|gif/i.test(uti) || pictureName.test(name) ? "picture"
   : /^video\//i.test(mime) || /movie|video|mpeg-4|quicktime/i.test(uti) || videoName.test(name) ? "video" : null);
@@ -127,7 +130,7 @@ export function createMedia({
           question: z.string().trim().min(3).max(600).describe("What you need to know from the video."),
           everySeconds: z.number().min(1).max(30).optional().describe("Seconds between the frames you are shown. Two when left out. A long video is spread out so the whole of it is covered."),
           maxFrames: z.number().int().min(1).max(120).optional().describe("The most frames to look at. Sixty when left out. Each frame is a picture the model reads, so more frames cost more.") }),
-        description: "Watch a video the owner texted you. It takes a frame every two seconds on this Mac, transcribes what is said in it, and returns what happens and when, with an answer to your question. Use it whenever a text comes with a video, before you answer. For a video on the web, such as YouTube or an ad, use the video tools in search_tools instead.",
+        description: "Watch a video the owner texted you. It takes a frame every two seconds on this Mac, looks at all of them at the same time in parallel requests, transcribes what is said in it, and returns what happens and when, with an answer to your question. It takes about as long as one request however long the video is. Use it whenever a text comes with a video, before you answer. For a video on the web, such as YouTube or an ad, use the video tools in search_tools instead.",
         run: async ({ message, item = 1, question, everySeconds = 2, maxFrames = 60 }) => {
           const chosen = await pick(message, item, "video");
           if (chosen.error) return chosen;
@@ -153,21 +156,39 @@ export function createMedia({
               pictures.push({ at: Number(frame.at) || 0, bytes });
             }
             if (!pictures.length) return { error: "The video could not be opened on this Mac. Say you could not watch it." };
-            const heard = read.sound && transcribe ? await transcribe(chosen.path).catch(() => null) : null;
-            const spoken = heard ? `What is said in it, from a transcription that can mishear names and numbers:\n${heard.slice(0, 8000)}`
-              : read.sound ? "It has sound, which was not transcribed." : "It has no sound.";
-            try {
-              const analysis = (await seen([
-                { type: "text", text: `These are ${pictures.length} frames from a ${read.seconds}-second video, in order, about ${read.every} seconds apart, each after its time. ${spoken}\n\n` +
-                  `Say what happens in it and when, including anything written on screen, then answer this: ${question}\n${guard}` },
-                ...pictures.flatMap(picture => [{ type: "text", text: `${picture.at}s` }, { type: "image_url", image_url: { url: dataAddress(picture.bytes) } }]),
-              ], 240_000)).slice(0, 8000);
-              if (!analysis) return { error: "The video could not be watched. Say you could not watch it." };
-              log(`A video was watched: ${pictures.length} frames.`);
-              return { seconds: read.seconds, frames: pictures.length, secondsApart: read.every, ...(heard ? { said: heard.slice(0, 4000) } : {}), analysis };
-            } catch {
+            const hearing = read.sound && transcribe ? transcribe(chosen.path).catch(() => null) : Promise.resolve(null);
+            const groups = [];
+            for (let from = 0; from < pictures.length; from += framesPerRequest) groups.push(pictures.slice(from, from + framesPerRequest));
+            const span = group => (group.length > 1 ? `${group[0].at}s to ${group.at(-1).at}s` : `${group[0].at}s`);
+            const looked = await fanOut(groups, async group => {
+              const said = await seen([
+                { type: "text", text: `These are ${group.length === 1 ? "one frame" : `${group.length} frames in order`} from ${span(group)} of a ${read.seconds}-second video, each after its time. ` +
+                  `Say plainly what is shown and what changes, with the times, and copy out anything written on screen. It will be combined with notes on the rest of the video to answer this: ${question}\n${guard}` },
+                ...group.flatMap(picture => [{ type: "text", text: `${picture.at}s` }, { type: "image_url", image_url: { url: dataAddress(picture.bytes) } }]),
+              ], 90_000);
+              if (!said) throw new Error("No description came back.");
+              return said.slice(0, 2500);
+            }, { atOnce: requestsAtOnce, tries: 3, wait });
+            const notes = looked.map((item, index) => (item.value ? `[${span(groups[index])}] ${item.value}` : null)).filter(Boolean);
+            const missed = looked.map((item, index) => (item.value ? null : span(groups[index]))).filter(Boolean);
+            if (!notes.length) {
+              log("A video arrived and none of its frames could be read by the model.");
               return { error: "The video could not be watched. Say you could not watch it." };
             }
+            const heard = await hearing;
+            const spoken = heard ? `What is said in it, from a transcription that can mishear names and numbers:\n${heard.slice(0, 8000)}`
+              : read.sound ? "It has sound, which was not transcribed." : "It has no sound.";
+            const gaps = missed.length ? `\nThese parts could not be looked at: ${missed.join(", ")}. Say so if it matters to the answer.` : "";
+            const whole = `Notes on a ${read.seconds}-second video, made from frames about ${read.every} seconds apart, in order:\n${notes.join("\n")}${gaps}\n\n${spoken}\n\n` +
+              `Say what happens in it and when, including anything written on screen, then answer this: ${question}\n${guard}`;
+            const [summed] = await fanOut([whole], async text => {
+              const said = await seen([{ type: "text", text }], 120_000);
+              if (!said) throw new Error("No answer came back.");
+              return said.slice(0, 8000);
+            }, { tries: 3, wait });
+            log(`A video was watched: ${pictures.length} frames in ${groups.length} requests at once${missed.length ? `, ${missed.length} of them unread` : ""}.`);
+            return { seconds: read.seconds, frames: pictures.length, secondsApart: read.every, requests: groups.length, ...(missed.length ? { partsNotSeen: missed } : {}),
+              ...(heard ? { said: heard.slice(0, 4000) } : {}), analysis: summed.value ?? notes.join("\n").slice(0, 8000) };
           });
         } },
     ];

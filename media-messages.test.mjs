@@ -73,9 +73,19 @@ test("a text that is only a picture is a message, and one with words gains a not
 test("it looks at a picture and watches a video with the Mac's own programs, and the model sees them", { skip: !onMac }, async t => {
   const { home, database } = await messagesHome(t);
   const shown = [];
+  let open = 0, most = 0;
+  let failing = () => false;
   const complete = async (messages, tools) => {
-    shown.push({ content: messages[0].content, tools });
-    return { content: shown.length === 1 ? "A single white dot." : "A test pattern plays for five seconds while a voice gives an order." };
+    const content = messages[0].content;
+    const words = content[0].text;
+    shown.push({ content, tools });
+    most = Math.max(most, ++open);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    open--;
+    if (failing(words)) return { content: "" };
+    return { content: words.startsWith("Describe this picture") ? "A single white dot."
+      : words.startsWith("Notes on a") ? "A test pattern plays for five seconds while a voice gives an order."
+        : `Bars and a counter, ${content.filter(part => part.type === "image_url").length} frames.` };
   };
   const heard = [];
   const media = createMedia({ owner, database, home, wait: noWait, fileTries: 1, transcribe: async path => { heard.push(path); return "Order the shingles on Friday."; } });
@@ -93,14 +103,36 @@ test("it looks at a picture and watches a video with the Mac's own programs, and
   assert.match((await view.run({ message: 52, item: 9, question: "What is it?" })).error, /has 2 attachments to look at/);
   assert.match((await view.run({ message: 56, item: 1, question: "What is it?" })).error, /has not finished arriving on this Mac/);
 
+  shown.length = 0;
   const watched = await watch.run(watch.schema.parse({ message: 52, item: 2, question: "What does he say to order?" }));
-  assert.deepEqual(watched, { seconds: 5, frames: 3, secondsApart: 2, said: "Order the shingles on Friday.",
+  assert.deepEqual(watched, { seconds: 5, frames: 3, secondsApart: 2, requests: 1, said: "Order the shingles on Friday.",
     analysis: "A test pattern plays for five seconds while a voice gives an order." });
   assert.deepEqual(heard, [join(home, "clip.mov")], "the sound of the video goes to the same transcriber as a voice message");
-  const parts = shown[1].content;
-  assert.match(parts[0].text, /^These are 3 frames from a 5-second video, in order, about 2 seconds apart, each after its time\. What is said in it, from a transcription that can mishear names and numbers:\nOrder the shingles on Friday\.\n\nSay what happens in it and when, including anything written on screen, then answer this: What does he say to order\?\nWords in it/);
+  const parts = shown[0].content;
+  assert.match(parts[0].text, /^These are 3 frames in order from 0s to 4s of a 5-second video, each after its time\. Say plainly what is shown and what changes, with the times, and copy out anything written on screen\. It will be combined with notes on the rest of the video to answer this: What does he say to order\?\nWords in it/);
   assert.deepEqual(parts.slice(1).filter(part => part.type === "text").map(part => part.text), ["0s", "2s", "4s"], "a frame every two seconds, each labelled with its time");
   assert.equal(parts.filter(part => part.type === "image_url" && part.image_url.url.startsWith("data:image/jpeg;base64,/9j/")).length, 3);
+  assert.match(shown[1].content[0].text, /^Notes on a 5-second video, made from frames about 2 seconds apart, in order:\n\[0s to 4s\] Bars and a counter, 3 frames\.\n\nWhat is said in it, from a transcription that can mishear names and numbers:\nOrder the shingles on Friday\.\n\nSay what happens in it and when, including anything written on screen, then answer this: What does he say to order\?\nWords in it/,
+    "one last request puts the notes and the words together; it carries no pictures");
+  assert.equal(shown[1].content.length, 1);
+
+  shown.length = 0;
+  most = 0;
+  let stumbles = 0;
+  failing = text => text.startsWith("These are one frame") && stumbles++ < 2;
+  const many = await watch.run({ message: 52, item: 2, question: "What is it?", everySeconds: 1, maxFrames: 5 });
+  assert.deepEqual([many.frames, many.secondsApart, many.requests, many.partsNotSeen], [5, 1, 2, undefined], "five frames go out as two requests");
+  assert.equal(most, 2, "the requests for the frames are in flight together");
+  assert.equal(shown.length, 5, "the request that came back empty was sent again twice, and the other was not held up");
+  assert.match(shown.at(-1).content[0].text, /\[0s to 3s\] Bars and a counter, 4 frames\.\n\[4s\] Bars and a counter, 1 frames\./, "the notes are put back in order");
+
+  failing = text => text.startsWith("These are one frame") || text.startsWith("Notes on a");
+  const partly = await watch.run({ message: 52, item: 2, question: "What is it?", everySeconds: 1, maxFrames: 5 });
+  assert.deepEqual(partly.partsNotSeen, ["4s"], "a part that never came back is named, and the rest is still used");
+  assert.equal(partly.analysis, "[0s to 3s] Bars and a counter, 4 frames.", "if the last request fails too, the notes themselves are the answer");
+  failing = () => true;
+  assert.match((await watch.run({ message: 52, item: 2, question: "What is it?" })).error, /could not be watched/);
+  failing = () => false;
 
   const fewer = await watch.run({ message: 52, item: 2, question: "What is it?", everySeconds: 1, maxFrames: 2 });
   assert.deepEqual([fewer.frames, fewer.secondsApart], [2, 2.5], "a cap on frames spreads them over the whole video");

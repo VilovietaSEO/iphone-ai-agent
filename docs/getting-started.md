@@ -70,7 +70,7 @@ If a voice message arrives without a transcription (an older phone, or one sent 
 
 Text the assistant a picture or a video, with or without words, and it looks before it answers. A screenshot, a photo of a document, a clip of something on site: send it the way you would send it to a person.
 
-A video is sampled on your Mac, one frame every two seconds, and its sound is transcribed. By default the assistant looks at up to 60 frames, so a long video is spread out to cover all of it. You can ask it to look closer ("go frame by frame through the first ten seconds").
+A video is sampled on your Mac, one frame every two seconds, and its sound is transcribed. By default the assistant looks at up to 60 frames, so a long video is spread out to cover all of it. The frames are looked at all at once, in parallel, so a long video takes about as long as a short one. You can ask it to look closer ("go frame by frame through the first ten seconds").
 
 Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
 
