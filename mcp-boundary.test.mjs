@@ -223,13 +223,3 @@ test("Gmail and general inventory share projection and preserve valid sibling ac
     await assert.rejects(gmailConnectionInventory(key, async () => response), { message: "Invalid connection list." });
   }
 });
-
-test("checking on a running site job is a read, while starting one changes something", async () => {
-  const labels = { readOnlyHint: false, destructiveHint: false };
-  const request = rpcFixture(method => (method === "tools/list"
-    ? { tools: [...memory, { name: "check_site_export", annotations: labels }, { name: "audit_site", annotations: labels }], ttlMs: 120_000 } : {}));
-  const mcp = await connectScraper(key, request);
-  const kinds = Object.fromEntries(mcp.catalog.map(tool => [tool.name, tool.kind]));
-  assert.equal(kinds.check_site_export, "read", "a status check can run in any run, including one nobody is watching");
-  assert.equal(kinds.audit_site, "write");
-});

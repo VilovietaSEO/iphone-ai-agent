@@ -4,8 +4,9 @@
 
 ### Added
 
-- Standing rules. When the owner says something may be done without asking from now on, or must always be checked first, the assistant saves it in his words in SOUL under "Go ahead without asking" or "Always ask first". Only the owner's own words can change those lists. The runtime reads them every time it decides whether a change is his.
-- A scheduled task the owner set up can now make the change its own instruction calls for, such as starting an audit. A watch the assistant made for itself still cannot, unless a standing go-ahead covers it.
+- One judgment instead of a permission check. When the assistant is about to change something after reading outside content, when something reaches other people, and in every run nobody is watching, the runtime asks one question: would the owner want a say in this first. It goes ahead with what he asked for and with ordinary work he would not think twice about, and holds only what he would want a say in. Runs nobody is watching can now use tools that change things, each use judged against what the run is for.
+- `second_look`. Being held is a first judgment. The assistant can make its case once per held change, and a quote of the owner's words is checked against the saved conversation before it counts. If the second judgment clears it, the change is made without asking him.
+- Rules the assistant and the owner can both adjust. The owner's own standing rules live in SOUL under "Go ahead without asking" and "Always ask first", and only his words change them. What the assistant learns he does not mind goes in AGENTS under "Learned go-aheads", which the assistant maintains itself. The judgment reads all three every time.
 - Built-in Thorbit connections: an offer server that needs no key and connects at start, and Thorbit data and Thorbit Reviews servers that connect when the owner texts a Thorbit key, through the new `thorbit_connect` and `thorbit_disconnect` tools. A bundled `thorbit` skill tells the assistant how to use them. `EA_THORBIT=0` removes all of it.
 
 ### Removed
@@ -14,9 +15,8 @@
 
 ### Fixed
 
-- Permission the owner gave earlier in a conversation was not counted. The check that decides whether a change is his now reads the whole conversation in view, treats his earlier texts as his words, and includes a text he sends while the assistant is working.
-- Checking on a running site crawl or audit was treated as a change, so it was refused in scheduled runs and needed a fresh ask in conversation. It is a read now.
-- The assistant can change or remove a watch it made for itself without being asked.
+- Permission the owner gave earlier in a conversation was not counted. The judgment now reads the whole conversation in view, treats his earlier texts as his words, and includes a text he sends while the assistant is working.
+- Checking on a running site crawl or audit was refused in scheduled runs, and a scheduled task could not start the work it was set up for, because runs were never offered tools that change things.
 
 ## [0.1.0] - 2026-12-02
 

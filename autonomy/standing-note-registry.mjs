@@ -4,6 +4,7 @@ const page = (title, sections) => [`# ${title}`, ...Object.entries(sections)
 
 export const observedSection = "Learned from how he responds";
 export const ruleSections = { allow: "Go ahead without asking", ask: "Always ask first" };
+export const learnedSection = "Learned go-aheads";
 export const standingNoteSpecs = {
   soul: {
     title: "SOUL", heading: "Voice, character and standing rules", cap: 3000,
@@ -42,7 +43,7 @@ export const standingNoteSpecs = {
   agents: {
     title: "AGENTS", heading: "Working conventions and lessons", cap: 3000,
     editors: { owner: everything, nightly: everything },
-    template: page("AGENTS", { "Working conventions": [], "Tool notes": [], Lessons: [] }),
+    template: page("AGENTS", { "Working conventions": [], "Tool notes": [], Lessons: [], [learnedSection]: [] }),
   },
   heartbeat: {
     title: "HEARTBEAT", heading: "Upkeep checklist", cap: 2000,

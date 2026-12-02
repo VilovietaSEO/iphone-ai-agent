@@ -1,7 +1,7 @@
 import { historyPair } from "./compaction.mjs";
 import { standingNoteSpecs as specs } from "./autonomy/standing-note-registry.mjs";
 
-export { standingNoteSpecs as specs, observedSection, editableNotes, ruleSections } from "./autonomy/standing-note-registry.mjs";
+export { standingNoteSpecs as specs, observedSection, editableNotes, ruleSections, learnedSection } from "./autonomy/standing-note-registry.mjs";
 
 const lastDateMs = 8_640_000_000_000_000;
 // JSON.parse produces plain objects for JSON records.

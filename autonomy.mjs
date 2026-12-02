@@ -17,7 +17,7 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, sharedModelCatalog, skillModels, smallContext } from "./model-choice.mjs";
 import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editableNotes, lintLine, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
+import { applyEdit, authorized, credentialFree, editableNotes, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -1069,7 +1069,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     });
   }
 
-  const rules = () => Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) =>
-    [kind, sectionLines(notes.soul?.content ?? "", section).map(line => line.trim().replace(/^- /, ""))]));
+  const listed = (note, section) => sectionLines(notes[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
+  const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
+    learned: listed("agents", learnedSection) });
   return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => contents() };
 }
