@@ -19,7 +19,7 @@ const skillReads = new Set([
   "facebook_ad_search", "facebook_page_intel", "facebook_ad_transcribe", "facebook_video_transcribe",
   "google_ads_search", "google_ads_page_intel", "google_ads_transcribe", "linkedin_ads_search",
   "harvest_paa_start", "harvest_paa_status", "news_search", "video_frame_analysis", "video_frame_analysis_status", "credits_info",
-  "map_site_urls", "location_markets", "reddit_thread", "reddit_trending",
+  "map_site_urls", "location_markets", "reddit_thread", "reddit_trending", "check_site_export",
 ]);
 
 const builtInActions = new Set(["gmail_create_reply_draft", "gmail_send_message", "google_calendar_create_event", "zoom_create_meeting", "slack_send_message"]);

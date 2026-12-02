@@ -9,7 +9,7 @@ import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
 import { compileStandingPrompt } from "./autonomy/standing-prompt.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "./extra-context.mjs";
-import { recentTalk } from "./jev.mjs";
+import { recentTalk, standingRules } from "./jev.mjs";
 import { availabilityMeetings, deliveryWindow, eventKey, localDay, rollUp, submit } from "./gate.mjs";
 import { isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
 import { recordActivity } from "./todos.mjs";
@@ -17,7 +17,7 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, sharedModelCatalog, skillModels, smallContext } from "./model-choice.mjs";
 import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editableNotes, lintLine, observedSection, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
+import { applyEdit, authorized, credentialFree, editableNotes, lintLine, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -466,7 +466,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     };
   }
 
-  function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [] }) {
+  function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
     if (!edition) throw new Error("Standing context is not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -479,8 +479,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     const run = { edits: 0 };
     const notAsked = "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so.";
     const hisWords = async change => {
-      const verdict = judge ? await judge("asked", `What Alex just texted:\n${text}\n\nThe change his assistant wants to make:\n${change}`,
-        { background: recentTalk(state.history) }) : null;
+      const verdict = judge ? await judge("asked", `What Alex just texted:\n${said()}${standingRules(rules())}\n\nThe change his assistant wants to make:\n${change}`,
+        { background: talk?.() || recentTalk(state.history) }) : null;
       return verdict ? verdict === "asked" : supported.size === 0;
     };
     const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${specs[note].title}\n\nThe text:\n${value}`) : null);
@@ -1069,5 +1069,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     });
   }
 
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, edition: () => edition, notes: () => contents() };
+  const rules = () => Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) =>
+    [kind, sectionLines(notes.soul?.content ?? "", section).map(line => line.trim().replace(/^- /, ""))]));
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => contents() };
 }

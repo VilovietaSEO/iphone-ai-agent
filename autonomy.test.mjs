@@ -9,7 +9,7 @@ import { createAssistant, createWorker } from "./assistant.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
 import { createAutonomy, learnPass, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
-import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
+import { askedTalk, composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,7 +196,7 @@ test("compiles Markdown system text with the most important sections first", () 
   notes.memory = md("# MEMORY", "", "## Facts", "- Sam is COO at Acme.", "", "## Preferences");
   const text = compileEdition({ notes, blocks, builtAt: morning, zone });
   const order = ["# iPhone AI Agent", "## Who you are", "## Hard limits", "## How you work", "## How you text", "## When to text Alex unprompted",
-    "## Voice and character", "## His preferences for unprompted texts", "## Alex", "## What you know", "## Current picture",
+    "## Voice, character and standing rules", "## His preferences for unprompted texts", "## Alex", "## What you know", "## Current picture",
     "## Working conventions and lessons", "## Upkeep checklist", "## Tool playbooks", "## Managing yourself", "## Reading the Extra context"];
   const positions = order.map(heading => text.indexOf("\n" + heading) + (text.startsWith(heading) ? 1 : 0));
   assert.ok(positions.every(at => at >= 0), "every section is present");
@@ -1203,7 +1203,7 @@ test("the fixed system text tells it how to text: plain, specific, nothing canne
     /Never promise a time/, /plain outcomes, never machinery/, /no asterisks, pound signs/, /Choose a file on purpose, and do not wait to be asked/, /Length alone is never the reason/, /knows the point without opening it/, /never an error code/]) {
     assert.match(section, rule);
   }
-  assert.doesNotMatch(text.slice(text.indexOf("## When to text Alex unprompted"), text.indexOf("## Voice and character")), /\*\*/);
+  assert.doesNotMatch(text.slice(text.indexOf("## When to text Alex unprompted"), text.indexOf("## Voice, character and standing rules")), /\*\*/);
   assert.match(text, /never silence something urgent/);
 });
 
@@ -3171,6 +3171,139 @@ test("a tool that changes something loads like any other, and runs only when he 
   await own.worker.receive(6, "Overwrite your memory note with x.");
   assert.equal(made.length, 1, "the runtime's own notes are never written through a raw tool");
   assert.match(JSON.parse(own.seen[2].messages.at(-1).content).error, /belong to the runtime/);
+});
+
+test("a scheduled task he set up makes the change its instruction calls for, and one the assistant made for itself cannot", async () => {
+  const catalog = [entry("audit_site", "Start a technical audit of a website.", { kind: "write" }), entry("crm_deal_upsert", "Create or update a deal in the CRM.", { kind: "write" })];
+  const watch = origin => ({ id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Riverside audit", instruction: "Start the technical audit of riverside.example and say it is running.",
+    category: "watch", firstAt: "2026-11-30T09:00:00-07:00", frequency: "daily", enabled: true, nextAt: morning - minute,
+    ...(origin === "self" ? { origin, expiresAt: morning + 7 * 24 * 60 * minute } : {}) });
+  const made = [];
+  const asked = [];
+  const judge = judgeBy({ announcement: "answer", asked: context => { asked.push(context); return /\naudit_site: /.test(context) ? "asked" : "not_asked"; } });
+  const start = async (origin, replies) => {
+    const home = await household({ catalog, judge, replies, seed: state => { state.tasks.push(watch(origin)); } });
+    const plain = home.mcp.call;
+    home.mcp.call = async (name, args) => (["audit_site", "crm_deal_upsert"].includes(name) ? (made.push({ name, args }), { ok: true, jobId: "job-1" }) : plain(name, args));
+    return home;
+  };
+  const report = call("report_scheduled_result", { disposition: "quiet" }, "done");
+
+  const his = await start("owner", [call("search_tools", { query: "select:audit_site,crm_deal_upsert" }, "t1"),
+    call("audit_site", { url: "https://riverside.example" }, "a1"), call("crm_deal_upsert", { name: "Riverside" }, "d1"), report]);
+  await his.worker.tick();
+  assert.deepEqual(made, [{ name: "audit_site", args: { url: "https://riverside.example" } }], "the audit the task names is started; the deal it does not name is not made");
+  assert.match(asked[0], /^The scheduled task Alex set up, as it was saved when he asked for it:\nRiverside audit\nStart the technical audit of riverside\.example and say it is running\.\n\nThe change his assistant wants to make while carrying it out:\naudit_site: /,
+    "the decision is made against the task he set up, since no text of his is in a scheduled run");
+  assert.match(JSON.parse(his.seen[3].messages.at(-1).content).error, /scheduled task Alex set up does not clearly call for this exact change/);
+  assert.match(his.seen[0].help.search_tools, /Tools that change something\. They run only when the scheduled task Alex set up, or a standing go-ahead of his, calls for that exact change:\naudit_site, crm_deal_upsert/);
+  assert.equal((await his.store.load()).state.tasks[0].lastResult, "quiet", "the run finished normally");
+
+  const own = await start("self", [call("search_tools", { query: "select:audit_site" }, "t1"), report]);
+  await own.worker.tick();
+  assert.equal(made.length, 1, "a watch the assistant made for itself starts nothing that changes or costs");
+  assert.ok(own.seen.every(step => !step.tools.includes("audit_site")));
+  assert.doesNotMatch(own.seen[0].help.search_tools, /Tools that change something/);
+});
+
+test("permission he gave earlier, or while the assistant was working, still counts, and its own watches are its to remove", async () => {
+  const contexts = [];
+  let verdict = "asked";
+  const judge = async (kind, focus, options = {}) => {
+    if (kind !== "asked") return trusting(kind, focus);
+    contexts.push({ focus, background: options.background ?? "" });
+    return verdict;
+  };
+  const reminder = (title, time) => ({ title, instruction: title + ".", category: "reminder", frequency: "once", firstAt: `2026-12-03T${time}:00-07:00` });
+  const selfWatch = "aaaaaaaa-2222-4333-8444-555555555555";
+  const hisWatch = "bbbbbbbb-2222-4333-8444-555555555555";
+  const home = await household({ judge, replies: [{ content: "Will do." }, { content: "Nothing new." },
+    call("gmail_search_messages", { query: "from:sam" }, "read-1"), call("scheduled_task_create", reminder("Thursday with Sam", "13:30"), "s1"), { content: "Sam said Thursday at 2. Reminder set." }],
+  seed: state => {
+    const watch = (id, origin) => ({ id, title: origin + " watch", instruction: "Check the Acme thread.", category: "watch", firstAt: "2026-12-05T09:00:00-07:00",
+      frequency: "daily", enabled: true, nextAt: morning + 5 * 24 * 60 * minute, ...(origin === "self" ? { origin, expiresAt: morning + 7 * 24 * 60 * minute } : {}) });
+    state.tasks.push(watch(selfWatch, "self"), watch(hisWatch, "owner"));
+  } });
+  const { worker, store, time } = home;
+  await worker.receive(6, "If Sam picks a day, set a reminder for it without asking me.");
+  time.now += minute;
+  await worker.receive(7, "Anything new?");
+  time.now += minute;
+  await worker.receive(8, "What did Sam say?");
+  assert.match(contexts[0].focus, /^What Alex just texted:\nWhat did Sam say\?\n\nThe change his assistant wants to make:\nscheduled_task_create /);
+  assert.match(contexts[0].background, /^Alex: If Sam picks a day, set a reminder for it without asking me\.\nAssistant: Will do\.\nAlex: Anything new\?/,
+    "the decision reads what he said two texts ago, not only the newest text");
+  const bodies = [];
+  const real = createJudge({ key: "k", request: async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "asked", confidence: 0.9 } } }) };
+  } });
+  assert.equal(await real("asked", contexts[0].focus, { background: contexts[0].background }), "asked");
+  assert.match(bodies[0].state.request, /^The conversation so far, oldest first\. Alex's own lines in it count as his words:\nAlex: If Sam picks a day/,
+    "his earlier texts are handed over as his words, not as background");
+  assert.match(bodies[0].questions.route.instructions, /Every one of Alex's own texts counts, not only the newest/);
+  assert.equal(askedTalk([{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }], []), "Alex: a\nAssistant: b\nAlex: c");
+  assert.equal(askedTalk(undefined, [{ user: "x", assistant: "y" }]), "Alex: x\nAssistant: y");
+  assert.match(composeContext("focus", "earlier"), /^Earlier conversation, oldest first, for context only:\nearlier\n\nfocus$/, "other decisions keep their own heading");
+
+  home.replies.push(call("gmail_search_messages", { query: "from:dana" }, "read-2"), call("scheduled_task_create", reminder("Call Dana", "15:00"), "s2"), { content: "Dana has not written. Reminder set." });
+  const waiting = ["Remind me to call Dana at 3 either way."];
+  await home.assistant.reply((await store.load()).state, "Did Dana write back?", { steer: () => waiting.splice(0) });
+  assert.match(contexts.at(-1).focus, /^What Alex just texted:\nDid Dana write back\?\n\nThen, while the assistant was working on that, he texted:\nRemind me to call Dana at 3 either way\.\n\nThe change his assistant wants to make:\nscheduled_task_create /,
+    "a text that arrives while it is working is part of what he said");
+
+  verdict = "not_asked";
+  home.replies.push(call("gmail_search_messages", { query: "acme" }, "read-3"), call("scheduled_task_delete", { id: selfWatch }, "x1"), call("scheduled_task_delete", { id: hisWatch }, "x2"),
+    { content: "I removed my own Acme watch. Yours is still on. Want it removed too?" });
+  time.now += minute;
+  const before = contexts.length;
+  await worker.receive(9, "Anything from Acme?");
+  const titles = (await store.load()).state.tasks.map(task => task.title);
+  assert.ok(!titles.includes("self watch") && titles.includes("owner watch"), "its own watch goes without his say; his stays until he says so");
+  assert.equal(contexts.length, before + 1, "only the change to his watch was put to the decision");
+});
+
+test("a standing go-ahead he gave opens a change without a fresh ask, and an always-ask line holds one", async () => {
+  const catalog = [entry("audit_site", "Start a technical audit of a website.", { kind: "write" })];
+  const asked = [];
+  let verdict = "asked";
+  const judge = judgeBy({ announcement: "answer", fact: "fact", midturn: "add", asked: context => { asked.push(context); return verdict; } });
+  const home = await household({ catalog, judge, replies: [
+    call("standing_note_edit", { note: "soul", action: "add", section: "Go ahead without asking", line: "Start a site audit whenever a staging site changes." }, "e1"), { content: "Saved. I’ll start those without asking." }] });
+  const made = [];
+  const plain = home.mcp.call;
+  home.mcp.call = async (name, args) => (name === "audit_site" ? (made.push(args), { ok: true, jobId: "job-1" }) : plain(name, args));
+  const { worker, store, time, autonomy } = home;
+  await worker.receive(6, "From now on, start a site audit whenever a staging site changes. No need to ask.");
+  assert.deepEqual(autonomy.rules(), { allow: ["Start a site audit whenever a staging site changes."], ask: [] }, "the rule is kept in his words, where only he can change it");
+  const rule = "\n\nStanding rules Alex gave earlier, saved in his words:\nGo ahead without asking:\n- Start a site audit whenever a staging site changes.\n\n";
+
+  home.replies.push(call("search_tools", { query: "select:audit_site" }, "t1"), call("audit_site", { url: "https://staging.example" }, "a1"), call("report_upkeep", { disposition: "quiet", summary: "Started the audit." }, "u1"));
+  const sweep = await home.assistant.run((await store.load()).state, { category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", nextAt: quiet, journal: [] });
+  assert.equal(sweep.summary, "Started the audit.");
+  assert.deepEqual(made, [{ url: "https://staging.example" }], "a run nobody asked for makes a change his standing go-ahead covers");
+  assert.ok(asked.at(-1).startsWith("This is a run Alex did not ask for by text: Upkeep sweep" + rule + "The change his assistant wants to make while carrying it out:\naudit_site: "));
+
+  verdict = "not_asked";
+  home.replies.push(call("search_tools", { query: "select:audit_site" }, "t2"), call("audit_site", { url: "https://elsewhere.example" }, "a2"), call("report_upkeep", { disposition: "quiet", summary: "Nothing to do." }, "u2"));
+  await home.assistant.run((await store.load()).state, { category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", nextAt: quiet, journal: [] });
+  assert.equal(made.length, 1, "a change the go-ahead does not cover is still refused");
+  assert.match(JSON.parse(home.seen.at(-1).messages.at(-1).content).error, /No standing go-ahead of Alex's clearly covers this exact change/);
+
+  const reminder = { title: "Call Dana", instruction: "Call Dana.", category: "reminder", frequency: "once", firstAt: "2026-12-03T15:00:00-07:00" };
+  verdict = "asked";
+  home.replies.push(call("standing_note_edit", { note: "soul", action: "add", section: "Always ask first", line: "Check with me before adding anything to my schedule." }, "e2"), { content: "Saved." });
+  time.now += minute;
+  await worker.receive(7, "Always check with me before adding anything to my schedule.");
+  assert.deepEqual(autonomy.rules().ask, ["Check with me before adding anything to my schedule."]);
+  verdict = "not_asked";
+  const before = asked.length;
+  home.replies.push(call("scheduled_task_create", reminder, "s1"), { content: "Want a reminder to call Dana at 3?" });
+  time.now += minute;
+  await worker.receive(8, "Dana wants a call at 3.");
+  assert.equal(asked.length, before + 1, "with an always-ask rule the decision is consulted even when nothing outside was read");
+  assert.match(asked.at(-1), /Always ask first:\n- Check with me before adding anything to my schedule\.\n\nThe change his assistant wants to make:\nscheduled_task_create /);
+  assert.deepEqual((await store.load()).state.tasks.map(task => task.title), [], "nothing was scheduled without his say");
 });
 
 test("when a tool reports an error, the model is given what it said so it can correct the call", async () => {
