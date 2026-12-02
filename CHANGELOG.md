@@ -4,16 +4,20 @@
 
 ### Added
 
-- How to search. The research guidance in the system text now covers reading what a search request is really asking, resolving what "this" or "my truck" points at, choosing between one search and two to four run side by side, writing queries the way people search, reading titles and snippets before opening a page, and searching again with better words when the first results show the real question.
 - Pictures and videos by text. A text that comes with a picture or a video, or is nothing but one, now reaches the assistant with a note saying what came. `attachment_view` shows it a picture. `video_watch` plays a video: a frame every two seconds taken on the Mac, the sound transcribed, up to 60 frames unless asked for more, and a long video spread out so all of it is covered. The frames go to the model four to a request, up to 50 requests at the same time, each retried twice if it fails, and one last request combines the notes with what was said. A part that never comes back is named in the answer and the rest is still used. Nothing needs installing: frames come from a small helper in `imessage/video-frames`, built from the Swift source beside it. Each look sends the picture or the frames to your model on OpenRouter. `EA_MEDIA=0` turns it off.
-- One judgment instead of a permission check. When the assistant is about to change something after reading outside content, when something reaches other people, and in every run nobody is watching, the runtime asks one question: would the owner want a say in this first. It goes ahead with what he asked for and with ordinary work he would not think twice about, and holds only what he would want a say in. Runs nobody is watching can now use tools that change things, each use judged against what the run is for.
 - `second_look`. Being held is a first judgment. The assistant can make its case once per held change, and a quote of the owner's words is checked against the saved conversation before it counts. If the second judgment clears it, the change is made without asking him.
 - Rules the assistant and the owner can both adjust. The owner's own standing rules live in SOUL under "Go ahead without asking" and "Always ask first", and only his words change them. What the assistant learns he does not mind goes in AGENTS under "Learned go-aheads", which the assistant maintains itself. The judgment reads all three every time.
-- Built-in Thorbit connections: an offer server that needs no key and connects at start, and Thorbit data and Thorbit Reviews servers that connect when the owner texts a Thorbit key, through the new `thorbit_connect` and `thorbit_disconnect` tools. A bundled `thorbit` skill tells the assistant how to use them. `EA_THORBIT=0` removes all of it.
+- Built-in Thorbit connections: an offer server that needs no key and connects at start, and Thorbit data and Thorbit Reviews servers that connect when the owner texts a Thorbit key, through the new `thorbit_connect` and `thorbit_disconnect` tools. A bundled `thorbit` skill tells the assistant how to use them. `EA_THORBIT=0` removes all of it. This brings the bundled skills to 31.
+
+### Changed
+
+- Changes are now judged by whether the owner would want a say first, not by proof that he asked for that exact change. This applies when the assistant is about to change something after reading outside content, when something reaches other people, and in every run nobody is watching. It goes ahead with what he asked for and with ordinary work he would not think twice about, and holds what reaches other people in his name, spends real money he has not agreed to, removes something of his he did not mention, breaks a rule of his, or has no link to anything he said or set up.
+- Scheduled tasks and the assistant's own runs can now use tools that change things or cost credits when that judgment finds the run calls for it. Before this they could only read. Sending mail or messages to other people from such a run is still limited to the drafts and replies the run is set up for. If you would rather be asked, tell the assistant so and it keeps that as a standing rule.
+- The assistant searches with more thought. Its research guidance now covers reading what a search request is really asking, resolving what "this" or "my truck" points at, choosing between one search and two to four run side by side, writing queries the way people search, reading titles and snippets before opening a page, and searching again with better words when the first results show the real question.
 
 ### Removed
 
-- The bundled skill catalog now includes 31 skills.
+- One bundled skill was removed from the catalog.
 
 ### Fixed
 

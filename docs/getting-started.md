@@ -74,6 +74,21 @@ A video is sampled on your Mac, one frame every two seconds, and its sound is tr
 
 Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
 
+
+## What it asks you about
+
+Most of what the assistant does needs no permission, and it should not ask you about things you plainly would not mind. Before it changes something after reading mail or a web page, before anything reaches other people, and in every run nobody is watching, it makes one judgment: would you want a say in this first.
+
+It goes ahead with what you asked for, agreed to or set up, and with ordinary work toward that. It holds anything that reaches other people in your name, spends real money you have not agreed to, removes something of yours you did not mention, or has no link to anything you said. When it holds something it first reconsiders, and only then tells you in one line what it would do.
+
+You can move that line by saying so:
+
+- “From now on, start a site audit whenever a staging site changes. No need to ask.” It keeps this as a standing rule and stops asking.
+- “Always check with me before adding anything to my schedule.” It keeps this too, and asks every time.
+- “Stop asking me about that, I don't care.” It notes what it has learned you do not mind.
+
+Scheduled tasks and the assistant's own background runs follow the same judgment, so a task you set up to start an audit can start it. Those runs can use tools that cost credits when the task calls for it. Sending mail or messages to other people from a run nobody is watching stays limited to the drafts and replies that run is set up for.
+
 ## What it does without being asked
 
 With `EA_AUTONOMY=1` in your settings, which the installer sets, the assistant also:

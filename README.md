@@ -113,6 +113,10 @@ Use a spare Mac as the host. It needs macOS 14 or newer, Node.js 24 or newer, an
 | Get a reminder | “Remind me tomorrow at 8:30 a.m. to call the client.” |
 | Catch a change | “Check for a response every hour and text me when one arrives.” |
 | Prepare for a meeting | “Check the calendar invite and the latest emails. What do I need to decide?” |
+| Ask about a photo or a video | Send the picture or clip, with or without words: “What’s wrong with this?” |
+| Stop being asked about something | “From now on, go ahead and do that without asking me.” |
+
+The assistant goes ahead with what you asked for and with ordinary work you would not think twice about. It checks with you before anything that reaches other people, spends real money or removes something of yours, and you can change where that line sits by telling it. See [what it asks you about](docs/getting-started.md#what-it-asks-you-about) and [pictures and videos](docs/getting-started.md#pictures-and-videos).
 
 Connected-account actions depend on the services and permissions you configure. The [full reference](docs/reference.md) covers skills, settings, and optional capabilities such as running Codex or Claude Code from a text.
 
