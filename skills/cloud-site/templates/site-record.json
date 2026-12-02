@@ -1,0 +1,83 @@
+{
+  "schema": "cloud-site-record.v1",
+  "slug": "",
+  "property_id": "",
+  "business": "",
+  "topic": "",
+  "city": "",
+  "set": "A | B | ...",
+  "host": "github-pages | cloudflare-pages | tigris | vercel | neon-object-storage | amazon-s3 | azure-blob | google-cloud-storage | backblaze-b2 | digitalocean-spaces | scaleway-object-storage | exoscale-sos | dreamobjects | oracle-cloud-object-storage | hetzner-object-storage | alibaba-oss",
+  "host_reason": "",
+  "search_visibility": "index_follow",
+  "source_property": {
+    "url": "",
+    "label": "",
+    "verified": false,
+    "verified_at": "",
+    "verification_artifact": ""
+  },
+  "access_receipt": {
+    "preflight": "",
+    "account_identity": "",
+    "authenticated_session": "",
+    "credential": "",
+    "resource": "",
+    "public_configuration": "",
+    "selected_at": ""
+  },
+  "content_contract": {
+    "decision_id": "",
+    "research_artifacts": [],
+    "overlap_report": "",
+    "source_link_report": ""
+  },
+  "design_contract": {
+    "reference": "page-qualities Fernhollow worked example and source",
+    "difference_ledger": "",
+    "plan_ledger": "",
+    "audit_ledger": ""
+  },
+  "site_dir": "",
+  "context_manifest": "research/context-manifest.json",
+  "facts": "",
+  "research_routes": {
+    "primary": "mcp-scraper",
+    "fallbacks": ["codex-native-browser", "native-web-search"],
+    "receipts": []
+  },
+  "plan_ledger": "",
+  "audit_ledger": "",
+  "audit_verdict": "PASS | REPAIR | BLOCKED",
+  "content_sha256": "",
+  "deployments": [
+    {
+      "host": "",
+      "project": "",
+      "url": "",
+      "deployed": "",
+      "verified": false,
+      "verify_json": ""
+    }
+  ],
+  "canonical_host": "",
+  "pages": [
+    {
+      "file": "index.html",
+      "slug": "",
+      "property_id": "",
+      "content_id": "",
+      "decision_id": "",
+      "source_property_url": "",
+      "title": "",
+      "topic": "",
+      "url": "",
+      "canonical": ""
+    }
+  ],
+  "outbound": {
+    "money_site": [],
+    "profiles": [],
+    "siblings": []
+  },
+  "inbound_from_siblings": []
+}

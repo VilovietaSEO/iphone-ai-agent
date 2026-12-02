@@ -1,0 +1,713 @@
+import { createHash } from "node:crypto";
+import { recentTalk } from "../jev.mjs";
+import { maxSettledOwnerRows, nextOccurrence } from "../schedules.mjs";
+import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../compaction.mjs";
+import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
+import { recordActivity } from "../todos.mjs";
+import { eventKey } from "../gate.mjs";
+import { executiveReplyPrefix } from "./routing.mjs";
+
+const gmailConnectRequest = /^(?:please\s+)?(?:connect|link|authorize|set up) (?:my |another )?gmail[.!?]*$/i;
+const gmailLinkRequest = /^(?:(?:send|text) me (?:the )?)?gmail (?:sign[- ]in|oauth|connect)(?: link)?[.!?]*$/i;
+const gmailStatusRequest = /^check (?:my )?gmail connection[.!?]*$/i;
+const preferenceCommand = /^proactive preferences:\s*(.+)$/is;
+const standingNoticeFeedback = /^(?:going forward|from now on|as a standing preference)[, ]+((?:only |never |don't |do not )?(?:text|notify|alert|tell) me\b.+)$/is;
+const preferenceStatus = /^(?:show|list) (?:my )?proactive preferences[.!?]*$/i;
+const publishRequest = /^publish (github pages|vercel) ([a-z][a-z0-9]*(?:-[a-z0-9]+)*)[.!]?$/i;
+
+const bubble = 650;
+
+function pieces(paragraph) {
+  if (paragraph.length <= bubble) return [paragraph];
+  const parts = [];
+  let current = "";
+  const add = (unit, joiner) => {
+    if (current && (current + joiner + unit).length > bubble) {
+      parts.push(current);
+      current = "";
+    }
+    current = current ? current + joiner + unit : unit;
+  };
+  for (const sentence of paragraph.split(/(?<=[.!?]["”’)]*)\s+(?=\S)/)) {
+    if (sentence.length <= bubble) add(sentence, " ");
+    else for (const word of sentence.split(/\s+/)) for (const chunk of word.match(new RegExp(`.{1,${bubble}}`, "gs"))) add(chunk, " ");
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+export function bubbles(body) {
+  const texts = [];
+  const paragraphs = body.split(/\n\s*\n/).map(item => item.trim()).filter(Boolean)
+    .filter((item, index, all) => index === 0 || item.replace(/\s+/g, " ") !== all[index - 1].replace(/\s+/g, " "));
+  for (const part of paragraphs.flatMap(pieces)) {
+    if (texts.length && (texts.at(-1) + "\n\n" + part).length <= bubble) texts[texts.length - 1] += "\n\n" + part;
+    else texts.push(part);
+  }
+  return texts;
+}
+
+export function formatDelivery(body) {
+  if (typeof body !== "string") {
+    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body }];
+  }
+  const texts = bubbles(body);
+  if (texts.length <= 3) return texts.map(text => ({ text }));
+  return [{ text: `${texts[0]}\n\nThe full version is attached.`, attachment: {
+    title: "iPhone AI Agent", markdown: body, format: "pdf",
+  } }];
+}
+
+const sources = [[/^gmail_|^outlook_.*message/, "your mail"], [/calendar|_events?$/, "your calendar"], [/^crm_/, "the CRM"],
+  [/^slack_/, "Slack"], [/^memory_|^standing_|^self_|^todo_|^scheduled_task_/, "my notes"], [/search_serp|youtube|extract_url/, "the web"]];
+
+export function progressLine(names) {
+  const seen = [...new Set(names.flatMap(name => sources.find(([pattern]) => pattern.test(name))?.[1] ?? []))].slice(0, 2);
+  return seen.length ? `Checking ${seen.join(" and ")}.` : null;
+}
+
+function failureText({ timedOut, status, reason, done }) {
+  const after = done ? ` after checking ${done}` : "";
+  if (timedOut) return `I ran out of time on that${after}. I stopped there, so tell me if you want me to keep going.`;
+  if (status === 402) return "I can’t reach my model because the account is out of credit.";
+  if (status === 429) return "My model is rate-limiting me right now, so I couldn’t answer that one.";
+  if (status >= 500) return "My model isn’t responding right now, so I couldn’t answer that one.";
+  if (status) return "My model rejected that request, so I couldn’t answer it.";
+  if (reason === "steps") return `I ran out of steps${after} before I could finish. Ask me to continue and I’ll pick it up.`;
+  if (reason === "length") return `I ran out of room before I could finish that${after}. Ask me again, or for one piece of it at a time.`;
+  if (reason === "reply") return `My model sent back something I couldn’t use${after}. Ask me again.`;
+  return `Something broke on my side${after}. Ask me again, or ask what I got through.`;
+}
+
+const scheduleRetry = { quickTries: 2, quickMs: 10 * 60_000, hourlyMs: 60 * 60_000, windowMs: 10 * 60 * 60_000 };
+
+function ownerRowSettled({ cursor, settledOwnerRows }, rowid) {
+  return rowid <= (cursor ?? 0) || (settledOwnerRows?.includes(rowid) ?? false);
+}
+
+function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
+  const settled = new Set([...(state.settledOwnerRows ?? []), ...rows]);
+  let nextPending = Infinity;
+  for (const rowid of pending) {
+    if (!settled.has(rowid) && rowid > (state.cursor ?? 0)) nextPending = Math.min(nextPending, rowid);
+  }
+  let cursor = state.cursor;
+  for (const rowid of settled) {
+    if (rowid <= highestOfferedOwnerRow && rowid < nextPending && rowid > (cursor ?? 0)) cursor = rowid;
+  }
+  const settledOwnerRows = [...settled].filter(rowid => rowid > (cursor ?? 0)).sort((a, b) => a - b);
+  return { cursor, settledOwnerRows };
+}
+
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, transcript, checkpoint, judge, initialOwnerSettlement }) {
+  let tail = Promise.resolve();
+  const work = new Set();
+  const deadline = new AbortController();
+  let closing = false;
+  let shutdownPromise;
+  let shutdownFailed = false;
+  let compacting;
+  let retryCompactionAt = 0;
+  let tapbackFailures = 0;
+  let condensing;
+  let running;
+  const pendingOwnerRows = new Set();
+  let highestOfferedOwnerRow = 0;
+  let ownerSettlement;
+  let settlementLoad;
+  let settlementFailure;
+
+  function track(job) {
+    work.add(job);
+    void job.then(
+      () => { work.delete(job); },
+      () => {
+        work.delete(job);
+        if (closing && !deadline.signal.aborted) shutdownFailed = true;
+      },
+    );
+    return job;
+  }
+
+  function shutdown({ timeoutMs = 15_000, waitFor = [] } = {}) {
+    if (shutdownPromise) return shutdownPromise;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
+      throw new RangeError("Worker shutdown requires a finite timeout.");
+    }
+    closing = true;
+    let timer;
+    const expired = new Promise(resolve => {
+      timer = setTimeout(() => {
+        resolve({ disposition: "timeout" });
+        deadline.abort();
+        running?.controller.abort(deadline.signal.reason);
+      }, timeoutMs);
+    });
+    const drained = (async () => {
+      for (const job of waitFor) track(job);
+      // Compaction and in-flight callbacks can enqueue additional serial work.
+      while (work.size && !deadline.signal.aborted) await Promise.allSettled([...work]);
+      return { disposition: shutdownFailed || settlementFailure ? "failed" : "drained" };
+    })();
+    shutdownPromise = Promise.race([expired, drained]).finally(() => clearTimeout(timer));
+    return shutdownPromise;
+  }
+
+  function rememberOwnerSettlement({ cursor, settledOwnerRows }) {
+    highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
+    ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
+  }
+  if (initialOwnerSettlement) rememberOwnerSettlement(initialOwnerSettlement);
+
+  async function commitOwnerState(state, revision, rows) {
+    deadline.signal.throwIfAborted();
+    try {
+      if (rows) {
+        const { cursor, settledOwnerRows } = settleOwnerRows(state, pendingOwnerRows, rows, highestOfferedOwnerRow);
+        if (settledOwnerRows.length > maxSettledOwnerRows) throw new Error("Owner row settlement exceeds its receipt limit.");
+        state.cursor = cursor;
+        if (settledOwnerRows.length) state.settledOwnerRows = settledOwnerRows;
+        else delete state.settledOwnerRows;
+      }
+      const saved = await store.save(state, revision);
+      rememberOwnerSettlement(saved.state);
+      for (const rowid of rows ?? []) pendingOwnerRows.delete(rowid);
+      return saved;
+    } catch (error) {
+      settlementFailure = error;
+      throw error;
+    }
+  }
+
+  function compactTranscript() {
+    if (closing || !transcript || !checkpoint || condensing || !transcript.due()) return condensing;
+    condensing = track((async () => {
+      const plan = transcript.plan();
+      if (!plan) return;
+      if (loop) await loop.learn().catch(() => log("Learning pass deferred."));
+      deadline.signal.throwIfAborted();
+      let markdown;
+      let recovered = false;
+      try {
+        markdown = await checkpoint(plan);
+      } catch {
+        markdown = recoverCheckpoint(plan);
+        recovered = true;
+      }
+      const saved = await serial(() => transcript.commit(plan, markdown, { recovered }));
+      if (saved) log(`Conversation compacted through turn ${plan.through}${recovered ? " with a reduced-detail checkpoint" : ""}: about ${transcript.estimate()} tokens now.`);
+    })().catch(() => {
+      if (closing && !deadline.signal.aborted) shutdownFailed = true;
+      log("Conversation compaction did not finish.");
+    }).finally(() => { condensing = undefined; }));
+    return condensing;
+  }
+
+  function compactHistory() {
+    if (closing || !summarize || compacting || now() < retryCompactionAt) return compacting;
+    compacting = track((async () => {
+      if (loop) await loop.learn().catch(() => log("Learning pass deferred."));
+      const { state } = await store.load();
+      const plan = checkpointPlan(state, now());
+      if (!plan) return;
+      deadline.signal.throwIfAborted();
+      const entries = await summarize(plan);
+      await serial(async () => {
+        const { state: latest, revision } = await store.load();
+        if (mergeCheckpoint(latest, plan, entries, now())) {
+          await store.save(latest, revision);
+          log("Conversation checkpoint saved.");
+        }
+      });
+    })().catch(() => {
+      if (closing && !deadline.signal.aborted) shutdownFailed = true;
+      retryCompactionAt = now() + 60_000;
+      log("Conversation compaction deferred.");
+    }).finally(() => { compacting = undefined; }));
+    return compacting;
+  }
+
+  function serial(operation) {
+    const job = tail.then(() => {
+      deadline.signal.throwIfAborted();
+      if (settlementFailure) throw settlementFailure;
+      return operation();
+    });
+    tail = job.catch(() => {});
+    return track(job);
+  }
+
+  async function deliver(body, attachment, { reportUnknown = true } = {}) {
+    if (deadline.signal.aborted) return "unknown";
+    try {
+      await send(body ? executiveReplyPrefix + body : "", attachment);
+      return "accepted";
+    } catch {
+      if (reportUnknown) log("Messages did not confirm acceptance. The text will not be resent automatically.");
+      return "unknown";
+    }
+  }
+
+  async function deliverAnswer(body) {
+    const parts = formatDelivery(body);
+    const accepted = [];
+    for (const part of parts) {
+      const receipt = await deliver(part.text, part.attachment);
+      if (receipt !== "accepted") break;
+      // The attachment formatter can change the caption when it falls back to Markdown.
+      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : part.text);
+    }
+    const acceptedParts = accepted.length;
+    const totalParts = parts.length;
+    const outcome = !acceptedParts ? "unknown" : acceptedParts === totalParts ? "accepted" : "partial";
+    return { receipt: { outcome, totalParts, acceptedParts }, acceptedText: accepted.join("\n\n") };
+  }
+
+  function deliveryAnnotation({ outcome, acceptedParts, totalParts }) {
+    if (outcome === "accepted") return "";
+    if (!totalParts) return "[No reply parts were dispatched.]";
+    const unsent = totalParts - acceptedParts - 1;
+    return `[Messages receipt ${outcome}: ${acceptedParts} of ${totalParts} parts accepted. The next receipt is unknown. ${unsent} later parts were never attempted.]`;
+  }
+
+  function withAnnotation(text, annotation) {
+    return [text, annotation].filter(Boolean).join("\n\n");
+  }
+
+  const speak = (state, situation, fallback) => assistant.say ? assistant.say(state, situation, fallback) : fallback;
+  const exact = "Keep every name, number, time and quoted phrase exact.";
+
+  const remember = (user, assistant) => transcript?.append({ user, assistant }).catch(() => log("The conversation transcript could not be written."));
+  const onItsOwn = text => remember(`[Runtime note: Alex did not text. You sent the next message on your own at ${new Date(now()).toISOString()}.]`, text);
+  async function deliverUnprompted(text, attachment, options) {
+    const receipt = await deliver(text, attachment, options);
+    if (receipt === "accepted" && text) await onItsOwn(attachment ? `${text}\n[You attached the file “${attachment.title}”.]` : text);
+    return receipt;
+  }
+
+  const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false });
+
+  async function tellAgentRuns(state) {
+    const ended = agents ? await agents.finished().catch(() => {
+      log("The ended agent runs could not be read.");
+      return [];
+    }) : [];
+    for (const run of ended) {
+      const body = await speak(state, { facts: run.facts, guide: run.guide }, run.fallback);
+      const { receipt } = await deliverAnswer(body);
+      deadline.signal.throwIfAborted();
+      if (receipt.outcome === "accepted" && typeof body === "string") await onItsOwn(body);
+      log(`Agent run ${run.id} ${run.state}: text to the owner ${receipt.outcome}.`);
+    }
+  }
+
+  async function receive(rowid, text, origin) {
+    const { state: workerState, revision } = await store.load();
+    deadline.signal.throwIfAborted();
+    if (ownerRowSettled(workerState, rowid)) {
+      pendingOwnerRows.delete(rowid);
+      return;
+    }
+    const publish = publishSite && publishRequest.exec(text.trim());
+    if (publish) {
+      const [, host, slug] = publish;
+      await commitOwnerState(workerState, revision, [rowid]);
+      void track((async () => {
+        deadline.signal.throwIfAborted();
+        try {
+          const result = await publishSite(host.toLowerCase() === "vercel" ? "vercel" : "github-pages", slug.toLowerCase());
+          await deliver(result);
+        } catch {
+          await deliver("I couldn’t start that publish. Check the provider and exact staged site name.");
+        }
+      })());
+      return;
+    }
+    const preference = (preferenceCommand.exec(text.trim())?.[1] ??
+      standingNoticeFeedback.exec(text.trim())?.[1])?.trim();
+    if (!autonomy && (preference || preferenceStatus.test(text.trim()))) {
+      const clearing = /^clear$/i.test(preference ?? "");
+      const safe = preference && preference.length <= 800 &&
+        historyPair(now(), preference, "").user === preference;
+      if (clearing) delete workerState.proactivePreference;
+      else if (safe) workerState.proactivePreference = preference;
+      await commitOwnerState(workerState, revision, [rowid]);
+      const outcome = clearing ? "Cleared your proactive preferences." : safe ? "Saved. I’ll use that when deciding what to text you."
+        : preference ? "Keep it under 800 characters and leave out credentials."
+          : workerState.proactivePreference ?? "I use the morning rundown and only text later when something needs your attention.";
+      await deliver(await speak(workerState, { asked: text, facts: [clearing ? "His saved proactive preference was cleared."
+        : safe ? `His proactive preference was saved as: ${preference}` : preference ? "The preference was not saved: it was over 800 characters or held credentials."
+          : `His saved proactive preference is: ${workerState.proactivePreference ?? "none, so the default applies: a morning rundown, and later texts only when something needs him."}`],
+      guide: exact }, outcome));
+      return;
+    }
+    if (countGmail && gmailStatusRequest.test(text.trim())) {
+      await commitOwnerState(workerState, revision, [rowid]);
+      let message;
+      try {
+        const result = await countGmail();
+        const { count, omittedConnections } = typeof result === "number" ? { count: result, omittedConnections: 0 } : result;
+        if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(omittedConnections) || omittedConnections < 0) {
+          throw new Error("Gmail connection count is unavailable.");
+        }
+        message = count === 1 ? "I see one saved Gmail connection with mail access."
+          : count > 1 ? `I see ${count} saved Gmail connections with mail access.`
+            : omittedConnections > 0 ? "I couldn’t verify any saved Gmail connection with mail access."
+              : "I don’t see a saved Gmail connection with mail access. Text “Connect Gmail” to get a sign-in link.";
+        if (omittedConnections > 0) {
+          message += ` The connection list was incomplete. I couldn’t verify ${omittedConnections} account${omittedConnections === 1 ? "" : "s"}.`;
+        }
+      } catch {
+        message = "I couldn’t check the Gmail connection right now.";
+      }
+      await deliver(await speak(workerState, { asked: text, facts: [message], guide: exact }, message));
+      return;
+    }
+    if (connectGmail && (gmailConnectRequest.test(text.trim()) || gmailLinkRequest.test(text.trim()))) {
+      await commitOwnerState(workerState, revision, [rowid]);
+      let lead;
+      let link;
+      try {
+        link = await connectGmail();
+        lead = "Tap to approve Gmail access. Once you're done, text “Check Gmail connection.”";
+      } catch {
+        log("Gmail authorization link was unavailable.");
+        link = "https://mcpscraper.dev/dashboard/integrations/google-mail";
+        lead = "Start Gmail setup here and approve access in your browser.";
+      }
+      const written = await speak(workerState, { asked: text, facts: [lead],
+        guide: "The runtime adds the link on its own line right after your text. Do not write a link or mention a URL." }, lead);
+      await deliver(`${written}
+
+${link}`);
+      return;
+    }
+    loop?.ownerSpoke(workerState);
+    if (autonomy && workerState.proactivePreference) await autonomy.adoptPreference(workerState).catch(() => log("The saved preference could not be moved into the preferences note."));
+    await transcript?.seed(workerState.history).catch(() => log("The conversation transcript could not be seeded."));
+    deadline.signal.throwIfAborted();
+    let proposedWorkerState = structuredClone(workerState);
+    let answer;
+    let acknowledgement;
+    let answered = false;
+    let finish = () => {};
+    const done = new Promise(resolve => { finish = () => resolve(null); });
+    const steps = [];
+    let gesture;
+    const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
+    const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
+      if (deadline.signal.aborted) return Promise.resolve(false);
+      if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
+      gesture = { reaction, sent: track((async () => {
+        const sent = await react(origin.chatId, reaction);
+        tapbackFailures = sent ? 0 : tapbackFailures + 1;
+        if (!sent) log("A tapback did not go through. Tapbacks are off for a day.");
+        return sent;
+      })()) };
+      return gesture.sent;
+    } : undefined;
+    const nudge = tap ? setTimeout(() => { void tap("like"); }, acknowledgeAfterMs / 2) : undefined;
+    const progress = setTimeout(() => {
+      acknowledgement = track((async () => {
+        if (gesture && await gesture.sent) await Promise.race([done, new Promise(resolve => setTimeout(resolve, acknowledgeAfterMs * 2))]);
+        if (answered) return;
+        const doing = progressLine(steps);
+        const line = await Promise.race([done, speak(workerState, { asked: text,
+          facts: [doing ? `You are still working on it. So far: ${doing.toLowerCase()}` : "You are still working out the answer and have not looked anything up yet."],
+          guide: "Tell him in one short line what you are doing for this request right now. Under 14 words. Do not answer the request yet." },
+        doing ?? "Still working on this.")]);
+        if (!answered && line) await deliver(line);
+      })());
+    }, acknowledgeAfterMs);
+    const onProgress = names => { steps.push(...names); };
+    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], text, steps, talk: recentTalk(workerState.history) };
+    const steer = () => {
+      const items = turn.inbox.splice(0);
+      turn.taken.push(...items);
+      return items.map(item => item.text);
+    };
+    const forget = rewrite => {
+      text = turn.text = rewrite(text);
+      turn.talk = rewrite(turn.talk);
+      for (const item of [...turn.inbox, ...turn.taken, ...turn.stops]) item.text = rewrite(item.text);
+      rewriteOwnerWords(workerState, rewrite);
+    };
+    try {
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, onUsage: tokens => transcript?.observe(tokens),
+        steer, forget, signal: turn.controller.signal });
+      turn.controller.signal.throwIfAborted();
+    } catch (error) {
+      deadline.signal.throwIfAborted();
+      if (proposedWorkerState.autonomy) workerState.autonomy = proposedWorkerState.autonomy;
+      proposedWorkerState = workerState;
+      if (turn.stops.length) {
+        const checked = progressLine(steps)?.slice(9, -1);
+        log("Assistant turn stopped by Alex.");
+        answer = await speak(workerState, { asked: text, facts: ["Alex told you to stop while you were still working on this.",
+          checked ? `You had checked ${checked}.` : "You had not finished anything yet.", "You have stopped."],
+        guide: "Confirm in a few words that you stopped. Say what you had got through only if it is useful to him." },
+        checked ? `Stopped. I’d only got as far as checking ${checked}.` : "Stopped.");
+        recordActivity(proposedWorkerState, now(), `Stopped by Alex${checked ? ` after checking ${checked}` : ""}, on: ${text.replace(/\s+/g, " ").slice(0, 70)}`);
+      } else {
+        const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+        const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null;
+        if (status === 400 || status === 413) transcript?.observe(Number.MAX_SAFE_INTEGER);
+        const checked = progressLine(steps)?.slice(9, -1);
+        log(timedOut ? "Assistant reply timed out." : status ? `Assistant model returned HTTP ${status}.`
+          : `Assistant turn did not finish (${error?.reason ?? error?.name ?? "error"}).`);
+        const fixed = failureText({ timedOut, status, reason: error?.reason, done: checked });
+        answer = status ? fixed : await speak(workerState, { asked: text, facts: [
+          `Your reply to this text failed: ${timedOut ? "it ran out of time" : error?.reason === "steps" ? "it ran out of steps" : error?.reason === "length" ? "the answer ran past what you can write in one go" : "something broke on your side"}.`,
+          checked ? `Before that you had checked ${checked}.` : "You had not checked anything yet.",
+          "You have stopped. Nothing more happens unless he asks."],
+        guide: "Tell him plainly what went wrong and what you got through, then the next step in a few words." }, fixed);
+        recordActivity(proposedWorkerState, now(), `Reply failed (${timedOut ? "timed out" : status ? "model error " + status : error?.reason ?? "internal error"})` +
+          `${checked ? ` after checking ${checked}` : ""}, on: ${text.replace(/\s+/g, " ").slice(0, 70)}`);
+      }
+    } finally {
+      running = undefined;
+      answered = true;
+      clearTimeout(progress);
+      clearTimeout(nudge);
+      finish();
+    }
+    if (typeof answer === "string" && bubbles(answer).length > 3 && assistant.shape) {
+      const shaped = await assistant.shape(workerState, text, answer);
+      if (typeof shaped === "string" ? bubbles(shaped).length <= 3 : shaped?.markdown) answer = shaped;
+    }
+    const absorbed = [...turn.taken, ...turn.stops];
+    const said = [text, ...absorbed.map(item => item.text)].join("\n");
+    const tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
+    const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
+    const receivedAt = now();
+    proposedWorkerState.history.push(historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
+      tapbackText || pending));
+    boundHistory(proposedWorkerState, receivedAt);
+    if (tapbackFailures && proposedWorkerState.autonomy) {
+      proposedWorkerState.autonomy.tapbackOffUntil = receivedAt + 86_400_000;
+      tapbackFailures = 0;
+    }
+    // Commit schedule edits and claim the text together before touching Messages.
+    const committed = await commitOwnerState(proposedWorkerState, revision, [rowid, ...absorbed.map(item => item.rowid)]);
+    deadline.signal.throwIfAborted();
+    let observed = committed.state;
+    await acknowledgement;
+    let receipt = null;
+    let receiptPersisted = null;
+    let transcriptText = tapbackText;
+    if (!tapbackText) {
+      const delivery = await deliverAnswer(answer);
+      deadline.signal.throwIfAborted();
+      receipt = delivery.receipt;
+      const annotation = deliveryAnnotation(receipt);
+      const safeText = historyPair(receivedAt, "", delivery.acceptedText).assistant;
+      transcriptText = withAnnotation(safeText, annotation);
+      const finalState = structuredClone(committed.state);
+      const textLimit = 1600 - (annotation ? annotation.length + 2 : 0);
+      const abbreviated = "\n[Earlier reply abbreviated for context.]";
+      finalState.history.at(-1).assistant = withAnnotation(
+        safeText.length <= textLimit ? safeText : safeText.slice(0, textLimit - abbreviated.length) + abbreviated, annotation);
+      boundHistory(finalState, receivedAt);
+      try {
+        const saved = await store.save(finalState, committed.revision);
+        observed = saved.state;
+        receiptPersisted = true;
+      } catch {
+        receiptPersisted = false;
+        const uncertain = "Messages receipt persistence was unconfirmed. The reply will not be resent automatically.";
+        log(uncertain);
+        transcriptText = withAnnotation(transcriptText, `[${uncertain}]`);
+      }
+    }
+    loop?.observe(observed);
+    await transcript?.append({ user: said, tools: steps, assistant: transcriptText })
+      .catch(() => log("The conversation transcript could not be written."));
+    if (checkpointPlan(observed, receivedAt)) void compactHistory();
+    void compactTranscript();
+    return {
+      result: turn.stops.length ? { disposition: "aborted" } : { disposition: "completed", receipt, receiptPersisted },
+      late: turn.inbox.map(item => item.completed),
+    };
+  }
+
+  async function steerArrival(turn, item) {
+    const { rowid, text } = item;
+    const done = progressLine(turn.steps)?.slice(9, -1);
+    const queued = turn.inbox.map(item => item.text);
+    const wants = judge ? await judge("midturn", [`The request being worked on:\n${turn.text}`,
+      `What the assistant has done on it so far:\n${done ? `Checked ${done}.` : "Nothing yet."}`,
+      ...(queued.length ? [`Texts he already sent during this work:\n${queued.join("\n")}`] : []),
+      `The new text:\n${text}`].join("\n\n"), { background: turn.talk }) : null;
+    deadline.signal.throwIfAborted();
+    if (ownerRowSettled(ownerSettlement, rowid)) {
+      pendingOwnerRows.delete(rowid);
+      return true;
+    }
+    if (running !== turn || wants === "separate") return false;
+
+    const stopping = wants === "stop";
+    const committed = [turn.rowid, ...turn.taken.concat(turn.stops).map(item => item.rowid)];
+    const followUps = turn.inbox.map(item => item.rowid);
+    if (stopping) committed.push(rowid);
+    else followUps.push(rowid);
+
+    // steer drains the current inbox together. Check both whether the model
+    // takes those rows and whether they remain pending at the commit.
+    const fits = rows => settleOwnerRows(ownerSettlement, pendingOwnerRows, rows, highestOfferedOwnerRow)
+      .settledOwnerRows.length <= maxSettledOwnerRows;
+    if (!fits(committed) || (followUps.length && !fits([...committed, ...followUps]))) return false;
+    if (stopping) {
+      turn.stops.push(item);
+      turn.controller.abort();
+    } else {
+      turn.inbox.push(item);
+    }
+    return true;
+  }
+
+  async function admit(rowid, text, origin, allowSteering) {
+    if (!Number.isSafeInteger(rowid) || rowid <= 0 || pendingOwnerRows.has(rowid)) return;
+    if (settlementFailure) throw settlementFailure;
+    // Ordered intake offers only verified rows. A saved sparse receipt proves
+    // settlement of that row, while intake proves how far this session has read.
+    highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, rowid);
+    pendingOwnerRows.add(rowid);
+    if (!ownerSettlement) {
+      settlementLoad ??= store.load().then(({ state }) => {
+        if (!ownerSettlement) rememberOwnerSettlement(state);
+      });
+      await settlementLoad;
+    }
+    deadline.signal.throwIfAborted();
+    if (ownerRowSettled(ownerSettlement, rowid)) {
+      pendingOwnerRows.delete(rowid);
+      return;
+    }
+    const item = { rowid, text };
+    const decision = allowSteering && running ? steerArrival(running, item) : null;
+
+    // Reserve the fallback's position in arrival order while decisions may finish
+    // in a different order. Classification and cancellation run outside this queue.
+    const job = serial(async () => {
+      await decision;
+      if (pendingOwnerRows.has(rowid)) return receive(rowid, text, origin);
+    });
+    item.completed = job.then(async completion => {
+      if (!completion) return;
+      await Promise.all(completion.late);
+      return completion.result;
+    });
+
+    // A steered arrival acknowledges admission immediately. If it was never used,
+    // the original turn reports any failure from the queued fallback.
+    void item.completed.catch(() => {});
+    if (await decision) return;
+    return item.completed;
+  }
+
+  function accept(rowid, text, origin, allowSteering) {
+    if (closing) return Promise.reject(new Error("Messages worker admission is closed."));
+    return track(admit(rowid, text, origin, allowSteering));
+  }
+
+  function scheduledTick() {
+    return serial(async () => {
+      const { state, revision } = await store.load();
+      deadline.signal.throwIfAborted();
+      loop?.observe(state);
+      await tellAgentRuns(state);
+      deadline.signal.throwIfAborted();
+      if (checkpointPlan(state, now())) void compactHistory();
+      void compactTranscript();
+      const activeScheduledTasks = state.tasks.filter(task => task.enabled && !(task.origin === "self" && state.autonomy?.paused))
+        .sort((a, b) => a.nextAt - b.nextAt);
+      const scheduledTask = activeScheduledTasks[0];
+      if (!scheduledTask || scheduledTask.nextAt > now()) return scheduledTask?.nextAt ?? null;
+      const expectedAt = scheduledTask.nextAt;
+      const firedAt = now();
+      let result;
+      try {
+        result = await assistant.run(state, { ...scheduledTask, signal: deadline.signal });
+      } catch {
+        result = { disposition: "unavailable" };
+      }
+      deadline.signal.throwIfAborted();
+      const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: state.zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
+      const missedAt = scheduledTask.retryingSince ?? expectedAt;
+      const tries = (scheduledTask.attempts ?? 0) + 1;
+      if (result.disposition === "unavailable" && scheduledTask.category !== "reminder") {
+        const retryAt = now() + (tries <= scheduleRetry.quickTries ? scheduleRetry.quickMs : scheduleRetry.hourlyMs);
+        const lastChance = Math.min(missedAt + scheduleRetry.windowMs, nextOccurrence(scheduledTask, now(), state.zone) ?? Infinity);
+        if (retryAt < lastChance) {
+          Object.assign(scheduledTask, { attempts: tries, retryingSince: missedAt, nextAt: retryAt, lastRunAt: firedAt, lastResult: "unavailable" });
+          await store.save(state, revision);
+          log(`Scheduled task ${scheduledTask.id} did not run; try ${tries + 1} at ${new Date(retryAt).toISOString()}, trying until ${new Date(lastChance).toISOString()}.`);
+          if (tries === scheduleRetry.quickTries + 1 && scheduledTask.category === "briefing") {
+            const waiting = await speak(state, { facts: [`The briefing he scheduled, “${scheduledTask.title}”, has not been able to run since ${clock(missedAt)}.`,
+              `You will keep trying it once an hour until ${clock(lastChance)}, and send it as soon as it works.`],
+            guide: "Tell him it is late and that you are still trying, in one short text. Do not apologize at length." },
+            `Your briefing “${scheduledTask.title}” hasn’t been able to run yet. I’ll keep trying every hour until ${clock(lastChance)} and send it as soon as it works.`);
+            const { receipt } = await deliverAnswer(waiting);
+            if (receipt.outcome === "accepted" && typeof waiting === "string") await onItsOwn(waiting);
+          }
+          return scheduledTask.nextAt;
+        }
+      }
+      const gaveUp = result.disposition === "unavailable" && scheduledTask.category === "briefing";
+      delete scheduledTask.attempts;
+      delete scheduledTask.retryingSince;
+      const notice = scheduledTask.category === "watch" && result.eventKey
+        ? createHash("sha256").update(result.eventKey.trim().toLowerCase()).digest("hex") : undefined;
+      const due = result.disposition === "notice" && (!notice || !scheduledTask.recentNotices?.includes(notice)) ? result.message : null;
+      const body = gaveUp ? await speak(state, { facts: [`The briefing he scheduled, “${scheduledTask.title}”, could not run. You tried ${tries} times, starting at ${clock(missedAt)}.`],
+        guide: "Tell him it did not run, and that he can ask for it whenever he wants it." }, `Your briefing “${scheduledTask.title}” couldn’t run. I tried ${tries} times since ${clock(missedAt)}. Ask me for it whenever you want it.`)
+        : due && scheduledTask.category === "reminder" ? await speak(state, { facts: [`A reminder he set is due now: ${due}`],
+          guide: `Text him the reminder the way you would say it, using what you know about it if that helps. ${exact}` }, due)
+          : due && scheduledTask.category === "briefing" && loop && /rundown/i.test(scheduledTask.title) ? loop.rundown(state, due) : due;
+      scheduledTask.nextAt = nextOccurrence(scheduledTask, now(), state.zone) ?? 0;
+      if (!scheduledTask.nextAt) scheduledTask.enabled = false;
+      scheduledTask.lastRunAt = firedAt;
+      scheduledTask.lastResult = body && !gaveUp ? "attempted" : result.disposition === "unavailable" ? "unavailable" : result.disposition === "deferred" ? "deferred" : "quiet";
+      if (notice && body) scheduledTask.recentNotices = [...(scheduledTask.recentNotices ?? []).slice(-15), notice];
+      if (body) recordActivity(state, firedAt, `Scheduled update — ${scheduledTask.title}`);
+      const gated = Boolean(body && loop && scheduledTask.origin === "self");
+      if (gated) loop.propose(state, { kind: "watch", message: body, key: notice ?? eventKey(`${scheduledTask.id}:${firedAt}`) });
+      deadline.signal.throwIfAborted();
+      const committed = await store.save(state, revision);
+      deadline.signal.throwIfAborted();
+      loop?.observe(state);
+      let savedResult = committed.state.tasks.find(task => task.id === scheduledTask.id)?.lastResult;
+      if (gated) await loop.flush(state, committed.revision);
+      else if (body) {
+        const { receipt } = await deliverAnswer(body);
+        deadline.signal.throwIfAborted();
+        if (!gaveUp) scheduledTask.lastResult = receipt.outcome === "accepted" ? "accepted" : "unknown";
+        if (receipt.outcome === "accepted" && typeof body === "string") await onItsOwn(body);
+        const settled = await store.save(state, committed.revision).catch(() => null);
+        savedResult = settled?.state.tasks.find(task => task.id === scheduledTask.id)?.lastResult;
+        if (savedResult !== scheduledTask.lastResult) savedResult = undefined;
+      }
+      if (savedResult) log(`Scheduled task ${scheduledTask.id} at ${new Date(expectedAt).toISOString()}: ${savedResult}.`);
+      else log("Scheduled text receipt save unconfirmed.");
+      const next = Math.min(...state.tasks.filter(item => item.enabled).map(item => item.nextAt));
+      return Number.isFinite(next) ? next : null;
+    });
+  }
+
+  const worker = {
+    compactHistory, compactTranscript, shutdown,
+    autonomyTick: () => !closing && loop ? track(loop.tick()) : null,
+    baseline: rowid => closing ? Promise.reject(new Error("Messages worker admission is closed.")) : serial(async () => {
+      const { state, revision } = await store.load();
+      if (state.cursor === null) {
+        state.cursor = Math.max(0, rowid - 1);
+        if (state.settledOwnerRows) state.settledOwnerRows = state.settledOwnerRows.filter(row => row > state.cursor);
+        await commitOwnerState(state, revision);
+      }
+    }),
+    receive: (rowid, text, origin = {}) => accept(rowid, text, origin, false),
+    arrive: (rowid, text, origin = {}) => accept(rowid, text, origin, true),
+    tick: () => closing ? null : !agents ? scheduledTick() : agents.check().catch(() => log("The agent runs could not be checked.")).then(() => (closing ? null : scheduledTick())),
+  };
+  return worker;
+}

@@ -1,0 +1,62 @@
+{
+  "schema": "cloud-site-context-manifest.v1",
+  "run_id": "",
+  "authority": {
+    "mode": "BUILD_ONLY | DEPLOY | DATABASE_INGEST",
+    "requested_actions": [],
+    "cost_boundary": "no-charge-only",
+    "account_creation": "not_authorized"
+  },
+  "assignment": {
+    "business": "",
+    "source_property_url": "",
+    "topic": "",
+    "city": "",
+    "region": "",
+    "page_type": "",
+    "ultimate_action": "",
+    "mode": "NEW_SITE | ADD_PAGE",
+    "requested_host": "",
+    "deployment_set": ""
+  },
+  "project": {
+    "project_ref": "",
+    "project_id": "",
+    "resolution_artifact": "",
+    "sibling_network_artifact": "",
+    "state": "unresolved"
+  },
+  "evidence": {
+    "maps_artifact": "",
+    "source_site_artifact": "",
+    "branding_artifact": "",
+    "media_manifest": "",
+    "facts_file": "",
+    "pending": []
+  },
+  "research": {
+    "primary_route": "mcp-scraper",
+    "fallback_routes": ["codex-native-browser", "native-web-search"],
+    "receipts": [],
+    "query_artifacts": [],
+    "state": "unresearched"
+  },
+  "provider": {
+    "preflight_artifact": "",
+    "selected_host": "",
+    "states": {},
+    "state": "unselected"
+  },
+  "design": {
+    "niche_record": "",
+    "plan_ledger": "",
+    "difference_ledger": "",
+    "audit_ledger": "",
+    "state": "unplanned"
+  },
+  "completion": {
+    "state": "context-incomplete",
+    "next_gate": "",
+    "updated_at": ""
+  }
+}

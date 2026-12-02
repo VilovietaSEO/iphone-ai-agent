@@ -1,0 +1,202 @@
+# Getting started on your own Mac
+
+This sets up your own copy of the assistant: you text it from your phone, and it works for you through your mail, calendar, Slack and CRM. Plan on about twenty minutes, most of it creating two accounts.
+
+Once it is running, [the reference](reference.md) lists everything you can ask it for, every skill, tool and setting, and what asks before it acts.
+
+## What you need
+
+[Set up a spare Mac](spare-mac.md) as the host. Use your existing iPhone to text the agent. If you want the agent to have its own phone number, follow the [T-Mobile prepaid guide](t-mobile-prepaid.md).
+
+- **A Mac that stays on**, running macOS 14 or newer. The assistant texts through the Messages app, so it cannot run on Windows, Linux or a server.
+- **Messages signed in on that Mac with an Apple Account that is not the one on your phone.** You text the assistant the way you would text a person, so it needs its own iMessage address. A second Apple Account with its own email address works.
+- **Node 24 or newer.** `brew install node` installs it.
+- **Google Chrome**, if you want the assistant to send PDF files. Everything else works without it.
+- **An OpenRouter account and key.** The model is called through OpenRouter and you pay OpenRouter for what it uses. Create a key at https://openrouter.ai/keys
+- **An MCP Scraper account and key.** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and where it keeps its own notes. Create a key at https://mcpscraper.dev
+
+## Before you install
+
+Do these two things in MCP Scraper. The installer cannot do them for you.
+
+1. **Create a private Memory vault** for the assistant, for example `Assistant`. Do not share it with anyone. Write its exact name down.
+2. **Connect your accounts**: Gmail, Google Calendar, Slack, Zoom, whichever you use. The assistant only sees what you connect, and you can connect more later.
+
+## Install
+
+```sh
+git clone https://github.com/VilovietaSEO/iphone-ai-agent.git
+cd iphone-ai-agent
+./install.sh
+```
+
+The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for five things: your mobile number, your first name, your OpenRouter key, your MCP Scraper key and the name of the vault. It also offers to take a FAL key for generating images, which you can skip. It saves them in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks both keys, creates the assistant's saved state in your vault, and offers to start the assistant every time you log in.
+
+Running it again is safe. It keeps the settings you already have.
+
+## Permissions macOS will ask for
+
+The assistant runs inside a Terminal window, so the permissions belong to Terminal.
+
+| Permission | Why | Where |
+| --- | --- | --- |
+| Full Disk Access | To read incoming texts. Messages keeps them in a protected file. | System Settings, Privacy & Security, Full Disk Access. Switch Terminal on, then quit and reopen Terminal. |
+| Automation, Messages | To send texts and tapbacks. | macOS asks the first time the assistant sends something. Choose Allow. To change it later: System Settings, Privacy & Security, Automation, Terminal. |
+
+If texts stop arriving after a macOS, Terminal or Homebrew update, switch Full Disk Access for Terminal off and on again.
+
+## Start it and send the first text
+
+```sh
+open tools/start.command
+```
+
+A Terminal window opens and stays open. That window is the assistant. When it prints that it is watching for your messages, text the Mac's iMessage address from your phone:
+
+> List my scheduled tasks
+
+It should answer within a minute. Then try "Give me the rundown" once your mail is connected.
+
+## Voice messages
+
+You can talk instead of typing. Hold the microphone button in Messages, say what you want and send it. Your iPhone writes down what you said and sends that along with the recording, and the assistant reads it from this Mac. Nothing leaves the Mac for that.
+
+A transcription can mishear a name or a number, so the assistant knows the words came from a voice message and will check with you when something looks off.
+
+If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant sends the recording to OpenRouter to be transcribed, on the same key it already uses. OpenRouter bills that to your account at the transcription model's price, which is small. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
+
+## What it does without being asked
+
+With `EA_AUTONOMY=1` in your settings, which the installer sets, the assistant also:
+
+- sends a morning rundown at 8 AM and updates your CRM at 4 PM;
+- checks your mail and Slack every hour during the day and texts you only when something needs you;
+- tidies its own notes overnight and learns how you like to be texted;
+- looks into something you said you were interested in, once, and tells you what it found.
+
+You can change any of this by texting it, for example "stop the morning rundown" or "only text me between 9 and 6". Remove the `EA_AUTONOMY` line to have it only answer texts and run reminders.
+
+## Where things are kept
+
+| What | Where |
+| --- | --- |
+| Your settings and keys | `~/.config/aa-personal-assistant/env` |
+| The assistant's state and its notes about you | The vault you named, in your MCP Scraper account |
+| Conversation history, usage log, added servers, keys you text it, skills it writes | `~/Library/Application Support/Executive Text Data` |
+| Artifacts and sites it builds | `artifacts` and `sites` inside `~/Library/Application Support/Executive Text Data` |
+| The log | `~/Library/Logs/aa-personal-assistant.log` |
+
+## Building and deploying sites
+
+The assistant can build two kinds of thing and put them online. An **artifact** is something to look at or use and share by link, such as a dashboard, a report or a calculator; it stays out of search engines. A **site** is a real website meant to be found, such as a business site or a landing page. Both are built and hosted the same way.
+
+ It writes the HTML, CSS and JavaScript, or the Next.js source, in its own project folder, deploys a preview, looks at a screenshot of it, fixes what is wrong, and sends you the address. Text it something like "build me a landing page for my studio and put it on Vercel".
+
+**Connecting GitHub and Vercel.** Either answer yes in the installer's accounts step, or text the assistant "connect GitHub" or "connect Vercel". It starts that service's own sign-in on your Mac and texts you a link, and for GitHub a short code. Open the link on any device and approve. No password or token is ever sent by text.
+
+**Permission.** Commands that only read, or only change files in the project folder, run freely. The first time a project needs to push or deploy with a service, the assistant asks you. You can answer yes for this project, yes always, or no. Deleting a repository or a project, and force-pushing, only happen when you ask for exactly that.
+
+**Other programs.** GitHub, Vercel and Netlify work from the start. To use anything else installed on your Mac, such as Cloudflare's `wrangler` or Amazon's `aws`, text "add wrangler", or list it in `EA_SITE_PROGRAMS` in your settings file. A program you add can do whatever that program can do, so add the ones you trust it with. The first time it uses one in a project, it asks.
+
+Set `EA_SITES=0` in your settings file to remove all of this.
+
+## Files and commands on your Mac
+
+The assistant can search your Mac for files and folders, list what is in a folder, and read a text file. Text it something like "find the lease I saved last month" or "what is in my Downloads folder". It only looks; these tools change nothing.
+
+It never shows or reads the places that hold credentials: `~/.ssh`, `~/.gnupg`, `~/.aws`, your keychains, your browser profiles, and its own settings and data folders. It also never reads a file named like a key or a secret, such as `.env`, a `.pem` or `.key` file, or `id_rsa`. PDFs and Office documents are found and listed, but not read; it tells you what the file is instead.
+
+The first time it looks in Desktop, Documents or Downloads, macOS may ask once whether Terminal may access that folder. Choose Allow. To change it later: System Settings, Privacy & Security, Files and Folders, Terminal.
+
+**A command that belongs to no project.** The assistant can run a command that is not part of any site or artifact, such as installing a program or checking a version. It runs in a `workbench` folder inside the assistant's data folder. Commands that only read run freely. Anything else asks you first: you can say yes, yes always, or no. Only the programs that are switched on can be run, as described above under Other programs.
+
+**A folder you name.** To have the assistant work in a folder you already have, such as a code repository, tell it the folder and a short name: "work in ~/Projects/my-app, call it my-app". After that it can read and change files there and run commands there, with the same permission questions as its own projects. It will not take the whole disk, a credential folder or its own folders. Text "forget the folder my-app" to stop; nothing in the folder is deleted.
+
+Set `EA_FILES=0` in your settings file to remove the tools that search, list and read files.
+
+## Running Codex or Claude Code
+
+The assistant can run OpenAI Codex or Claude Code for you. They are coding agents that work in a terminal: given a written brief, they read a whole project, change files and run commands by themselves. Text the assistant something like "have Codex fix the failing test in my-app", and it writes the brief, starts the agent in that folder, and texts you what the agent reported when it ends. A run can take minutes or hours. You can ask "how is the Codex run going", "tell it to also update the readme" or "stop that run" at any time.
+
+This is off unless you switch it on. Answer yes to the installer's question, or put `EA_AGENTS=1` in your settings file, `~/.config/aa-personal-assistant/env`, and restart the assistant. Codex or Claude Code must already be installed and signed in on the computer it runs on. A run uses your own Codex or Claude plan, exactly as if you had started it yourself.
+
+**Folders and the three access levels.** An agent only runs in a folder you have allowed, at the level you gave. Tell the assistant the folder and the level, for example "let Codex work in ~/Projects/my-app with edit access".
+
+- **read**: the agent can read and search the folder and change nothing. Good for a review or a question about the code.
+- **edit**: the agent can change files inside that folder. Codex can also run commands inside its own sandbox, without the network. Claude Code changes files and runs only the commands your own Claude settings on that computer already allow.
+- **full**: no limits from the agent's own sandbox. It can run any command, use the network and reach any file your account can.
+
+The assistant asks for the least access a task needs, and a run can never use more than you allowed for that folder. "Stop letting it work in my-app" withdraws a folder. If a computer's own Codex settings force every run to full access, the assistant refuses a read or edit run there and tells you, because it could not hold the run to that level.
+
+**Connecting another computer.** The Mac the assistant lives on is always available. To use another computer, such as a laptop or a build machine, the two computers first have to be able to reach each other, and the assistant uses Tailscale for that. Tailscale is an app that joins your own devices into a private network: they can reach each other from anywhere, and nothing is opened to the internet. Install it on both computers, from tailscale.com/download or the Mac App Store, and sign in to the same account on each. On a Mac, approve the prompt that asks whether Tailscale may add a VPN configuration. On Linux, run the install line from tailscale.com and then `sudo tailscale up`, which prints a sign-in link. Text "is Tailscale working on this Mac?" at any time and the assistant tells you what it sees, including which of your other computers are on the network and at what address.
+
+Then text "set up my MacBook so you can reach it". The assistant makes a key just for that computer and sends you a small file, named for the computer, such as `connect-macbook.command`.
+
+1. Save the file on the other computer, for example in Downloads. On a Mac signed in to Messages you can save it straight from the conversation. Otherwise send it across with AirDrop or email it to yourself.
+2. On that computer, open Terminal and run `sh ~/Downloads/connect-macbook.command`. Run it this way and not by double-clicking it, because macOS blocks a downloaded script that is double-clicked.
+3. Text the assistant the last line it prints, which begins "Now text your assistant". It connects and reports which agents it found there.
+
+The file is a plain script you can open and read. It asks for no admin password. It starts an SSH listener under your own account that answers only on that computer's Tailscale address, on port 2222 unless you asked for another, so it cannot be reached from the internet or from the network that computer happens to be on. It adds the assistant's public key to `~/.ssh/authorized_keys`, accepted only from the assistant Mac's Tailscale address, and keeps its own files in `~/.config/aa-personal-assistant-door`. Running it again changes nothing that is already in place. If Tailscale is missing or signed out on that computer, or the port is taken, it stops and says so.
+
+The listener comes back after a restart. On a Mac, a Terminal window opens when you log in, says the door is open, and can be closed. A Mac that restarts stays unreachable until you have logged in. On Linux the file adds one `@reboot` line to your crontab, or prints the line when there is no crontab to add it to. The first time an agent works in a folder such as Documents or on an external drive on a Mac, macOS may ask on that Mac's screen whether Terminal may access it.
+
+To undo it, run the same file on that computer with the word remove after it, `sh ~/Downloads/connect-macbook.command remove`, which closes the listener, removes the login item or the crontab line, deletes its folder and takes the key line out again. Then text "disconnect my MacBook", which forgets the computer and deletes its key from the assistant's Mac.
+
+**Using the computer's own remote login instead.** If that computer already has remote login switched on, you can use it and skip the setup file. On a Mac it is under System Settings, General, Sharing, Remote Login. On Linux it is the SSH server your distribution provides. It listens on every network the computer joins, which is why the setup file is the recommended way. Text "connect my MacBook at macbook.example.ts.net, user sam". The assistant texts you one line, the public half of the key, to add to the file `~/.ssh/authorized_keys` in your home folder on that computer. Tell it when you are done. "Disconnect my MacBook" forgets the computer and deletes its key from this Mac; the line you added on the other computer is yours to delete.
+
+**Claude Code on another Mac.** Claude Code keeps its sign-in in the Mac's keychain. A Mac connected with the setup file can use it, because the listener runs inside your own login session. The Mac's own remote login often cannot open the keychain. If a run on a connected Mac says it is not signed in, run `claude setup-token` in a terminal, text the token it prints to the assistant, and ask it to save it as `CLAUDE_CODE_OAUTH_TOKEN`. Each Claude Code run is then given that token for that run only. Codex needs nothing extra.
+
+**What you are taking on.** An agent started by a text can change files and run commands within the level you gave it, on the computer it runs on, with nobody watching each step. At full access that is everything your own account on that computer can do. Runs are billed to, or counted against, your own Codex or Claude plan. Allow the folders and levels you would be comfortable giving a capable contractor, and start with read or edit.
+
+Each run keeps its brief, its output and its result in `~/.aa-personal-assistant/runs` on the computer it ran on. The assistant keeps the keys and the setup files for connected computers in a `computers` folder, and the list of runs in `agent-runs.json`, inside its data folder.
+
+## Generating images
+
+The assistant can make a new image from a description, edit or combine images, and cut the background out of one. Text it something like "make a cover image for the spring report". It sends you a link to the result, or saves the image into the artifact or site it is for.
+
+This needs your own FAL key. Make one at fal.ai and text it to the assistant, which saves it and can make images at once (see Giving it a key below). You can also put it in your settings file, `~/.config/aa-personal-assistant/env`, as `FAL_KEY=`, and restart the assistant. The installer also asks for it, and you can skip the question. Without a key the assistant tells you one is missing and makes nothing.
+
+Each image costs you money, charged by FAL to your account at FAL's price. The assistant sends each request once and never retries one, and it stops after 50 images in a day. Change that number with `EA_IMAGE_DAILY_LIMIT` in your settings file. Vector (SVG) images are not available yet.
+
+## Giving it a key
+
+When the assistant needs a key for a service, such as your FAL key for images or a token for a hosting program, text the key to it. It saves the key under a name, tells you the name, and uses it from then on. There is no file to edit and nothing to restart.
+
+The key is saved on your Mac, in a file only you can read, inside the assistant's data folder. The assistant never shows a saved key again. It can tell you which names it has, and it forgets one when you ask: "what keys do you have" and "forget the Stripe key" both work.
+
+Know where the text itself goes. It passes through iMessage, and through the AI model once, before the assistant saves the key and removes it from its own history. The assistant cannot reach the Messages app, so the copy of that text in Messages, on each of your devices, is yours to delete.
+
+A saved key does not let the assistant do more than you ask. It still asks before it deploys, sends or changes anything, as it did before.
+
+The two keys the assistant itself runs on, for the AI model and for MCP Scraper, are not kept this way. They stay in your settings file, `~/.config/aa-personal-assistant/env`, and changing either one needs a restart.
+
+## Choosing models
+
+The assistant runs on one usual model, set by `EA_MODEL` in your settings file. A skill can name a different model for its own work: while that skill is in use its model does the thinking, and it is handed the whole conversation so far, so nothing said earlier is lost. Your next text starts on the usual model again.
+
+Ask "what models can you use?" to see the live list with prices, or text "use that model for site building". The assistant tests a model with your key before it saves it. Skills the assistant writes for you can carry a model too.
+
+Choosing a model by text works only when autonomy is on (`EA_AUTONOMY=1`, which the installer sets). The same is true of goals, the work that carries on after a reply, and of saving people and companies to your CRM. With autonomy off, `EA_MODEL` still sets the usual model and a skill's own model line still applies.
+
+## Stopping, updating and removing it
+
+- **Stop:** close the assistant's Terminal window.
+- **Update:** close the window, run `git pull` and `npm ci` in the folder, and open `tools/start.command` again.
+- **Stop it starting at login:** `launchctl bootout gui/$(id -u)/com.aa-personal-assistant` and delete `~/Library/LaunchAgents/com.aa-personal-assistant.plist`.
+- **Remove everything:** do the step above, then delete the folder, `~/.config/aa-personal-assistant` and `~/Library/Application Support/Executive Text Data`. Its notes stay in your MCP Scraper vault until you delete the vault.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The installer stops at the model key | The OpenRouter key is wrong or has no credit. Fix `OPENROUTER_API_KEY` in the settings file and run `./install.sh` again. |
+| The installer stops at the saved state | The MCP Scraper key is wrong, or no vault has the exact name in `EA_STATE_VAULT`. |
+| It starts but never answers | Terminal is missing Full Disk Access, or you are texting from a number other than `EA_OWNER_NUMBER`. |
+| It reads texts but cannot reply | Terminal is not allowed to control Messages. See the permissions table. |
+| The window says it stopped and is starting again | Read the lines above that message, or the log. A wrong setting is named there. |
+| You want to check a setting change | Run `node --env-file="$HOME/.config/aa-personal-assistant/env" main.mjs check` in the folder. |
+
+## What this install does not set up
+
+- **Publishing sites to GitHub and Vercel.** That part reads credentials from a file this installer does not create, so it stays off.
+- **A second assistant on the same Mac.** One Messages login runs one assistant.

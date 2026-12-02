@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="152" height="34" viewBox="0 0 152 34">
+  <rect width="152" height="34" rx="8" fill="#005fb9"/>
+  <path d="M15 10h11a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-5l-4 3v-3h-2a4 4 0 0 1-4-4v-5a4 4 0 0 1 4-4Z" fill="none" stroke="#fff" stroke-linejoin="round" stroke-width="1.7"/>
+  <text x="35" y="22" fill="#fff" font-family="Arial, sans-serif" font-size="12" font-weight="700">Visit iPhone Agent</text>
+</svg>

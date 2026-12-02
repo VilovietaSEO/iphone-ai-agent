@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECharts examples</title>
+<link rel="stylesheet" href="../gallery.css">
+<style>
+  dialog { width: min(860px, calc(100% - 24px)); max-height: calc(100% - 28px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); padding: clamp(16px, 3vw, 28px); }
+  dialog::backdrop { background: rgb(16 36 58 / 38%); }
+  .detail-header { display: flex; align-items: start; justify-content: space-between; gap: 14px; }
+  .detail-header button { flex: none; padding: 6px 10px; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: white; cursor: pointer; }
+  #plot { height: clamp(240px, 36vw, 340px); margin: 16px 0; }
+  #plot[data-compact="true"] { height: 180px; }
+  details { border-top: 1px solid var(--line); padding-top: 12px; }
+  summary { color: var(--accent); cursor: pointer; width: fit-content; }
+  table { width: 100%; margin: 10px 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px; text-align: left; border-bottom: 1px solid var(--line); }
+  .numeric { text-align: right; }
+  .table-region { overflow: auto; }
+  .guidance dt { font-weight: 650; }
+  .guidance dd { margin: 2px 0 10px; color: var(--ink-2); }
+</style>
+<script defer src="vendor/echarts.min.js"></script>
+<script defer src="recipes.js"></script>
+<script defer src="gallery.js"></script>
+</head>
+<body>
+<main>
+  <nav class="gallery-nav" aria-label="Visual libraries">
+    <a href="index.html" aria-current="page">ECharts</a>
+    <a href="../data-viz/index.html">Data Viz</a>
+    <a href="../../references/visual-library.md">Chart chooser</a>
+  </nav>
+  <header class="gallery-header">
+    <h1>ECharts examples</h1>
+    <div class="gallery-filter">
+      <label class="sr-only" for="category">Chart category</label>
+      <select id="category"><option value="">All categories</option></select>
+    </div>
+  </header>
+  <p id="status" role="status" class="sr-only"></p>
+  <section class="gallery-grid" id="gallery" aria-label="Chart examples"></section>
+  <p class="gallery-footer"><a href="README.md">Official sources</a></p>
+  <noscript>Enable JavaScript for the ECharts previews.</noscript>
+</main>
+<dialog id="detail" aria-labelledby="widget-title">
+  <header class="detail-header">
+    <h2 id="widget-title"></h2>
+    <form method="dialog"><button autofocus>Close</button></form>
+  </header>
+  <p id="widget-summary"></p>
+  <div id="plot"></div>
+  <details id="data-details">
+    <summary>View sample data</summary>
+    <div class="table-region" role="region" aria-label="Exact sample values" tabindex="0">
+      <table id="values" aria-label="Exact sample values"></table>
+    </div>
+  </details>
+  <dl class="guidance">
+    <dt>Use when</dt><dd id="use"></dd>
+    <dt>Pick another visual when</dt><dd id="avoid"></dd>
+  </dl>
+  <a id="upstream" href="https://echarts.apache.org/examples/en/index.html">Open official ECharts example</a>
+</dialog>
+</body>
+</html>

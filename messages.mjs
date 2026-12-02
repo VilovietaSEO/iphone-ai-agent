@@ -1,0 +1,198 @@
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { writeMessageAttachment } from "./imessage/write-message-attachment.mjs";
+
+import {
+  directSendArgs, executiveTextPrefix, explicitReviewsRoute, imessagePhonePattern,
+} from "./imessage/routing.mjs";
+const run = promisify(execFile);
+const forceStopDelayMs = 250;
+const childSettlementTimeoutMs = 2_000;
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const isRowId = value => Number.isSafeInteger(value) && value > 0;
+
+export function decodeWatchFrame(line) {
+  let row;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return { kind: "malformed" };
+  }
+  if (!isRecord(row)) return { kind: "malformed" };
+  // A named stream record other than "message" is outside the message feed.
+  if (row.type && typeof row.type === "string" && row.type !== "message") return { kind: "irrelevant" };
+  if ((row.type && row.type !== "message") || !isRowId(row.id) || !isRowId(row.chat_id) ||
+      typeof row.sender !== "string" || typeof row.text !== "string" ||
+      typeof row.is_from_me !== "boolean" || typeof row.is_group !== "boolean") return { kind: "malformed" };
+  return { kind: "message", row };
+}
+
+export function assistantText(row, owner, directAfter = 0) {
+  if (!isRecord(row) || !isRowId(row.id) || !isRowId(row.chat_id) ||
+      (row.type && row.type !== "message") || row.is_from_me !== false || row.is_group !== false || row.sender !== owner ||
+      typeof row.text !== "string") return null;
+  const text = row.text.replaceAll("\uFFFC", "").trim();
+  if (!text || explicitReviewsRoute.test(text) || (row.id <= directAfter && !executiveTextPrefix.test(text))) return null;
+  const body = text.replace(executiveTextPrefix, "").trim();
+  return (body.length <= 12_000 ? body : `${body.slice(0, 12_000)}\n[The runtime cut this text off here at 12,000 characters.]`) ||
+    "Briefly explain how to text the executive assistant and give two examples.";
+}
+
+export function emptyOwnerMessage(row, owner, directAfter = 0) {
+  return isRecord(row) && isRowId(row.id) && isRowId(row.chat_id) && !(row.type && row.type !== "message") &&
+    row.is_from_me === false && row.is_group === false && row.sender === owner && typeof row.text === "string" &&
+    row.id > directAfter && !row.text.replaceAll("￼", "").trim();
+}
+
+export const tapbacks =["like", "love", "laugh", "emphasis", "question", "dislike"];
+
+export function macMessages(binary, owner, { intakeSignal, effectSignal } = {}) {
+  if (!imessagePhonePattern.test(owner)) throw new Error("Invalid assistant owner number.");
+  const pending = new Set();
+
+  function track(operation) {
+    pending.add(operation);
+    const release = () => pending.delete(operation);
+    void operation.then(release, release);
+    return operation;
+  }
+
+  function trackChildClose(child, signal, timeout) {
+    const isRunning = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+    const forceStop = () => {
+      if (isRunning()) child.kill("SIGKILL");
+    };
+    let forceTimer;
+    if (timeout !== undefined) forceTimer = setTimeout(forceStop, timeout + forceStopDelayMs);
+    const escalate = () => {
+      clearTimeout(forceTimer);
+      if (isRunning()) forceTimer = setTimeout(forceStop, forceStopDelayMs);
+    };
+    signal?.addEventListener("abort", escalate, { once: true });
+    const closed = track(new Promise(resolve => {
+      child.once("close", () => {
+        clearTimeout(forceTimer);
+        signal?.removeEventListener("abort", escalate);
+        resolve();
+      });
+    }));
+    return { closed, escalate };
+  }
+
+  async function runCommand(args, timeout, signal) {
+    signal?.throwIfAborted();
+    const result = run(binary, args, {
+      signal, timeout, maxBuffer: 65_536, env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    });
+    const { closed } = trackChildClose(result.child, signal, timeout);
+    try {
+      return await result;
+    } finally {
+      // execFile can reject on abort before the process has exited.
+      await closed;
+    }
+  }
+
+  return {
+    async react(chatId, reaction) {
+      if (!Number.isSafeInteger(chatId) || chatId < 1 || !tapbacks.includes(reaction)) return false;
+      try {
+        await runCommand(["react", "--chat-id", String(chatId), "--reaction", reaction, "--json"], 20_000, effectSignal);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async verifyChat(id) {
+      const { stdout } = await runCommand(["group", "--chat-id", String(id), "--json"], 10_000, intakeSignal);
+      const chat = JSON.parse(stdout);
+      if (!isRecord(chat) || typeof chat.service !== "string" || typeof chat.is_group !== "boolean") {
+        throw new Error("Messages chat verification returned an invalid response.");
+      }
+      return chat.service === "iMessage" && chat.is_group === false;
+    },
+    async send(text, attachment) {
+      effectSignal?.throwIfAborted();
+      let directory;
+      let finishCleanup;
+      try {
+        let file;
+        if (attachment) {
+          directory = await mkdtemp(join(tmpdir(), "aa-assistant-"));
+          effectSignal?.throwIfAborted();
+          try {
+            file = await writeMessageAttachment(directory, attachment);
+          } catch (error) {
+            effectSignal?.throwIfAborted();
+            if (typeof attachment.markdown !== "string") throw error;
+            file = join(directory, "iPhone AI Agent.md");
+            await writeFile(file, attachment.markdown, { mode: 0o600 });
+            if (text) text = "Assistant · I couldn't format the document. I attached the Markdown.";
+          }
+        }
+        const args = directSendArgs(owner, text).filter(arg => arg !== "--text=");
+        if (file) {
+          args.push("--file", file);
+          // Keep the offered file until the child closes, then wait for its cleanup at shutdown.
+          track(new Promise(resolve => { finishCleanup = resolve; }));
+        }
+        const { stdout } = await runCommand(args, 40_000, effectSignal);
+        const response = JSON.parse(stdout);
+        if (response.status !== "sent") throw new Error("Message send unconfirmed.");
+      } finally {
+        if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
+        finishCleanup?.();
+      }
+    },
+    async settleChildren() {
+      let timer;
+      try {
+        await Promise.race([
+          Promise.allSettled([...pending]),
+          new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error("Messages subprocess cleanup timed out.")), childSettlementTimeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async watch(cursor, handler, signal, onMalformed = () => {}) {
+      if (signal.aborted) return;
+      const since = cursor === null ? [] : ["--since-rowid", String(cursor || -1)];
+      const watcher = spawn(binary, ["watch", "--json", ...since], {
+        stdio: ["ignore", "pipe", "ignore"], signal,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      });
+      const { closed, escalate } = trackChildClose(watcher, signal);
+      // Spawn failure and abort can emit "error" before the stdio closes.
+      watcher.on("error", () => {});
+      const lines = createInterface({ input: watcher.stdout });
+      let reportedMalformed = false;
+      try {
+        for await (const line of lines) {
+          if (signal.aborted) break;
+          const decodedWatchFrame = decodeWatchFrame(line);
+          if (decodedWatchFrame.kind === "message") {
+            await handler(decodedWatchFrame.row);
+          } else if (decodedWatchFrame.kind === "malformed" && !reportedMalformed) {
+            reportedMalformed = true;
+            onMalformed();
+          }
+        }
+        if (!signal.aborted) throw new Error("Messages watcher stopped unexpectedly.");
+      } finally {
+        lines.close();
+        if (!watcher.killed) {
+          watcher.kill();
+          escalate();
+        }
+        await closed;
+      }
+    },
+  };
+}

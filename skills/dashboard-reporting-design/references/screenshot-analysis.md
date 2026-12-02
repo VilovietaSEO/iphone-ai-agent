@@ -1,0 +1,60 @@
+# UI and UX lessons from eight dashboard screenshots
+
+Read when using the supplied examples as design references or reviewing the skill's rationale. Each observation describes what is visible. Motion, keyboard operation, hover, persistence, data correctness, and permission behavior require separate verification. The interface details are examples to reason from and adapt to the target product.
+
+## 1. Conversions overview
+
+- **Context and hierarchy.** A client breadcrumb and account switcher establish where the reader is. The underlined Dashboards tab establishes the active product section. A separate report row names Conversions and its GA4 property. This is a useful hierarchy when people switch clients or sources. Keep workspace, report, and source labels distinct. Collapse redundant navigation levels when fewer contexts exist.
+- **Control scope.** The header displays Last Month and the report row displays Last 30 Days. Share also appears twice. Give each visible control an explicit scope, and make one effective range govern the report. If two share actions produce different artifacts, distinguish their scope in the labels.
+- **Reading order.** Four compact KPI cards summarize volume, efficiency, revenue, and order value. A blue outline links the selected Conversion Rate tile visually to the full-width detail chart. Below it, the two cards give readers different follow-up questions. If a KPI really switches the detail, expose its selected state and reflect the same metric in the detail title, value, and unit. A passive KPI uses a passive surface.
+- **Trend and evidence.** A dot, guide line, and a short note anchor a landing-page update to the trend. Borrow that proximity. Provide an actual date and a readable value scale, since the bottom of this chart mixes percentages and a date-range label. Explain what the fill represents or use a line alone for a tightly scaled rate. The annotation identifies an event. Evidence about its effect requires more than the visual sequence.
+- **Detail integrity.** Stage bars and right-aligned counts support scanning. Here, 38.4K and 12,847 are roughly 10% and 3% of 375.6K, while the visible bars appear substantially longer relative to the Sessions bar. Derive the marks from the same verified counts and denominator as the labels. The ranked pages panel pairs each path with a rate and delta. Include eligible traffic where a high rate on small volume would change what the reader investigates.
+
+## 2. Mixed marketing grid
+
+- **Modularity.** Group headings separate topics and cards span different widths. A short score, a compact sparkline, a chart with legend, and a taller chart occupy appropriately different slots. Use a limited set of spans and align edges across modules. Size cards for their content at the actual canvas width.
+- **Authoring feedback.** The lifted, rotated donut card and dashed placeholder illustrate a moving widget and likely destination. Reuse the feedback in a restrained way. Preserve the original position until placement commits, show a valid destination, and provide an equivalent Add or Move action.
+- **Meaning.** Rank-bucket stacks can show distribution over ordered dates if bucket memberships are exclusive and their order stays fixed. A donut center can summarize the whole while a legend supplies names and values. A circular score such as Citation Flow needs a defined scale and reason for encoding progress. A sparkline supplies direction, while a plain number or exact detail supplies evidence.
+- **Mislabeling to catch.** Two headings say Google Ads, one sits above a Facebook Likes metric, and Google Change is shown as an upward four without an explicit unit or baseline. Audit headings against the widgets below them. Tie count, rank movement, and percentage change to clear units and baseline text.
+
+## 3. Social dashboard with metric picker
+
+- **Small multiples.** Each source repeats the same order, from section title to two stats to impressions trend. This lets readers learn one pattern and reuse it. Consistent dimensions and time ticks support comparison. The upper and lower rows display different y-axis ranges, so similar silhouettes can represent different magnitudes. Use shared scales for magnitude comparisons, or keep each local scale visible and explicitly frame the panels as within-source trends. Verify whether same-named metrics are actually comparable across sources.
+- **Source recognition.** Small platform marks beside the same short labels make the source legible during a quick scan, while a single blue stroke convention keeps the trends visually consistent. Keep source identity, series identity, and change status visually distinct.
+- **Discovery.** The panel title, search, close button, source marks, and chevrons suggest a searchable list with a second level. Keep the report visible during selection at wide widths. Give the picker a sensible compact form, a clear way back, and useful responses to no results, no connected accounts, or entries the user cannot access.
+
+## 4. Report composition canvas
+
+- **Separate surfaces.** The design shell has top-level destinations, a controls row, an artifact canvas, and a source-specific picker. The report inside the editor has its own brand, title, dates, section, and content. Design the artifact to stand on its own in preview or export. Keep tool chrome outside it.
+- **Action hierarchy.** Sample Data and Live Data read as a mode switch. Undo/redo are grouped apart from date, preview, and the prominent Save. Keep sample mode and unsaved changes visible while the user scrolls or previews. Explain whether undo affects the draft only and what is included on save.
+- **Picker and insertion.** A back affordance and source title anchor the catalog. Each row combines source mark, name, definition excerpt, topic/type tags, and a grab handle. The lifted row plus dashed target communicate origin and destination. Give format icons accessible labels, make full definitions available, and explain incompatible choices at the point of selection. Announce the inserted position and preserve focus after an add or move.
+- **Density and traceability.** A line, composition chart, KPIs, and table offer different readings of related data. The visible composition legend adds up to the center total of 4,414, a useful reconciliation to verify in real data. Keep an exact detail surface. Define whether repeated summaries represent the same scope and which totals should reconcile.
+
+## 5. Widget inspector
+
+- **Local editing.** The border around Likes and the adjacent Edit Widget panel show which object is being edited. General, Data, and Display separate kinds of decisions. Repeat the selected widget's human-readable name in the inspector, keep a distinct keyboard-focus treatment, and preserve canvas position when the user returns.
+- **Immediate preview.** The section heading and mixed widths show a broad trend, a narrow value with sparkline, and a full-width trend below. Icon visibility, theme color, and theme style are useful options when they affect appearance in a predictable way. Show changes in the draft and constrain options that would obscure identity, make series indistinguishable, or weaken contrast.
+- **Visible scope conflicts.** The toolbar says Last 30 Days, the report header says January–June 2022, and Reach extends into July. A viewer should know which range applies to preview, chart buckets, and saved defaults. A sample-data banner does not excuse a date mismatch. Keep preview controls and effective scope consistent, including at the end of the range.
+
+## 6. Narrative block and formatting
+
+- **Reading adjacency.** The narrative precedes the Sessions chart it explains. The standalone report header separates brand from report name and dates. Use measured typography so commentary and primary results can be scanned together. A dated event belongs beside the data point if that placement helps interpretation.
+- **Editing treatment.** The floating toolbar groups emphasis, lists, alignment, insertion, and colors, but spans beyond the block and covers part of the report. Keep useful formatting close to the selection without obscuring the writing or pushing the canvas sideways. Give controls names and focus states. Keep saved text in the report and formatting chrome in the editor.
+- **Editorial precision.** The phrase “this month” is ambiguous under a May–October report header, and “great news” does not tell the reader what to do. Write an observation tied to dates and evidence, then include interpretation or an action when supported. Check that the 41,965 header value and the much smaller plotted values have compatible scopes and clearly identified aggregations.
+
+## 7. Scheduled report settings
+
+- **Form hierarchy.** Frequency and time appear as one pair, range and comparison as another, and recipients span the form. Keep execution timing, content period, and audience visually distinct. At compact widths stack them in that order. Keep the time zone prominent and pair relative range labels with a next-run example when the system can resolve it.
+- **Overlay and confirmation.** The background report preserves context, but the floating panel obscures it and the screenshot does not show a heading, save action, or confirmation. Make the task and action explicit. If modal, move focus into it and return focus on close; keep error messages and the commit control within reach. Show what was saved and the next run where known.
+- **Recipient tokens.** Chips make multiple addresses visible and individually removable. Keep their labels readable when wrapped, name remove actions by recipient, and validate entries before commit. Do not infer delivery from the presence of an address. Apply the schedule's rule independently from the date a viewer happens to select.
+
+## 8. Full dashboard viewer
+
+- **Nested navigation.** Workspace sidebar, client header, client tabs, and the personal/default dashboard list are distinct levels. Multiple levels use different selected treatments. Reuse clear current-location cues and make neighboring destinations distinguishable. If the shell crowds the chart area, collapse or relocate secondary navigation before shrinking card content past readability.
+- **Action competition.** The global date and prominent edit action are easy to find. Ask AI, share, expand, and widget-level icons compete for space. Keep immediate report controls visible and place secondary actions in a keyboard- and touch-discoverable overflow. Do not make controls shift title or badge position on hover. The selected dashboard is Email while the visible cards reference Bing Ads. If this mix is intentional, describe the content and scope so the reader can orient.
+- **Card header pressure.** As the value, badge, and widget actions accumulate, labels truncate to “Bing A…”. Use concise human titles, meaningful source marks, separate rows when needed, and access to the complete label without hover. Preserve the current value and delta with tabular numerals. Green down on costs and red up on average cost reinforce the distinction between direction and desirability.
+- **Redundant emphasis.** Impressions and clicks appear as large trends, donut centers, and scorecards. Each repetition needs a distinct task or linked reading path. The visible donuts lack segment labels and the two trend strokes have no visible legend. Make categories and periods identifiable where displayed. Give the key result a stronger relative position or footprint when the report's job is a priority decision. Equal-sized modules can be appropriate when the job is side-by-side monitoring.
+
+## Boundaries of the reference set
+
+These examples demonstrate wide, populated desktop states, selected widgets, and illustrations of dragging and forms. They leave compact layouts, loading, empty results, errors, keyboard interaction, disclosure, and saved delivery behavior open. Design these states for the actual product and verify them at the requested delivery level.

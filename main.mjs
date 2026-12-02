@@ -1,0 +1,437 @@
+import { fileURLToPath } from "node:url";
+import { createAutonomy, seedUser } from "./autonomy.mjs";
+import { createCloud } from "./cloud.mjs";
+import { createSites } from "./cloud/sites.mjs";
+import { createImageTools } from "./adapters/fal-images.mjs";
+import { createFileTools } from "./adapters/local-files.mjs";
+import { createCredentials } from "./adapters/credentials.mjs";
+import { createCodingAgents } from "./adapters/coding-agents.mjs";
+import { createTailscale } from "./adapters/tailscale.mjs";
+import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
+import { ownerNamer } from "./owner-name.mjs";
+import * as prompts from "./prompts.mjs";
+import { skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skills.mjs";
+import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
+import { createJudge } from "./jev.mjs";
+import { createLedger, during } from "./ledger.mjs";
+import { createTranscript } from "./transcript.mjs";
+import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { summarizeCheckpoint } from "./compaction.mjs";
+import { createToolbox } from "./toolbox.mjs";
+import { constants, realpathSync } from "node:fs";
+import { access } from "node:fs/promises";
+import { z } from "zod";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
+import { connectScraper } from "./adapters/mcp-client.mjs";
+import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
+import { ensureOwnerContext, loadOwnerContext, memoryStore, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
+import { defaultOpenRouterModel, openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
+import { modelPattern } from "./model-choice.mjs";
+import { seedSchedules, startLocalTimer } from "./schedules.mjs";
+import { assistantText, emptyOwnerMessage, macMessages } from "./messages.mjs";
+import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
+
+import { imessagePhonePattern } from "./imessage/routing.mjs";
+
+let withoutSavedValues = line => line;
+const log = (line, callback) => process.stderr.write(`${new Date().toISOString()} ${withoutSavedValues(line)}\n`, callback);
+const timerFailureMessages = {
+  state: "check deferred because worker state was unavailable.",
+  check: "check failed.",
+  contract: "check returned an invalid next check time.",
+};
+function logTimerFailure({ timerId, stage }) {
+  const label = timerId === "autonomy" ? "Autonomy" : "Scheduled task";
+  log(`${label} ${timerFailureMessages[stage]}`);
+}
+
+class SetupError extends Error {}
+const readinessArguments = z.strictObject({});
+
+function readRuntimeConfig(env, argv) {
+  const mode = argv[2] ?? "run";
+  if (!["check", "check-model", "provision", "run", "try-task"].includes(mode)) {
+    throw new SetupError("Use check, check-model, provision, run, or try-task.");
+  }
+  const modelKey = env.IMESSAGE_OPENROUTER_KEY || env.OPENROUTER_API_KEY;
+  const runsAssistant = mode === "run" || mode === "try-task";
+  if ((mode === "check-model" || runsAssistant) && !modelKey?.trim()) {
+    throw new SetupError("Configure IMESSAGE_OPENROUTER_KEY or OPENROUTER_API_KEY.");
+  }
+  const chosenModel = env.EA_MODEL?.trim() || undefined;
+  if ((mode === "check-model" || runsAssistant) && chosenModel && !modelPattern.test(chosenModel)) {
+    throw new SetupError("EA_MODEL must be an OpenRouter model name such as provider/model.");
+  }
+  if (mode === "check-model") return { mode, modelKey, model: chosenModel };
+
+  const scraperKey = env.MCP_SCRAPER_API_KEY;
+  if (!scraperKey?.trim()) throw new SetupError("Configure MCP_SCRAPER_API_KEY.");
+  const owner = env.EA_OWNER_NUMBER;
+  const vault = env.EA_STATE_VAULT;
+  if ((mode !== "check" || vault) && !vault?.trim()) throw new SetupError("Configure EA_STATE_VAULT.");
+  if ((mode !== "check" || vault) && !imessagePhonePattern.test(owner ?? "")) {
+    throw new SetupError("EA_OWNER_NUMBER must be a valid international phone number.");
+  }
+  const zone = env.EA_TIME_ZONE || "America/Denver";
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+  } catch {
+    throw new SetupError("EA_TIME_ZONE must be a valid time zone.");
+  }
+
+  let namer;
+  try {
+    namer = ownerNamer(env.EA_OWNER_NAME);
+  } catch {
+    throw new SetupError("EA_OWNER_NAME must be a plain first name of at most 40 letters.");
+  }
+  const state = { mode, scraperKey, owner, vault, zone, namer, path: env.EA_STATE_PATH || "executive-text/worker-state-v1",
+    ownerAbout: (env.EA_OWNER_ABOUT ?? "").replace(/\s+/g, " ").trim().slice(0, 1200) };
+  const rowId = (key, fallback) => {
+    const supplied = env[key];
+    if (supplied === undefined) return fallback;
+    const value = Number(supplied);
+    if (!/^\d+$/.test(supplied) || !Number.isSafeInteger(value)) {
+      throw new SetupError(`${key} must be a nonnegative Messages row ID.`);
+    }
+    return value;
+  };
+  if (mode === "provision") return { ...state, baseline: rowId("EA_START_ROWID", null) };
+  if (!runsAssistant) return state;
+
+  const transcriptEnabled = env.EA_TRANSCRIPT !== "0";
+  const compactAt = Number(env.EA_COMPACT_AT_TOKENS ?? 170_000);
+  if (transcriptEnabled && (!Number.isSafeInteger(compactAt) || compactAt < 20_000)) {
+    throw new SetupError("EA_COMPACT_AT_TOKENS must be a whole number of at least 20000.");
+  }
+  const sitePrograms = env.EA_SITE_PROGRAMS?.trim() ? [...new Set(env.EA_SITE_PROGRAMS.split(",").map(name => name.trim()))] : defaultPrograms;
+  if (sitePrograms.some(name => !programName.test(name))) {
+    throw new SetupError("EA_SITE_PROGRAMS is a comma-separated list of program names, such as git,gh,vercel,netlify.");
+  }
+  const imageDailyLimit = env.EA_IMAGE_DAILY_LIMIT?.trim() || "50";
+  if (!/^\d{1,3}$/.test(imageDailyLimit) || Number(imageDailyLimit) < 1 || Number(imageDailyLimit) > 500) {
+    throw new SetupError("EA_IMAGE_DAILY_LIMIT must be a whole number from 1 to 500.");
+  }
+  const chosenVoiceModel = env.EA_VOICE_MODEL?.trim() || voiceModel;
+  if (!modelPattern.test(chosenVoiceModel)) {
+    throw new SetupError("EA_VOICE_MODEL must be an OpenRouter transcription model name such as provider/model.");
+  }
+  return {
+    ...state, modelKey, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
+    dataDir: env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data"),
+    cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
+    githubOwner: env.EA_GITHUB_OWNER || "",
+    vercelScope: env.EA_VERCEL_SCOPE || "",
+    tryTask: (env.EA_TRY_TASK || "Morning rundown").toLowerCase(),
+    autonomyEnabled: env.EA_AUTONOMY === "1",
+    logUsage: env.EA_LOG_USAGE === "1",
+    tapbacksEnabled: env.EA_TAPBACK === "1",
+    judgeEnabled: env.EA_JUDGE !== "0",
+    model: chosenModel,
+    sitesEnabled: env.EA_SITES !== "0",
+    filesEnabled: env.EA_FILES !== "0",
+    voiceEnabled: env.EA_VOICE !== "0",
+    voiceTranscribes: env.EA_VOICE_TRANSCRIBE !== "0",
+    voiceModel: chosenVoiceModel,
+    agentsEnabled: env.EA_AGENTS === "1",
+    sitePrograms,
+    falKey: env.FAL_KEY?.trim() ?? "",
+    imageDailyLimit: Number(imageDailyLimit),
+  };
+}
+
+export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail }) {
+  let hasBaseline = cursor !== null;
+  const admitted = new Set();
+  async function receiveWatchEvent(watchEvent) {
+    if (signal.aborted) return "stopped";
+    if (!hasBaseline) {
+      try {
+        await baseline(watchEvent.id);
+        hasBaseline = true;
+      } catch {
+        fail("Messages worker settlement failed. Restart to resume unfinished work.");
+        return "work-failed";
+      }
+    }
+    let routed = route(watchEvent);
+    if (routed !== null && typeof routed !== "string") routed = await routed.find().catch(() => null);
+    if (routed === null) return "rejected";
+    if (signal.aborted) return "stopped";
+    let verified;
+    try {
+      verified = await verifyChat(watchEvent.chat_id);
+    } catch {
+      if (signal.aborted) return "stopped";
+      fail("Messages chat verification unavailable. Restart to resume unfinished work.");
+      return "verification-unavailable";
+    }
+    if (!verified) return "rejected";
+    if (signal.aborted) return "stopped";
+    const text = typeof routed === "string" ? routed : await routed.text().catch(() => null);
+    if (typeof text !== "string" || !text) return "rejected";
+    if (signal.aborted) return "stopped";
+
+    const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
+    const work = admit(admittedOwnerMessage).then(() => {
+      if (!signal.aborted) wakeTimers();
+    }).catch(error => {
+      if (signal.aborted && error?.name === "AbortError") return;
+      fail("Messages worker settlement failed. Restart to resume unfinished work.");
+    });
+    admitted.add(work);
+    void work.then(() => { admitted.delete(work); }, () => { admitted.delete(work); });
+    return "admitted";
+  }
+  return { receiveWatchEvent, settled: () => Promise.all([...admitted]) };
+}
+
+export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
+  const config = readRuntimeConfig(process.env, process.argv);
+  const { mode, zone, path, modelKey, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
+  const model = config.model ?? defaultOpenRouterModel;
+  if (mode === "check-model") {
+    const complete = openRouter(modelKey, model);
+    const name = "report_ready";
+    const tools = [{ type: "function", function: {
+      name, description: "Report readiness.", parameters: z.toJSONSchema(readinessArguments, { io: "input" }),
+    } }];
+    const result = await complete([{ role: "user", content: "Call report_ready with no arguments." }], tools)
+      .catch(error => { throw new SetupError(error.status
+        ? `Model readiness check failed (HTTP ${error.status}).` : "The model readiness check did not complete."); });
+    const call = result.tool_calls?.[0];
+    let args;
+    if (typeof call?.function?.arguments === "string") {
+      try { args = JSON.parse(call.function.arguments); } catch { /* An invalid reply cannot prove readiness. */ }
+    }
+    if (call?.type !== "function" || typeof call.id !== "string" || !call.id.trim() ||
+        call.function?.name !== name || !readinessArguments.safeParse(args).success) {
+      throw new SetupError("Model did not perform the test tool call.");
+    }
+    log("Model tool call verified.");
+    return;
+  }
+  const effects = new AbortController();
+  let cloud;
+  if ((mode === "run" || mode === "try-task") && config.cloudRequested) {
+    try {
+      cloud = createCloud({
+        root: cloudRoot,
+        githubOwner: config.githubOwner,
+        vercelScope: config.vercelScope,
+        signal: mode === "run" ? effects.signal : undefined,
+      });
+    } catch {
+      throw new SetupError("Check EA_GITHUB_OWNER and EA_VERCEL_SCOPE.");
+    }
+  }
+  if (mode === "run") {
+    await access(binary, constants.X_OK).catch(() => { throw new SetupError("IMSG_BIN must point to an executable imsg."); });
+  }
+
+  const mcp = await connectScraper(scraperKey, fetch, {
+    onDiscoveryFailure(reason) {
+      if (["protocol", "tools", "metadata", "cursor", "http", "timeout", "unavailable"].includes(reason)) {
+        log(`MCP tool discovery refresh failed (${reason}).`);
+      }
+    },
+  }).catch(() => {
+    throw new SetupError("MCP Scraper connection failed. Check credentials and network.");
+  });
+  const store = memoryStore(mcp, { vault, path, owner, zone });
+  const abort = new AbortController();
+  let stopService;
+  const stop = () => {
+    if (abort.signal.aborted) return;
+    abort.abort();
+    stopService?.();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  let timer;
+  let selfTimer;
+  try {
+    if (mode === "check") {
+      log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
+      if (vault) {
+        await store.load();
+        await loadOwnerContext(mcp, vault);
+        log("iPhone AI Agent state and Alex’s assistant context verified.");
+      }
+      return;
+    }
+    if (mode === "provision") {
+      const { outcome } = await store.provision(baseline);
+      log(outcome === "created" ? "iPhone AI Agent state provisioned and read back."
+        : "iPhone AI Agent state was already provisioned and verified.");
+      const about = `The owner's name is ${config.namer.name}.${config.ownerAbout ? ` In their own words: ${config.ownerAbout}` : " Nothing else has been written down about them yet."}`;
+      const context = await ensureOwnerContext(mcp, vault, about).catch(() => {
+        throw new SetupError("The owner context note could not be created in the vault. Check that the vault exists and the key can write to it.");
+      });
+      log(context === "created" ? "Owner context note created." : "Owner context note already present.");
+      return;
+    }
+
+    const opening = await store.load();
+    let { state } = opening;
+    if (config.autonomyEnabled) {
+      const { changed, seeds } = seedSchedules(state, Date.now());
+      if (mode === "run") {
+        if (changed) {
+          const saved = await store.save(state, opening.revision).catch(() => {
+            throw new SetupError("The assistant's standing schedule changes could not be confirmed.");
+          });
+          state = saved.state;
+        }
+        for (const { key, status } of seeds) {
+          if (status === "created") log(`Standing schedule ${key} added.`);
+          if (status === "existing") log(`Standing schedule ${key} recognized.`);
+          if (status === "deferred") log(`Standing schedule ${key} deferred because schedule capacity is unavailable.`);
+        }
+      }
+    }
+    const ownerContext = await loadOwnerContext(mcp, vault);
+    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal });
+    const ledger = createLedger({ dir: join(dataDir, "usage"), log });
+    useSkillHome(join(dataDir, "skills"));
+    const servers = createServers({ dir: dataDir, log });
+    const credentials = createCredentials({ dataDir });
+    await credentials.ready();
+    withoutSavedValues = credentials.scrub;
+    const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
+      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials }) : undefined;
+    const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir] }) : [];
+    const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
+    const tailscale = createTailscale({});
+    const agents = createCodingAgents({ dataDir, credentials, enabled: config.agentsEnabled, tailscale });
+    void servers.ready().catch(() => log("The added MCP servers could not be loaded."));
+    const hub = withServers(mcp, servers);
+    const tried = [];
+    const refused = new Set();
+    const spent = { calls: 0, promptTokens: 0, cost: 0 };
+    useOwnerName(config.namer.text);
+    const answer = config.namer.complete(openRouter(modelKey, model, fetch, (usage, ms, used) => {
+      spent.calls += 1;
+      spent.promptTokens += usage?.prompt_tokens ?? 0;
+      spent.cost += Number(usage?.cost) || 0;
+      ledger.record({ model: used ?? model, usage, ms });
+      if (config.logUsage && usage?.prompt_tokens) log(`Model call: ${usage.prompt_tokens} prompt tokens, ${usage.prompt_tokens_details?.cached_tokens ?? 0} read from cache, ${usage.completion_tokens ?? 0} out, ${((ms ?? 0) / 1000).toFixed(1)}s.`);
+    }, (allowance, usage) => log(`The model stopped for length after ${usage?.completion_tokens ?? "an unknown number of"} output tokens${allowance ? ` with a ${allowance} allowance` : " with no cap set"}.`)));
+    const complete = mode !== "try-task" ? answer : async (...args) => {
+      for (const item of Array.isArray(args[0]) ? args[0] : []) {
+        if (item?.role !== "tool" || typeof item.content !== "string" || !item.content.startsWith('{"error"')) continue;
+        try { refused.add(String(JSON.parse(item.content).error).slice(0, 300)); } catch { refused.add("an error that could not be read"); }
+      }
+      const reply = await answer(...args);
+      for (const call of reply?.tool_calls ?? []) tried.push(call.function?.name);
+      return reply;
+    };
+    const judge = config.judgeEnabled ? createJudge({ key: modelKey, log,
+      onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) }) : undefined;
+    const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit: config.compactAt }) : undefined;
+    await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
+    const autonomy = config.autonomyEnabled ? createAutonomy({
+      mcp, vault, complete, zone, blocks: prompts.blocks ?? {}, log, seeds: { user: seedUser(ownerContext) },
+      skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
+      conversation: transcript ? () => transcript.status() : undefined, judge,
+      dataDir, usualModel: model,
+    }) : undefined;
+    if (autonomy) await autonomy.start();
+    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: openRouterAccountUsage(modelKey), zone, log,
+      extras: [...serverTools(servers, credentials), ...skillTools()], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
+    if (mode === "try-task") {
+      const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
+      if (!scheduledTask) throw new SetupError("No scheduled task has that title.");
+      const started = Date.now();
+      const result = await assistant.run(structuredClone(state), { ...scheduledTask, nextAt: started });
+      process.stdout.write(JSON.stringify({ task: scheduledTask.title, seconds: Math.round((Date.now() - started) / 1000), disposition: result?.disposition ?? null,
+        message: result?.message ?? null, tools: tried, toolErrors: [...refused], modelCalls: spent.calls, promptTokens: spent.promptTokens, cost: Number(spent.cost.toFixed(4)) }) + "\n");
+      return;
+    }
+    if (abort.signal.aborted) return;
+    const worker = createWorker({
+      store, assistant, send: messages.send, log, zone, publishSite: cloud?.publish, autonomy, agents,
+      initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
+      react: config.tapbacksEnabled ? messages.react : undefined,
+      transcript, checkpoint: plan => during("compaction", () => writeCheckpoint({ complete, plan })), judge,
+      summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
+      connectGmail: () => startGmailConnection(scraperKey),
+      countGmail: async () => {
+        const { connections, omittedConnections } = await gmailConnectionInventory(scraperKey);
+        return { count: connections.length, omittedConnections };
+      },
+    });
+
+    timer = startLocalTimer(worker.tick, logTimerFailure, { timerId: "scheduled-task", isWorkerStateUnavailable });
+    void worker.compactHistory();
+    if (autonomy) selfTimer = startLocalTimer(worker.autonomyTick, logTimerFailure, { timerId: "autonomy", isWorkerStateUnavailable });
+    log("iPhone AI Agent is watching for owner iMessages.");
+    const stopWithFailure = message => {
+      if (!process.exitCode) log(message);
+      process.exitCode = 1;
+      stop();
+    };
+    const voice = config.voiceEnabled ? createVoiceMessages({
+      log,
+      transcribe: config.voiceTranscribes ? createTranscriber({ key: modelKey, model: config.voiceModel,
+        onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined,
+    }) : undefined;
+    const intake = createMessagesIntake({
+      cursor: state.cursor,
+      signal: abort.signal,
+      baseline: worker.baseline,
+      route: watchEvent => assistantText(watchEvent, owner, directAfter) ??
+        (voice && emptyOwnerMessage(watchEvent, owner, directAfter) ? { find: () => voice.find(watchEvent, { signal: abort.signal }) } : null),
+      verifyChat: messages.verifyChat,
+      admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
+      wakeTimers() {
+        timer.wake();
+        selfTimer?.wake();
+      },
+      fail: stopWithFailure,
+    });
+    const watching = messages.watch(state.cursor, intake.receiveWatchEvent, abort.signal,
+      () => log("Messages watcher skipped a malformed frame.")).then(stop, () => {
+      if (!abort.signal.aborted) stopWithFailure("Messages watcher stopped unexpectedly.");
+    });
+    const draining = new Promise(resolve => {
+      stopService = () => {
+        const timerStops = Promise.all([timer?.stop(), selfTimer?.stop()]);
+        resolve(worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [watching, timerStops, intake.settled()] }));
+      };
+    });
+    const outcome = await draining;
+    if (outcome.disposition === "timeout") {
+      effects.abort();
+      process.exitCode = 1;
+      const [messageCleanup, cloudCleanup] = await Promise.allSettled([messages.settleChildren(), cloud?.settleChildren()]);
+      if (messageCleanup.status === "rejected") log("Messages subprocess cleanup could not be confirmed.");
+      if (cloudCleanup.status === "rejected") log("Cloud subprocess cleanup could not be confirmed.");
+      await new Promise(resolve => log("Messages shutdown timed out. Worker work remains unresolved.", resolve));
+      process.exit(1);
+    }
+    if (outcome.disposition === "failed") {
+      stopWithFailure("Messages worker shutdown could not confirm completion.");
+    }
+    if (!process.exitCode) log("Messages watcher stopped on request.");
+  } finally {
+    stop();
+    process.removeListener("SIGTERM", stop);
+    process.removeListener("SIGINT", stop);
+  }
+}
+
+function reportFailure(error) {
+  // Keep command-line errors compact. Provider errors can contain user data.
+  if (error instanceof SetupError || error instanceof WorkerStateError) log(error.message);
+  else log("iPhone AI Agent stopped. Check its configuration, Messages access and MCP Scraper connection.");
+  process.exitCode = 1;
+}
+
+if (import.meta.main ?? (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]))) {
+  void main().catch(reportFailure);
+}

@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Population Pyramid example</title>
+<style>
+  body { margin: 0; padding: 28px 20px 48px; background: #f6f5f1; color: #0b0b0b; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .example-meta { max-width: 720px; margin: 0 auto 18px; }
+  .example-meta a { color: #52514e; }
+  .example-meta h1 { margin: 10px 0 2px; font-size: 22px; letter-spacing: -0.01em; }
+  .example-meta p { margin: 2px 0; color: #52514e; }
+  .example-meta .fn { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #7d7b75; }
+  .wb-viz { margin: 0 auto; }
+  body.embedded { padding: 0; background: transparent; }
+  body.embedded .example-meta { display: none; }
+</style>
+</head>
+<body>
+<header class="example-meta">
+  <a href="../index.html#population-pyramid">&larr; All examples</a>
+  <h1>Population Pyramid</h1>
+  <p class="fn">Comparison / Distribution</p>
+  <p>How do the two groups differ across age bands?</p>
+  <p><a href="https://datavizproject.com/data-type/population-pyramid-2/" target="_blank" rel="noopener">Data Viz Project reference</a></p>
+</header>
+
+<!-- COMPONENT START: copy everything from here to COMPONENT END into the page -->
+<style>
+.wb-viz {
+
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #6250d6;
+  --viz-5: #e87ba4;
+  --viz-6: #eda100;
+  --viz-context: #c5c4bc;
+  --viz-track: #eeede8;
+
+  --viz-seq-1: #cde2fb; --viz-seq-2: #9ec5f4; --viz-seq-3: #5598e7; --viz-seq-4: #256abf; --viz-seq-5: #0d366b;
+
+  --viz-surface: #ffffff;
+  --viz-ink: #0b0b0b;
+  --viz-ink-2: #52514e;
+  --viz-muted: #7d7b75;
+  --viz-grid: #e6e5df;
+  --viz-axis: #bdbcb2;
+  --viz-border: rgba(11, 11, 11, 0.1);
+
+  position: relative; box-sizing: border-box; max-width: 720px; margin: 0; padding: 20px 20px 16px;
+  background: var(--viz-surface); color: var(--viz-ink); border: 1px solid var(--viz-border); border-radius: 10px;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: light;
+}
+.wb-viz *, .wb-viz *::before { box-sizing: border-box; }
+.wb-viz .viz-title { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 650; letter-spacing: -0.005em; text-wrap: balance; }
+.wb-viz .viz-sub { margin: 4px 0 14px; font-size: 13px; color: var(--viz-ink-2); text-wrap: pretty; }
+.wb-viz .viz-source { margin: 12px 0 0; font-size: 11.5px; color: var(--viz-muted); }
+.wb-viz .viz-plot { min-width: 0; }
+.wb-viz .viz-plot svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.wb-viz .viz-plot text { font-size: 12px; fill: var(--viz-ink-2); font-family: inherit; }
+.wb-viz .viz-plot .t-strong { fill: var(--viz-ink); font-weight: 600; }
+.wb-viz .viz-plot .t-mut { fill: var(--viz-muted); font-size: 11px; }
+.wb-viz .viz-plot .t-in { fill: #fff; font-weight: 600; }
+.wb-viz .viz-plot .t-big { fill: var(--viz-ink); font-size: 30px; font-weight: 650; letter-spacing: -0.02em; }
+.wb-viz .viz-plot .t-num { font-variant-numeric: tabular-nums; }
+.wb-viz .viz-plot [pointer-events="none"] { pointer-events: none; }
+.wb-viz .viz-plot .halo { paint-order: stroke; stroke: var(--viz-surface); stroke-width: 3.5px; stroke-linejoin: round; }
+.wb-viz .grid { stroke: var(--viz-grid); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
+.wb-viz .ax { stroke: var(--viz-axis); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
+
+.wb-viz .mark { outline: none; transition: opacity 0.12s; }
+.wb-viz .mark:focus-visible { outline: 2px solid var(--viz-ink); outline-offset: 2px; border-radius: 3px; }
+.wb-viz .has-active .mark:not(.is-active):not(.is-rel):not(.band) { opacity: 0.35; }
+.wb-viz .band .on { visibility: hidden; }
+.wb-viz .band.is-active .on { visibility: visible; }
+.wb-viz .viz-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px; font-size: 12.5px; color: var(--viz-ink-2); }
+.wb-viz .viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.wb-viz .viz-legend i { flex: none; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.wb-viz .viz-legend .k-line { height: 2px; width: 14px; border-radius: 1px; }
+.wb-viz .viz-legend .k-dot { border-radius: 50%; }
+.wb-viz .viz-legend .k-ring { border-radius: 2px; background: none; border: 2px solid currentColor; }
+.wb-viz .viz-legend.is-bottom { margin: 12px 0 0; }
+.wb-viz .viz-note { margin: 12px 0 0; padding: 9px 12px; min-height: 3.9em; border-radius: 6px; background: var(--viz-track); font-size: 13px; color: var(--viz-ink-2); text-wrap: pretty; }
+.wb-viz .viz-download { margin: 6px 0 0; font-size: 12px; }
+.wb-viz .viz-download a { color: var(--viz-ink-2); text-underline-offset: 2px; }
+.wb-viz .viz-download a::before { content: "\2193\00a0"; }
+.wb-viz .viz-download a:focus-visible { outline: 2px solid var(--viz-ink); outline-offset: 2px; }
+.wb-viz .viz-brand { display: none; }
+.wb-viz[data-mode="image"] { padding: 28px 28px 24px; border: 0; border-radius: 0; }
+.wb-viz[data-mode="image"] .viz-data, .wb-viz[data-mode="image"] .viz-note, .wb-viz[data-mode="image"] .viz-download, .wb-viz[data-mode="image"] .viz-tip { display: none; }
+.wb-viz[data-mode="image"] .viz-brand { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1; }
+.wb-viz .viz-brand img { height: 22px; width: auto; display: block; }
+.wb-viz .viz-brand[data-wordmark] img { height: 30px; }
+.wb-viz .viz-brand-name { font-weight: 650; color: var(--viz-ink); }
+.wb-viz .viz-brand-url { color: var(--viz-muted); }
+.wb-viz .viz-brand[data-pos^="top"] { margin: 0 0 16px; }
+.wb-viz .viz-brand[data-pos^="bottom"] { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--viz-grid); }
+.wb-viz .viz-brand[data-pos$="middle"] { justify-content: center; }
+.wb-viz .viz-brand[data-pos$="right"] { justify-content: flex-end; }
+.wb-viz .viz-tip { position: absolute; z-index: 2; top: 0; left: 0; min-width: 96px; max-width: 240px; padding: 8px 10px; pointer-events: none;
+  background: var(--viz-ink); color: #fff; border-radius: 6px; font-size: 12px; line-height: 1.35; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+.wb-viz .viz-tip[hidden] { display: none; }
+.wb-viz .tip-h { font-weight: 600; margin-bottom: 3px; }
+.wb-viz .tip-row { display: flex; align-items: center; gap: 6px; color: rgba(255, 255, 255, 0.72); }
+.wb-viz .tip-row i { flex: none; width: 10px; height: 3px; border-radius: 1px; }
+.wb-viz .tip-row b { margin-left: auto; padding-left: 12px; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-viz .viz-data { margin-top: 8px; font-size: 12px; color: var(--viz-ink-2); }
+.wb-viz .viz-data summary { cursor: pointer; width: fit-content; color: var(--viz-muted); }
+.wb-viz .viz-data summary:focus-visible { outline: 2px solid var(--viz-ink); outline-offset: 2px; }
+.wb-viz .viz-data table { margin-top: 8px; border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.wb-viz .viz-data th, .wb-viz .viz-data td { padding: 4px 10px 4px 0; text-align: left; border-bottom: 1px solid var(--viz-grid); }
+.wb-viz .viz-data th { font-weight: 600; color: var(--viz-ink); }
+@media (prefers-reduced-motion: reduce) { .wb-viz .mark { transition: none; } }
+@media print { .wb-viz .viz-legend.is-bottom { margin: 12px 0 0; }
+.wb-viz .viz-note { margin: 12px 0 0; padding: 9px 12px; min-height: 3.9em; border-radius: 6px; background: var(--viz-track); font-size: 13px; color: var(--viz-ink-2); text-wrap: pretty; }
+.wb-viz .viz-download { margin: 6px 0 0; font-size: 12px; }
+.wb-viz .viz-download a { color: var(--viz-ink-2); text-underline-offset: 2px; }
+.wb-viz .viz-download a::before { content: "\2193\00a0"; }
+.wb-viz .viz-download a:focus-visible { outline: 2px solid var(--viz-ink); outline-offset: 2px; }
+.wb-viz .viz-brand { display: none; }
+.wb-viz[data-mode="image"] { padding: 28px 28px 24px; border: 0; border-radius: 0; }
+.wb-viz[data-mode="image"] .viz-data, .wb-viz[data-mode="image"] .viz-note, .wb-viz[data-mode="image"] .viz-download, .wb-viz[data-mode="image"] .viz-tip { display: none; }
+.wb-viz[data-mode="image"] .viz-brand { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1; }
+.wb-viz .viz-brand img { height: 22px; width: auto; display: block; }
+.wb-viz .viz-brand[data-wordmark] img { height: 30px; }
+.wb-viz .viz-brand-name { font-weight: 650; color: var(--viz-ink); }
+.wb-viz .viz-brand-url { color: var(--viz-muted); }
+.wb-viz .viz-brand[data-pos^="top"] { margin: 0 0 16px; }
+.wb-viz .viz-brand[data-pos^="bottom"] { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--viz-grid); }
+.wb-viz .viz-brand[data-pos$="middle"] { justify-content: center; }
+.wb-viz .viz-brand[data-pos$="right"] { justify-content: flex-end; }
+.wb-viz .viz-tip { display: none; } }
+</style>
+<figure class="wb-viz" id="viz-population-pyramid">
+  <figcaption>
+    <h3 class="viz-title">Renters aged 25 to 34 are the largest single group of customers</h3>
+    <p class="viz-sub">Share of a removals firm's customers by age and housing, 2025</p>
+  </figcaption>
+  <div class="viz-plot"></div>
+  <details class="viz-data"><summary>View data table</summary><table></table></details>
+  <p class="viz-source">Source: Customer records, 2025</p>
+  <p class="viz-download"><a href="population-pyramid.png" download>Download the PNG</a></p>
+  <div class="viz-tip" hidden></div>
+</figure>
+<script>
+(() => {
+
+  const DATA = {
+    measure: 'Share of customers',
+    bands: ['65+', '55–64', '45–54', '35–44', '25–34', '18–24'],
+    left: ['Renters', [2, 5, 9, 14, 19, 9]],
+    right: ['Owners', [2, 4, 7, 10, 13, 6]],
+  };
+
+  const draw = function (W, D, K) {
+    const { P, T, m, c } = K;
+    const gutter = 58, half = (W - gutter) / 2, top = 26, rowH = 30, bh = 18;
+    const max = Math.max(...D.left[1], ...D.right[1]), len = v => ((half - 38) * v) / max;
+    let s = P('rect', { x: half - 20, y: 3, width: 10, height: 10, rx: 2, fill: c(1) }) + T(half - 26, 12, D.left[0], 't-strong', 'end') +
+      P('rect', { x: half + gutter + 10, y: 3, width: 10, height: 10, rx: 2, fill: c(2) }) + T(half + gutter + 26, 12, D.right[0], 't-strong') + T(W / 2, 12, 'Age', 't-mut', 'middle');
+    D.bands.forEach((band, i) => {
+      const y = top + i * rowH, l = D.left[1][i], r = D.right[1][i];
+      s += T(W / 2, y + bh / 2, band, 't-strong', 'middle', { dy: '.35em' }) +
+        m(P('path', { d: K.bar(half - len(l), y, len(l), bh, 'left'), fill: c(1) }) + T(half - len(l) - 6, y + bh / 2, l + '%', 't-num', 'end', { dy: '.35em' }),
+          { h: `${D.left[0]}, ${band}`, rows: [[D.measure, l + '%']] }) +
+        m(P('path', { d: K.bar(half + gutter, y, len(r), bh, 'right'), fill: c(2) }) + T(half + gutter + len(r) + 6, y + bh / 2, r + '%', 't-num', 'start', { dy: '.35em' }),
+          { h: `${D.right[0]}, ${band}`, rows: [[D.measure, r + '%']] });
+    });
+    const H = top + D.bands.length * rowH;
+    s += P('line', { x1: half, x2: half, y1: top - 4, y2: H - 8, class: 'ax' }) + P('line', { x1: half + gutter, x2: half + gutter, y1: top - 4, y2: H - 8, class: 'ax' });
+    return K.svg(W, H - 6, s, 'Population pyramid');
+  };
+  const table = function (D) { return { head: ['Age', D.left[0], D.right[0]], rows: D.bands.map((b, i) => [b, D.left[1][i] + '%', D.right[1][i] + '%']) }; };
+
+  const K = (() => {
+    const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const PAINT = new Set(['fill', 'stroke', 'opacity', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'fill-opacity', 'stroke-opacity']);
+    const n1 = v => (typeof v === 'number' ? Math.round(v * 10) / 10 : v);
+    const P = (tag, a = {}, inner = '') => {
+      let at = '', st = '';
+      for (const k in a) {
+        if (a[k] == null) continue;
+        if (PAINT.has(k)) st += `${k}:${a[k]};`; else at += ` ${k}="${esc(n1(a[k]))}"`;
+      }
+      return `<${tag}${at}${st ? ` style="${st}"` : ''}>${inner}</${tag}>`;
+    };
+    const T = (x, y, s, cls = '', anchor = 'start', a = {}) => P('text', { x, y, class: cls, 'text-anchor': anchor, ...a }, esc(s));
+    const T2 = (x, y, strong, rest, anchor = 'start', a = {}) =>
+      P('text', { x, y, 'text-anchor': anchor, ...a }, `<tspan class="t-strong">${esc(strong)}</tspan><tspan dx="5">${esc(rest)}</tspan>`);
+    const svg = (W, H, inner, label) =>
+      `<svg viewBox="0 0 ${n1(W)} ${n1(H)}" width="${n1(W)}" height="${n1(H)}" role="group" aria-label="${esc(label || 'Chart')}">${inner}</svg>`;
+    const scale = (d0, d1, r0, r1) => v => r0 + ((v - d0) / (d1 - d0)) * (r1 - r0);
+    const ticks = (max, n = 5, min = 0) => {
+      const raw = (max - min) / n, p = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].find(m => m * p >= raw) * p, out = [];
+      for (let v = Math.floor(min / step) * step; ; v += step) { out.push(+v.toFixed(6)); if (v >= max - step * 1e-6) break; }
+      return out;
+    };
+    const fmt = v => v.toLocaleString('en-US');
+    const tw = (s, px = 12) => String(s).length * px * 0.56;
+    const polar = (cx, cy, r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+    const arc = (cx, cy, r0, r1, a0, a1) => {
+      const big = a1 - a0 > Math.PI ? 1 : 0, f = p => p.map(n1).join(',');
+      const o0 = polar(cx, cy, r1, a0), o1 = polar(cx, cy, r1, a1);
+      if (!r0) return `M${n1(cx)},${n1(cy)}L${f(o0)}A${n1(r1)},${n1(r1)} 0 ${big} 1 ${f(o1)}Z`;
+      const i0 = polar(cx, cy, r0, a0), i1 = polar(cx, cy, r0, a1);
+      return `M${f(o0)}A${n1(r1)},${n1(r1)} 0 ${big} 1 ${f(o1)}L${f(i1)}A${n1(r0)},${n1(r0)} 0 ${big} 0 ${f(i0)}Z`;
+    };
+    const bar = (x, y, w, h, end = 'top', r = 4) => {
+      r = Math.max(0, Math.min(r, w / 2, h / 2));
+      [x, y, w, h, r] = [x, y, w, h, r].map(n1);
+      if (end === 'top') return `M${x},${n1(y + h)}V${n1(y + r)}a${r},${r} 0 0 1 ${r},${-r}h${n1(w - 2 * r)}a${r},${r} 0 0 1 ${r},${r}V${n1(y + h)}Z`;
+      if (end === 'right') return `M${x},${y}h${n1(w - r)}a${r},${r} 0 0 1 ${r},${r}v${n1(h - 2 * r)}a${r},${r} 0 0 1 ${-r},${r}H${x}Z`;
+      return `M${n1(x + w)},${y}h${n1(r - w)}a${r},${r} 0 0 0 ${-r},${r}v${n1(h - 2 * r)}a${r},${r} 0 0 0 ${r},${r}H${n1(x + w)}Z`;
+    };
+    const line = pts => 'M' + pts.map(p => p.map(n1).join(',')).join('L');
+    const smooth = p => {
+      const n = p.length, dx = [], m = [], t = [];
+      for (let i = 0; i < n - 1; i++) { dx[i] = p[i + 1][0] - p[i][0]; m[i] = (p[i + 1][1] - p[i][1]) / dx[i]; }
+      t[0] = m[0]; t[n - 1] = m[n - 2];
+      for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / m[i - 1] + (dx[i] + 2 * dx[i - 1]) / m[i]);
+      let d = `M${n1(p[0][0])},${n1(p[0][1])}`;
+      for (let i = 0; i < n - 1; i++) d += `C${n1(p[i][0] + dx[i] / 3)},${n1(p[i][1] + (t[i] * dx[i]) / 3)} ${n1(p[i + 1][0] - dx[i] / 3)},${n1(p[i + 1][1] - (t[i + 1] * dx[i]) / 3)} ${n1(p[i + 1][0])},${n1(p[i + 1][1])}`;
+      return d;
+    };
+    const c = i => `var(--viz-${i})`;
+    const legend = items => `<div class="viz-legend">${items.map(([label, color, kind = 'box']) => `<span><i class="k-${kind}" style="color:${color}"></i>${esc(label)}</span>`).join('')}</div>`;
+    const yGrid = (x0, x1, y, tk, f = fmt) => tk.map((v, i) => P('line', { x1: x0, x2: x1, y1: y(v), y2: y(v), class: i ? 'grid' : 'ax' }) + T(x0 - 8, y(v), f(v), 't-mut t-num', 'end', { dy: '.35em' })).join('');
+    const xGrid = (y0, y1, x, tk, f = fmt) => tk.map((v, i) => P('line', { y1: y0, y2: y1, x1: x(v), x2: x(v), class: i ? 'grid' : 'ax' }) + T(x(v), y1 + 16, f(v), 't-mut t-num', 'middle')).join('');
+    const person = (x, y, s, fill) => P('circle', { cx: x + s / 2, cy: y + s * 0.24, r: s * 0.17, fill }) +
+      P('path', { d: `M${n1(x + s * 0.2)},${n1(y + s * 1.2)}V${n1(y + s * 0.72)}a${n1(s * 0.3)},${n1(s * 0.26)} 0 0 1 ${n1(s * 0.6)},0V${n1(y + s * 1.2)}Z`, fill });
+    const wrap = (s, maxW) => {
+      if (tw(s) <= maxW || !s.includes(' ')) return [s];
+      const w = s.split(' '); let best = 1, diff = Infinity;
+      for (let i = 1; i < w.length; i++) { const d = Math.abs(w.slice(0, i).join(' ').length - w.slice(i).join(' ').length); if (d < diff) { diff = d; best = i; } }
+      return [w.slice(0, best).join(' '), w.slice(best).join(' ')];
+    };
+    const TL = (x, y, lines, cls = '', anchor = 'start') => lines.map((l, i) => T(x, y + i * 14, l, cls, anchor)).join('');
+    return { wrap, TL, esc, P, T, T2, svg, scale, ticks, fmt, tw, polar, arc, bar, line, smooth, c, legend, yGrid, xGrid, person, n1 };
+  })();
+
+  function mountViz(root, DATA, draw, table) {
+    const plot = root.querySelector('.viz-plot'), tipEl = root.querySelector('.viz-tip'), noteEl = root.querySelector('.viz-note');
+    const noteDefault = noteEl ? noteEl.textContent : '', opt = root.dataset;
+    let tips = [], active = null, lastW = 0;
+    K.m = (inner, tip, cls = '', link = {}) => {
+      tips.push(tip);
+      const label = [tip.h, ...(tip.rows || []).map(r => (r[0] ? `${r[0]}: ${r[1]}` : r[1]))].filter(Boolean).join(', ');
+      return `<g class="mark ${cls}" tabindex="0" role="img" aria-label="${K.esc(label)}" data-k="${tips.length - 1}"${link.id != null ? ` data-id="${K.esc(link.id)}"` : ''}${link.rel ? ` data-rel="${K.esc(link.rel.join('|'))}"` : ''}>${inner}</g>`;
+    };
+    const hide = () => {
+      if (!active) return;
+      plot.querySelectorAll('.is-active,.is-rel').forEach(el => el.classList.remove('is-active', 'is-rel'));
+      plot.classList.remove('has-active'); tipEl.hidden = true; active = null;
+      if (noteEl) noteEl.textContent = noteDefault;
+    };
+    const show = (el, cx, cy) => {
+      if (el !== active) {
+        hide(); active = el;
+        el.classList.add('is-active'); plot.classList.add('has-active');
+        const rel = (el.dataset.rel || '').split('|');
+        if (el.dataset.rel) plot.querySelectorAll('.mark[data-id]').forEach(o => rel.includes(o.dataset.id) && o.classList.add('is-rel'));
+        const tip = tips[+el.dataset.k];
+        tipEl.textContent = '';
+        if (tip.h) { const h = document.createElement('div'); h.className = 'tip-h'; h.textContent = tip.h; tipEl.append(h); }
+        (tip.rows || []).forEach(([label, value, color]) => {
+          const row = document.createElement('div'); row.className = 'tip-row';
+          if (color) { const k = document.createElement('i'); k.style.background = color; row.append(k); }
+          const l = document.createElement('span'); l.textContent = label; const v = document.createElement('b'); v.textContent = value;
+          row.append(l, v); tipEl.append(row);
+        });
+        tipEl.hidden = opt.tooltip === 'off';
+        if (noteEl) noteEl.textContent = tip.note || [tip.h, ...(tip.rows || []).map(r => (r[0] && r[1] !== '' ? `${r[0]}: ${r[1]}` : r[0] || r[1]))].filter(Boolean).join('. ') + '.';
+      }
+      if (tipEl.hidden) return;
+      const box = root.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+      const x = Math.max(6, Math.min(cx - box.left - w / 2, box.width - w - 6));
+      let y = cy - box.top - h - 14; if (y < 4) y = cy - box.top + 18;
+      tipEl.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    };
+    const at = el => { const b = el.getBoundingClientRect(); show(el, b.left + b.width / 2, b.top + Math.min(b.height / 2, 24)); };
+    plot.addEventListener('pointermove', e => { const el = e.target.closest('.mark'); el ? show(el, e.clientX, e.clientY) : hide(); });
+    plot.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+    plot.addEventListener('click', e => { const el = e.target.closest('.mark'); el ? show(el, e.clientX, e.clientY) : hide(); });
+    plot.addEventListener('focusin', e => { const el = e.target.closest('.mark'); if (el && el.matches(':focus-visible')) at(el); });
+    plot.addEventListener('focusout', hide);
+    plot.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    document.addEventListener('pointerdown', e => { if (!plot.contains(e.target)) hide(); });
+
+    K.image = opt.mode === 'image';
+    const render = () => {
+      const W = Math.max(280, Math.floor(plot.clientWidth));
+      if (W === lastW) return;
+      lastW = W; tips = []; hide();
+      plot.innerHTML = draw(W, DATA, K);
+      const legend = plot.querySelector('.viz-legend');
+      if (legend && opt.legend === 'none') legend.remove();
+      if (legend && opt.legend === 'bottom') { legend.classList.add('is-bottom'); plot.append(legend); }
+    };
+    new ResizeObserver(render).observe(plot);
+    render();
+
+    const t = root.querySelector('.viz-data table');
+    if (table && t) {
+      const { head, rows } = table(DATA);
+      const tr = (cells, tag) => { const r = document.createElement('tr'); cells.forEach(v => { const c = document.createElement(tag); c.textContent = v; r.append(c); }); return r; };
+      const th = document.createElement('thead'), tb = document.createElement('tbody');
+      th.append(tr(head, 'th')); rows.forEach(r => tb.append(tr(r, 'td'))); t.append(th, tb);
+    }
+  }
+
+  mountViz(document.getElementById('viz-population-pyramid'), DATA, draw, table);
+})();
+</script>
+<!-- COMPONENT END -->
+
+<script>
+  if (window.parent !== window) {
+    document.body.classList.add('embedded');
+    const post = () => parent.postMessage({ wbViz: 'population-pyramid', height: Math.ceil(document.querySelector('.wb-viz').getBoundingClientRect().height) }, '*');
+    new ResizeObserver(post).observe(document.querySelector('.wb-viz'));
+  }
+</script>
+</body>
+</html>

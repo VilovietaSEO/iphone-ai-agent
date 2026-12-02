@@ -1,0 +1,752 @@
+import { randomUUID } from "node:crypto";
+import { connectionIsReady } from "../adapters/mcp-client.mjs";
+import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "../autonomy-state.mjs";
+import {
+  calendarAccountKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
+  meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
+  taskListPath, urgency,
+} from "../ontime.mjs";
+import { credentialFree } from "../standing.mjs";
+import {
+  deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
+  setUpkeepMeetings, settleGateDelivery, submit, takeRollup,
+} from "../gate.mjs";
+import { during } from "../ledger.mjs";
+import { openTodos } from "../todos.mjs";
+import { recentTalk } from "../jev.mjs";
+import { wallTime } from "../schedules.mjs";
+
+export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
+  now, zone, log, mcp, judge, vault, complete,
+  contents, edit, rebuild, standing, stored, work, steps,
+  minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
+  goalReady, queueGoalResult, interestObjective, stepsFor, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
+}) {
+  let cached;
+  let busy = false;
+  let learnRetryAt = 0;
+  const goalAttachmentRetryAt = new Map();
+  const goalDeliveryDue = (goal, at) => goalReady(goal) && at >= (goalAttachmentRetryAt.get(goal.id) ?? 0);
+  const attempted = {};
+  const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
+  const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
+  let calendar = null;
+  let reminding = false;
+  let nudging = false;
+  let syncRetryAt = 0;
+  const told = new Set();
+  const listNote = { at: 0, print: null, revision: undefined };
+
+  const persistCalendar = change => serial(async () => {
+    const { state, revision } = await store.load();
+    const next = change(structuredClone(state.autonomy?.calendar), settingsOf(state), state);
+    if (!next) return false;
+    autonomyOf(state).calendar = next;
+    projectGateMeetings(state, now());
+    const saved = await store.save(state, revision);
+    cached = structuredClone(saved.state);
+    calendar = structuredClone(cached.autonomy.calendar);
+    return saved;
+  });
+
+  function retryCalendar() {
+    syncRetryAt = now() + 3 * minute;
+  }
+
+  async function syncCalendar(at) {
+    const inventory = mcp.connectionInventory ? await mcp.connectionInventory() : { connections: await mcp.connections(), omittedConnections: 0 };
+    const providerOf = item => item?.provider || item?.providerConfigKey;
+    const accounts = inventory.connections.filter(item => providerOf(item) === "google-calendar");
+    const inventoryComplete = inventory.omittedConnections === 0 && inventory.connections.every(item => typeof providerOf(item) === "string" &&
+      providerOf(item).trim()) && accounts.every(connectionIsReady);
+    const connectionIds = new Set(accounts.filter(connectionIsReady).map(item => item.connectionId));
+    const found = [];
+    const completeAccounts = new Set();
+    let read = 0;
+    for (const connectionId of connectionIds) {
+      const raw = await mcp.call("read_service_connection", { connectionId, tool: "list-events",
+        args: { calendarId: "primary", timeMin: new Date(at).toISOString(), timeMax: new Date(at + calendarCoverageMs).toISOString(), maxResults: 25, singleEvents: true } }).catch(() => null);
+      const { coverage, events } = decodeCalendarRead(raw, connectionId, at);
+      if (coverage === "unavailable") continue;
+      read++;
+      if (coverage === "complete") completeAccounts.add(calendarAccountKey(connectionId));
+      found.push(...events);
+    }
+    const fullyCovered = inventoryComplete && completeAccounts.size === connectionIds.size;
+    if (!fullyCovered) {
+      log(read ? "Calendar coverage was partial." : "Calendar coverage was unavailable.");
+      if (!read) {
+        retryCalendar();
+        return;
+      }
+    }
+    const coverage = { completeAccounts, fullyCovered };
+    const merged = mergeCalendar(calendar, found, at, coverage);
+    const keys = new Set(found.map(event => event.key));
+    for (const event of merged.events) {
+      if (event.meeting !== undefined || !keys.has(event.key)) continue;
+      const verdict = judge ? await judge("is_meeting", `Title: ${event.title}\nStarts ${moment(event.start, zone)}, lasts ${Math.round((event.end - event.start) / minute)} minutes\n${
+        event.who?.length ? `Other people invited: ${event.who.join(", ")}` : "Nobody else is invited"}\n${event.where ? `Place or link: ${event.where}` : "No place or link"}`) : null;
+      event.meeting = verdict ? verdict === "meeting" : looksLikeMeeting(event);
+    }
+    const meetings = new Map(merged.events.map(event => [event.key, event.meeting]));
+    // Carry forward the classification while the serialized merge takes receipts from storage.
+    const classified = found.map(event => ({ ...event, meeting: meetings.get(event.key) }));
+    try {
+      await persistCalendar(previous => mergeCalendar(previous, classified, at, coverage));
+      if (fullyCovered) syncRetryAt = 0;
+      else retryCalendar();
+    } catch {
+      retryCalendar();
+      log("The calendar could not be saved.");
+    }
+  }
+
+  const reminderLeads = settings => [...settings.meetingReminderMinutes].sort((a, b) => b - a);
+
+  function isReminderDue(event, lead, settings, claimed = false) {
+    if (!event) return false;
+    if (claimed && !event.reminderAttempts?.some(attempt => attempt.lead === lead && attempt.outcome === "attempted")) return false;
+    const candidate = claimed ? { ...event, reminderAttempts: event.reminderAttempts?.filter(attempt => attempt.lead !== lead) } : event;
+    return dueReminders([candidate], reminderLeads(settings), now()).some(due => due.lead === lead);
+  }
+
+  function settleReminder(key, lead, outcome) {
+    return persistCalendar(current => {
+      const event = current?.events.find(item => item.key === key);
+      if (!event?.reminderAttempts?.some(attempt => attempt.lead === lead && attempt.outcome === "attempted")) return;
+      const remaining = event.reminderAttempts.filter(attempt => attempt.lead !== lead);
+      if (outcome === "unknown") remaining.push({ lead, outcome });
+      if (remaining.length) event.reminderAttempts = remaining;
+      else delete event.reminderAttempts;
+      if (outcome === "accepted") event.reminded = [...(event.reminded ?? []), lead].slice(-4);
+      return current;
+    });
+  }
+
+  async function remind(at, leads) {
+    for (const { event, lead } of dueReminders(calendar?.events ?? [], leads, at)) {
+      const key = `${event.key}:${lead}`;
+      if (told.has(key)) continue;
+      const away = Math.max(1, Math.round((event.start - at) / minute));
+      const waiting = openReplies(cached.autonomy?.replies).filter(item => event.who?.some(person => person.toLowerCase().includes(item.who.toLowerCase().split(" ")[0])));
+      const facts = [`“${event.title}” starts at ${clock(event.start)}, ${away} minutes from now.`,
+        ...(event.who?.length ? [`With ${event.who.join(", ")}.`] : []), ...(event.where ? [`Where: ${event.where}`] : []),
+        ...waiting.map(item => `${item.who} is also waiting on his reply about ${item.about}.`)];
+      const fallback = [`${event.title} at ${clock(event.start)}, in ${away} minutes.`, ...(event.where ? [event.where] : [])].join("\n");
+      const text = assistant.say ? await assistant.say(cached, { facts, guide: lead >= 20
+        ? "This is his heads-up before a meeting. One or two short lines: what it is, who with, when. If the facts hold something worth knowing going in, say it in a few words. If there is a link, put it alone on the last line."
+        : "This is the last nudge before a meeting. One short line, then the link alone on its own line if there is one." }, fallback) : fallback;
+      const claimed = await persistCalendar((current, settings) => {
+        const latest = current?.events.find(item => item.key === event.key);
+        if (!isReminderDue(latest, lead, settings)) return;
+        if (latest.reminderAttempts?.length >= 4) {
+          log(`Meeting reminder claim limit reached for the ${lead}-minute lead.`);
+          return;
+        }
+        latest.reminderAttempts = [...(latest.reminderAttempts ?? []), { lead, outcome: "attempted" }];
+        return current;
+      }).catch(() => {
+        log(`Meeting reminder claim unconfirmed for the ${lead}-minute lead.`);
+        return false;
+      });
+      if (!claimed) continue;
+      told.add(key);
+
+      const latest = calendar.events.find(item => item.key === event.key);
+      if (!isReminderDue(latest, lead, settingsOf(cached), true)) {
+        const cleared = await settleReminder(event.key, lead).catch(() => false);
+        if (cleared) told.delete(key);
+        else log(`Undispatched meeting reminder claim could not be cleared for the ${lead}-minute lead.`);
+        continue;
+      }
+      let outcome = "unknown";
+      try {
+        if (await deliver(text) === "accepted") outcome = "accepted";
+      } catch {
+        // A thrown transport callback can follow an externally accepted dispatch.
+      }
+      const settled = await settleReminder(event.key, lead, outcome).catch(() => false);
+      if (!settled) log(`Meeting reminder settlement unconfirmed for the ${lead}-minute lead.`);
+      else if (outcome === "accepted") log(`Meeting reminder sent ${lead} minutes ahead.`);
+      else log(`Meeting reminder acceptance unknown for the ${lead}-minute lead.`);
+    }
+  }
+
+  function nudgeReplies(at) {
+    if (nudging || !dueReplies(cached.autonomy?.replies, at).length) return;
+    nudging = true;
+    void serial(async () => {
+      const { state, revision } = await store.load();
+      const a = autonomyOf(state);
+      const context = gate();
+      const quiet = [];
+      for (const item of dueReplies(a.replies, context.now).slice(0, 4)) {
+        const line = replyLine(item, context.now, zone);
+        const level = urgency(item, context.now);
+        if (level === "now" || level === "today") {
+          const when = item.due ? [`It was promised for ${moment(item.due, zone)}.${item.due <= context.now ? " That time has passed." : ""}`] : [];
+          const count = item.nudges ? `He has been reminded ${item.nudges} time${item.nudges === 1 ? "" : "s"} already.` : "This is the first reminder.";
+          const draft = item.draft ? "A draft is saved in the thread, ready for him to send or edit." : "No draft is saved yet.";
+          const situation = item.kind === "promise" ? { facts: [`He told ${item.who} he would ${item.about}.`, ...when, draft, count],
+            guide: "Remind him of what he promised and when it is due, in one or two short lines. Say what it would take to clear it. Do not scold." }
+            : item.kind === "owed" ? { facts: [`${item.who} said they would ${item.about}.`, ...when, "As far as your list shows, it has not arrived."],
+              guide: "Tell him this has not arrived, in one or two short lines, and offer to draft a nudge to them. Allow that it may have come in without you seeing it." }
+              : { facts: [`${item.who} is waiting on his reply about ${item.about}.`, `They have been waiting since ${moment(item.since, zone)}.`, draft, count],
+                guide: "Remind him that this person is waiting, in one or two short lines. Say what it would take to clear it. Do not scold, and do not repeat the wording of an earlier reminder." };
+          const fallback = item.kind ? `${line}.` : `Still waiting on you: ${line}.`;
+          const message = assistant.say ? await assistant.say(state, situation, fallback) : fallback;
+          submit(state, { kind: level === "now" ? "decide" : "look", message, key: nudgeKey(item), urgent: level === "now" }, context);
+        } else {
+          quiet.push(item.kind ? line : `Waiting on your reply: ${line}`);
+        }
+        a.replies = a.replies.map(entry => (entry.id === item.id ? nudged(item, context.now) : entry));
+      }
+      if (quiet.length) rollUp(state, quiet, context);
+      const saved = await saveCached(state, revision);
+      await flush(saved.state, saved.revision);
+    }).catch(() => log("A reply reminder could not be saved.")).finally(() => { nudging = false; });
+  }
+
+  async function mirror(at) {
+    if (!vault || at - listNote.at < 2 * minute) return;
+    const a = cached.autonomy ?? {};
+    const parts = { replies: (a.replies ?? []).filter(item => !item.doneAt || item.doneAt >= at - 7 * day), todos: openTodos(cached),
+      goals: (a.goals ?? []).filter(goal => ["active", "blocked"].includes(goal.status)).map(({ title, status }) => ({ title, status })),
+      meetings: (calendar?.events ?? []).filter(event => event.meeting && event.end > at) };
+    const print = JSON.stringify([parts.replies.map(item => [item.id, item.level, item.draft, item.doneAt, item.due]), parts.todos.map(item => [item.title, item.due, item.note]),
+      parts.goals, parts.meetings.map(event => event.key)]);
+    if (print === listNote.print) return;
+    listNote.at = at;
+    const content = taskListNote({ ...parts, now: at, zone });
+    const put = revision => mcp.call("memory_put", { vault, path: taskListPath, content,
+      ...(revision ? { baseRevision: revision } : { title: "Alex's task list", props: { embed: false } }) }).catch(() => null);
+    let result = await put(listNote.revision);
+    if (!result?.ok) {
+      const existing = await mcp.call("memory_get", { vault, path: taskListPath }).catch(() => null);
+      if (existing?.note?.revision) result = await put(existing.note.revision);
+    }
+    if (result?.ok) Object.assign(listNote, { print, revision: result.note?.revision });
+  }
+
+  async function focused(kind, event) {
+    const label = kind === "prep" ? "Meeting preparation" : "Meeting follow-up";
+    const field = kind === "prep" ? "prepped" : "debriefed";
+    const setting = kind === "prep" ? "meetingPrep" : "meetingDebrief";
+    const due = kind === "prep" ? prepDue : debriefDue;
+    const claim = await persistCalendar((current, settings, state) => {
+      const latest = current?.events.find(item => item.key === event.key);
+      if (!latest || state.autonomy?.paused || !settings[setting] || !due([latest], now())) return;
+      latest[kind] = { status: "running", attempts: (latest[kind]?.attempts ?? 0) + 1 };
+      return current;
+    }).catch(() => {
+      log(`${label} claim unconfirmed.`);
+      return false;
+    });
+    if (!claim) return;
+    const claimed = claim.state.autonomy?.calendar?.events.find(item => item.key === event.key);
+    if (claimed?.[kind]?.status !== "running") {
+      log(`${label} claim missing from saved state.`);
+      return;
+    }
+    const attempts = claimed[kind].attempts;
+    let externalEffect = false;
+    const focusRun = { category: "upkeep", title: kind === "prep" ? `Prepare for ${claimed.title}` : `Follow up on ${claimed.title}`,
+      instruction: kind === "prep" ? "Prepare Alex for a meeting" : "Follow up after a meeting", focus: { kind, event: structuredClone(claimed) },
+      nextAt: now(), rounds: 30, timeoutMs: 480_000, journal: [], effectJournal: [], onExternalEffect: () => { externalEffect = true; } };
+    let result;
+    if (meetingPhaseOpen(claimed, kind, now())) {
+      try {
+        const reported = upkeepReport.safeParse(await assistant.run(structuredClone(claim.state), focusRun));
+        if (reported.success) result = reported.data;
+      } catch {
+        // Keep any verified effect receipts recorded before the run failed.
+      }
+    }
+    let status;
+    let savedPhase;
+    try {
+      const currentEvent = latest => latest.autonomy?.calendar?.events.find(item => item.key === event.key);
+      const ownsClaim = current => current?.[kind]?.status === "running" && current[kind].attempts === attempts;
+      const settled = await settle(latest => result && ownsClaim(currentEvent(latest)) ? focusRun.journal : focusRun.effectJournal, latest => {
+        const current = currentEvent(latest);
+        if (!ownsClaim(current)) return;
+        const at = now();
+        status = result ? "completed" : externalEffect ? "unknown"
+          : attempts < 2 && meetingPhaseOpen(current, kind, at) ? "retryable" : "failed";
+        current[kind] = { status, attempts };
+        if (!result) return;
+        current[field] = true;
+        const context = { now: at, zone };
+        if (result.handled?.length) rollUp(latest, result.handled.filter(credentialFree), context);
+        if (result.disposition !== "quiet" && credentialFree(result.message)) {
+          submit(latest, { kind: result.disposition, message: result.message, key: eventKey(`${kind}:${event.key}`), urgent: false,
+            expiresAt: kind === "prep" ? current.start : undefined, document: result.disposition === "prepared" ? result.document : undefined }, context);
+        }
+      }, {
+        onSaved(saved) {
+          calendar = structuredClone(saved.autonomy?.calendar ?? null);
+          savedPhase = calendar?.events.find(item => item.key === event.key)?.[kind];
+        },
+        scheduleFailure: {
+          effectJournal: focusRun.effectJournal,
+          record(latest) {
+            const current = currentEvent(latest);
+            status = externalEffect ? "unknown" : "failed";
+            current[kind] = { status, attempts };
+          },
+        },
+      });
+      if (!settled) {
+        log(`${label} ${status}. ${scheduleAdmissionFailure}`);
+        return;
+      }
+    } catch {
+      log(savedPhase?.status === status && savedPhase?.attempts === attempts
+        ? `${label} ${status}. Gate delivery unconfirmed.` : `${label} settlement unconfirmed.`);
+      return;
+    }
+    log(savedPhase?.status === status && savedPhase?.attempts === attempts ? `${label} ${status}.` : `${label} settlement unconfirmed.`);
+  }
+
+  async function onTime() {
+    if (reminding || !cached) return;
+    reminding = true;
+    try {
+      const at = now();
+      const settings = settingsOf(cached);
+      const leads = reminderLeads(settings);
+      calendar ??= cached.autonomy?.calendar ? structuredClone(cached.autonomy.calendar) : null;
+      const watching = leads.length || ((settings.meetingPrep || settings.meetingDebrief) && !cached.autonomy?.paused);
+      if (watching && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
+          (syncRetryAt || !calendar || at - calendar.syncedAt >= 10 * minute)) {
+        await syncCalendar(at).catch(() => {
+          retryCalendar();
+          log("The calendar could not be read.");
+        });
+      }
+      if (leads.length) await remind(at, leads);
+      if (settings.replyReminders && !cached.autonomy?.paused) nudgeReplies(at);
+      await mirror(at);
+    } finally {
+      reminding = false;
+    }
+  }
+
+  async function saveCached(state, revision) {
+    const saved = await store.save(state, revision);
+    cached = structuredClone(saved.state);
+    return saved;
+  }
+
+  async function dispatchText(route, message, attachment) {
+    try {
+      if (await deliver(message, attachment, { reportUnknown: false }) === "accepted") return "accepted";
+    } catch {
+      // An exception can follow an externally accepted dispatch.
+    }
+    log(`${route} transport acceptance unknown. The text will not be resent automatically.`);
+    return "unknown";
+  }
+
+  async function saveDeliverySettlement(state, revision, label) {
+    try {
+      return (await saveCached(state, revision)).revision;
+    } catch {
+      log(`${label} delivery settlement unconfirmed.`);
+      return revision;
+    }
+  }
+
+  async function flush(source, revision) {
+    const state = structuredClone(source);
+    const before = JSON.stringify(state.autonomy?.gate ?? null);
+    for (const item of [...(state.autonomy?.gate?.outbox ?? [])]) {
+      const since = (state.history ?? []).filter(pair => (pair.at ?? 0) > item.createdAt);
+      if (!judge || !since.length) continue;
+      const verdict = await judge("still_worth_sending", `The held text, prepared ${moment(item.createdAt, zone)}:\n${item.message}\n\nWhat was said since it was prepared:\n${
+        recentTalk(since)}`, { background: recentTalk((state.history ?? []).filter(pair => (pair.at ?? 0) <= item.createdAt), 12_000) });
+      if (verdict !== "skip") continue;
+      state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
+      log("A held text was dropped because the conversation since made it moot.");
+    }
+    const due = release(state, { now: now(), zone });
+    if (JSON.stringify(state.autonomy.gate) === before) return revision;
+    const saved = await saveCached(state, revision);
+    const settled = structuredClone(saved.state);
+    const admitted = settled.autonomy?.gate;
+    let changed = false;
+    for (const item of due) {
+      if (!admitted?.keys?.some(entry => entry.key === item.key) ||
+          !admitted.log?.some(entry => entry.deliveryKey === item.id && entry.deliveryOutcome === "attempted")) {
+        log("Gated text delivery claim missing from saved state.");
+        continue;
+      }
+      const outcome = await dispatchText("Gated text", item.message, item.document ? { ...item.document, format: "pdf" } : undefined);
+      settleGateDelivery(settled, item.id, outcome, now());
+      changed = true;
+    }
+    return changed ? saveDeliverySettlement(settled, saved.revision, "Gated text") : saved.revision;
+  }
+
+  function fallbackDue(state, at) {
+    const a = state.autonomy;
+    const gate = a?.gate;
+    if (mail || a?.paused || !gate?.rollup?.length || state.tasks?.some(task => task.enabled && task.category === "briefing")) return false;
+    const local = new Date(wallTime(at, zone));
+    const day = local.toISOString().slice(0, 10);
+    return local.getUTCHours() >= 8 && gate.rundownDay !== day && gate.rundownReceipt?.day !== day;
+  }
+
+  async function fallbackRundown() {
+    await serial(async () => {
+      const { state, revision } = await store.load();
+      if (!fallbackDue(state, now())) return;
+      const lines = state.autonomy.gate.rollup;
+      const listed = lines.map(line => "• " + line).join("\n");
+      const body = assistant.say ? await assistant.say(state, { facts: lines,
+        guide: "This is his rundown of what you handled since the last one. Keep every item on its own line and add nothing." }, listed) : listed;
+      const at = now();
+      if (!fallbackDue(state, at)) return;
+      const day = localDay(at, zone);
+      takeRollup(state, { now: at, zone });
+      Object.assign(state.autonomy.gate, { rundownDay: day, rundownReceipt: { day, at, deliveryOutcome: "attempted", deliveryAt: at } });
+      const saved = await saveCached(state, revision);
+      const settled = structuredClone(saved.state);
+      const claim = settled.autonomy?.gate?.rundownReceipt;
+      if (claim?.day !== day || claim.deliveryOutcome !== "attempted" || settled.autonomy.gate.rundownDay !== day) {
+        log("Fallback rundown delivery claim missing from saved state.");
+        return;
+      }
+      const outcome = await dispatchText("Fallback rundown", body);
+      Object.assign(claim, { deliveryOutcome: outcome, deliveryAt: now() });
+      await saveDeliverySettlement(settled, saved.revision, "Fallback rundown");
+    });
+  }
+
+  async function settle(journal, finish, { onSaved, scheduleFailure } = {}) {
+    return serial(async () => {
+      const latest = await store.load();
+      const changes = typeof journal === "function" ? journal(latest.state) : journal;
+      const draft = scheduleFailure ? structuredClone(latest.state) : latest.state;
+      try {
+        for (const change of changes) change(draft);
+      } catch (error) {
+        if (!scheduleFailure || !(error instanceof ScheduleAdmissionError)) throw error;
+        // Local proposals can roll back. Record proof of provider effects
+        // that already happened, and persist the run's failure cooldown.
+        for (const effect of scheduleFailure.effectJournal) effect(latest.state);
+        scheduleFailure.record(latest.state);
+        const saved = await saveCached(latest.state, latest.revision);
+        onSaved?.(saved.state);
+        return false;
+      }
+      finish(draft);
+      const saved = await saveCached(draft, latest.revision);
+      onSaved?.(saved.state);
+      await flush(saved.state, saved.revision);
+      return true;
+    });
+  }
+
+  let learning;
+  const learn = () => learning ??= learnOnce().finally(() => { learning = undefined; });
+
+  async function learnOnce() {
+    const { state } = await store.load();
+    if (state.autonomy?.paused || !settingsOf(state).learning) return;
+    const since = state.autonomy?.learnedThrough ?? 0;
+    const pairs = state.history.filter(pair => (pair.at ?? 0) > since);
+    if (!pairs.length) return;
+    const known = liveInterests(state.autonomy, now());
+    const { items, interests: noticed, motions } = await during("learning", () => learnPass({ complete, pairs, notes: contents(), interests: known }));
+    const scratch = structuredClone(state);
+    const journal = [];
+    const run = { edits: 0, crm: 0 };
+    for (const op of items) {
+      await edit({ state: scratch, run, actor: "learn", op, proven: true, mutate: change => {
+        change(scratch);
+        journal.push(change);
+      } });
+    }
+    const through = pairs.at(-1).at;
+    let started = 0;
+    await settle(journal, latest => {
+      const a = autonomyOf(latest);
+      a.learnedThrough = Math.max(a.learnedThrough ?? 0, through);
+      const at = now();
+      const settings = settingsOf(latest);
+      a.interests = liveInterests(a, at);
+      a.goals ??= [];
+      for (const motion of motions) {
+        const item = a.interests.find(entry => entry.id === motion.id);
+        if (!item || item.status === "dismissed") continue;
+        Object.assign(item, { status: motion.kind === "followed_up" ? "adopted" : "dismissed", movedAt: at });
+        if (motion.kind !== "not_interested") continue;
+        const goal = a.goals.find(entry => entry.id === item.goalId && entry.status === "active");
+        if (goal) Object.assign(goal, { status: "cancelled", updatedAt: at });
+      }
+      if (!settings.interestFollowUps || a.paused) return;
+      for (const found of noticed) {
+        const same = entry => norm(entry.title) === norm(found.title) || norm(entry.quote) === norm(found.quote);
+        const today = a.interests.filter(entry => entry.goalId && localDay(entry.at, zone) === localDay(at, zone)).length;
+        if (a.interests.some(same) || today >= settings.interestsPerDay || a.interests.length >= 24 ||
+            a.goals.filter(goal => goal.status === "active").length >= selfLimits.activeGoals) continue;
+        const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: "active",
+          notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: "inferred" };
+        a.goals = [...a.goals, goal].slice(-8);
+        a.interests.push({ id: randomUUID(), title: found.title, quote: found.quote, at, status: "inferred", goalId: goal.id });
+        started++;
+      }
+    });
+    if (journal.length) log(`Learning pass saved ${journal.length} ${journal.length === 1 ? "line" : "lines"}.`);
+    if (started) log(`Noticed ${started} ${started === 1 ? "interest" : "interests"} and started looking into ${started === 1 ? "it" : "them"}.`);
+  }
+
+  async function upkeep(slot) {
+    const { state } = await store.load();
+    if ((state.autonomy?.upkeep?.lastSlot ?? -1) >= slot.due) return;
+    const upkeepRun = { category: "upkeep", title: "Upkeep sweep", instruction: "Upkeep sweep", nextAt: slot.due,
+      lastRunAt: state.autonomy?.upkeep?.lastSlot, rounds: 30, timeoutMs: 480_000, journal: [], effectJournal: [] };
+    const result = await assistant.run(structuredClone(state), upkeepRun).catch(() => ({}));
+    const at = now();
+    const settled = await settle(upkeepRun.journal, latest => {
+      const a = autonomyOf(latest);
+      a.upkeep = { lastSlot: slot.due, lastSummary: (result.summary ?? "The sweep did not finish.").slice(0, 300) };
+      const context = { now: at, zone };
+      if (Array.isArray(result.meetings)) {
+        const parseTime = value => typeof value === "string" ? Date.parse(value) : NaN;
+        setUpkeepMeetings(latest, result.meetings.map(item => ({ start: parseTime(item?.start), end: parseTime(item?.end) })), context);
+      }
+      if (result.handled?.length) rollUp(latest, result.handled.filter(credentialFree), context);
+      if (result.disposition && result.disposition !== "quiet" && result.message && credentialFree(result.message)) {
+        submit(latest, { kind: result.disposition, message: result.message, key: eventKey(result.eventKey),
+          urgent: result.urgent === true, expiresAt: result.expiresAt ? Date.parse(result.expiresAt) : undefined,
+          document: result.disposition === "prepared" ? result.document : undefined }, context);
+      }
+    }, { scheduleFailure: {
+      effectJournal: upkeepRun.effectJournal,
+      record(latest) {
+        const a = autonomyOf(latest);
+        if ((a.upkeep?.lastSlot ?? -1) < slot.due) a.upkeep = { lastSlot: slot.due, lastSummary: scheduleAdmissionFailure };
+      },
+    } });
+    if (!settled) {
+      log(`Upkeep sweep: ${scheduleAdmissionFailure}`);
+      return;
+    }
+    log(`Upkeep sweep ${new Date(slot.due).toISOString()}: ${result.disposition ?? "unfinished"}.`);
+  }
+
+  async function nightly(date) {
+    const { state } = await store.load();
+    if (state.autonomy?.nightly?.lastDate === date) return;
+    const slot = ((state.autonomy?.nightly?.slot ?? -1) + 1) % selfLimits.snapshots;
+    await rebuild();
+    await standing.snapshot(slot, stored(), now());
+    const nightlyRun = { category: "nightly", title: "Nightly consolidation", instruction: "Nightly consolidation", nextAt: now(),
+      rounds: 40, timeoutMs: 600_000, journal: [], effectJournal: [], skills: ["self-upkeep"], profileDue: now() - (state.autonomy?.profileAt ?? 0) >= week };
+    const result = await assistant.run(structuredClone(state), nightlyRun).catch(() => ({}));
+    await rebuild();
+    const settled = await settle(nightlyRun.journal, latest => {
+      const a = autonomyOf(latest);
+      a.nightly = { lastDate: date, slot, summary: (result.summary ?? "The consolidation did not finish.").slice(0, 400) };
+      a.lookups = [];
+      pruneSelfSchedules(latest, now());
+    }, { scheduleFailure: {
+      effectJournal: nightlyRun.effectJournal,
+      record(latest) {
+        const a = autonomyOf(latest);
+        if (!a.nightly?.lastDate || a.nightly.lastDate < date) a.nightly = { lastDate: date, slot, summary: scheduleAdmissionFailure };
+      },
+    } });
+    if (!settled) {
+      log(`Nightly consolidation: ${scheduleAdmissionFailure}`);
+      return;
+    }
+    log(`Nightly consolidation ${date}: standing context rebuilt.`);
+  }
+
+  const goalRetryAt = new Map();
+  const goalWaiting = (goal, at) => (goalRetryAt.get(goal.id) ?? 0) > at;
+
+  async function goalStep(id) {
+    const { state } = await store.load();
+    const goal = state.autonomy?.goals?.find(item => item.id === id && item.status === "active");
+    if (!goal) return;
+    const file = await work.read(id);
+    const controller = new AbortController();
+    steps.set(id, controller);
+    const task = { category: "goal", title: goal.title, instruction: goal.objective, goal, workFile: { characters: file.length, tail: file.slice(-5000) },
+      maxSteps: stepsFor(goal), nextAt: now(), lastRunAt: goal.updatedAt, rounds: 60, timeoutMs: 1_200_000, journal: [], signal: controller.signal,
+      skills: goal.skills ?? [] };
+    const result = await assistant.run(structuredClone(state), task).catch(() => null).finally(() => steps.delete(id));
+    if (controller.signal.aborted) {
+      log(`Goal ${id} step stopped.`);
+      return;
+    }
+    const at = now();
+    if (result?.status) goalRetryAt.delete(id);
+    else goalRetryAt.set(id, at + (goal.failures < 2 ? 10 : 60) * minute);
+    const advance = latest => {
+      const goal = latest.autonomy?.goals?.find(entry => entry.id === id);
+      if (!goal || goal.status !== "active") return;
+      goal.steps++;
+      goal.updatedAt = at;
+      if (!result?.status) {
+        goal.failures++;
+        if (goal.failures >= selfLimits.goalFailures) {
+          queueGoalResult(goal, "failed", `I couldn’t keep going on “${goal.title}”. I kept trying for about ten hours and every step failed. Here’s where it stands: ${goal.notes.slice(0, 500)}`);
+          return;
+        }
+      } else {
+        goal.failures = 0;
+        goal.notes = result.notes;
+        if (result.status === "blocked") {
+          goal.notes = `${result.notes}\nWaiting on Alex: ${result.text}`.slice(-3000);
+          queueGoalResult(goal, "needs_input", result.text);
+          return;
+        }
+        if (result.status === "done") {
+          queueGoalResult(goal, "completed", result.text, result.attachWorkFile);
+          return;
+        }
+      }
+      if (goal.steps >= stepsFor(goal)) {
+        queueGoalResult(goal, "exhausted", goal.origin === "inferred"
+          ? `You mentioned “${goal.title}”, so I started looking into it. I didn’t get it finished in the time I allow myself. Where it stands: ${goal.notes.slice(0, 500)}`
+          : `I’ve used all ${selfLimits.goalSteps} steps on “${goal.title}” and it isn’t finished. Where it stands: ${goal.notes.slice(0, 500)}`);
+      }
+    };
+    await settle(task.journal, latest => {
+      advance(latest);
+      const goal = latest.autonomy?.goals?.find(entry => entry.id === id);
+      const interest = latest.autonomy?.interests?.find(entry => entry.goalId === id && entry.status === "inferred");
+      if (interest && goal?.status === "ready") Object.assign(interest, { status: "investigated", movedAt: at });
+    });
+    log(`Goal ${id} step: ${result?.status ?? "failed"}.`);
+  }
+
+  async function deliverGoals() {
+    const context = gate();
+    const local = new Date(wallTime(context.now, zone));
+    const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+    const open = context.window.start < context.window.end ? minutes >= context.window.start && minutes < context.window.end
+      : minutes >= context.window.start || minutes < context.window.end;
+    if (!open) return;
+    await serial(async () => {
+      const { state, revision } = await store.load();
+      if (state.autonomy?.paused) return;
+      const ready = (state.autonomy?.goals ?? []).filter(goalReady);
+      for (const id of goalAttachmentRetryAt.keys()) {
+        if (!ready.some(goal => goal.id === id)) goalAttachmentRetryAt.delete(id);
+      }
+      const goalDelivery = new Map();
+      const at = now();
+      for (const goal of ready) {
+        if (!goalDeliveryDue(goal, at)) continue;
+        const attachment = goal.attach ? await work.attachment(goal.id, goal.attach) : undefined;
+        if (goal.attach && !attachment) {
+          goalAttachmentRetryAt.set(goal.id, now() + selfLimits.goalDeliveryRetryMs);
+          log("Goal delivery deferred because the requested attachment is unavailable.");
+          continue;
+        }
+        goalAttachmentRetryAt.delete(goal.id);
+        goalDelivery.set(goal.id, attachment);
+        const waiting = goal.executionOutcome === "needs_input" || goal.waiting === true;
+        Object.assign(goal, { status: waiting ? "blocked" : "done", deliveryOutcome: "attempted", updatedAt: at });
+        delete goal.waiting;
+      }
+      if (!goalDelivery.size) return;
+      const claimed = await saveCached(state, revision);
+      const settled = structuredClone(claimed.state);
+      const confirmed = (settled.autonomy?.goals ?? []).filter(goal => goalDelivery.has(goal.id) && goal.deliveryOutcome === "attempted");
+      if (confirmed.length !== goalDelivery.size) log("Goal delivery claim missing from saved state.");
+      if (!confirmed.length) return;
+      for (const goal of confirmed) {
+        goal.deliveryOutcome = await dispatchText("Goal result", goal.text, goalDelivery.get(goal.id));
+        if (goal.deliveryOutcome === "accepted") {
+          delete goal.text;
+          delete goal.attach;
+        }
+      }
+      await saveDeliverySettlement(settled, claimed.revision, "Goal result");
+    });
+  }
+
+  function learnDue(state, at) {
+    const since = state.autonomy?.learnedThrough ?? 0;
+    const pending = state.history.filter(pair => (pair.at ?? 0) > since);
+    return settingsOf(state).learning && pending.length > 0 && (pending.length >= selfLimits.learnBacklog || at - pending.at(-1).at >= selfLimits.learnIdleMs);
+  }
+
+  function nightlyDue(state, at) {
+    const hour = new Date(wallTime(at, zone)).getUTCHours();
+    const today = localDay(at, zone);
+    return hour >= 4 && hour < 7 && state.autonomy?.nightly?.lastDate !== today ? today : null;
+  }
+
+  return {
+    flush, learn,
+    observe(state) {
+      pruneSelfSchedules(state, now());
+      cached = structuredClone(state);
+    },
+    ownerSpoke: state => ownerSpoke(state, { now: now(), zone }),
+    propose: (state, item) => submit(state, item, { now: now(), zone }),
+    rundown(state, body) {
+      const lines = takeRollup(state, { now: now(), zone });
+      return lines.length ? `${body}\nHandled since the last rundown:\n${lines.map(line => "• " + line).join("\n")}` : body;
+    },
+    async tick() {
+      await onTime().catch(() => log("The reminders could not be checked."));
+      if (busy || !cached) return null;
+      busy = true;
+      try {
+        const at = now();
+        const a = cached.autonomy ?? {};
+        if (a.paused) return null;
+        const rundownDue = fallbackDue(cached, at);
+        if (a.gate?.outbox?.length) {
+          await serial(async () => {
+            const { state, revision } = await store.load();
+            cached = structuredClone(state);
+            await flush(state, revision);
+          });
+        }
+        if (rundownDue) await fallbackRundown();
+        if (learnDue(cached, at) && at >= learnRetryAt) {
+          await learn().catch(() => {
+            learnRetryAt = now() + 10 * minute;
+            log("Learning pass deferred.");
+          });
+        }
+        if (cached.autonomy?.goals?.some(goal => goalDeliveryDue(goal, at))) await deliverGoals().catch(() => log("A finished goal could not be delivered."));
+        const night = nightlyDue(cached, at);
+        const due = sweepSlot(at, zone, settingsOf(cached));
+        const sweepDue = due !== null && at >= due + selfLimits.upkeepDelayMs && attempted.upkeep !== due && (a.upkeep?.lastSlot ?? -1) < due;
+        const running = cached.autonomy?.goals?.filter(goal => goal.status === "active" && !goalWaiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
+        if (night && attempted.nightly !== night) {
+          attempted.nightly = night;
+          await nightly(night).catch(() => log("Nightly consolidation did not finish."));
+        } else if (sweepDue) {
+          attempted.upkeep = due;
+          await upkeep({ due }).catch(() => log("Upkeep sweep did not finish."));
+        } else if (settingsOf(cached).meetingPrep && prepDue(calendar?.events ?? [], at)) {
+          await focused("prep", prepDue(calendar.events, at)).catch(() => log("Meeting preparation did not finish."));
+        } else if (settingsOf(cached).meetingDebrief && debriefDue(calendar?.events ?? [], at)) {
+          await focused("debrief", debriefDue(calendar.events, at)).catch(() => log("Meeting follow-up did not finish."));
+        } else if (running) {
+          await goalStep(running.id).catch(() => log("A goal step did not finish."));
+        }
+        const active = cached.autonomy?.goals?.filter(goal => goal.status === "active") ?? [];
+        if (active.some(goal => !goalWaiting(goal, now()))) return now() + 500;
+        if (active.length) return Math.min(...active.map(goal => goalRetryAt.get(goal.id)));
+        if (cached.autonomy?.goals?.some(goalReady)) return now() + selfLimits.goalDeliveryRetryMs;
+      } finally {
+        busy = false;
+      }
+      return null;
+    },
+  };
+}

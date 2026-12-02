@@ -1,0 +1,47 @@
+{
+  "schema": "cloud-site-facts.v1",
+  "fictional": false,
+  "business": {
+    "name": "",
+    "legal_or_trading_name": "",
+    "category": "",
+    "website": "",
+    "phone": "",
+    "address": {"street": "", "city": "", "region": "", "postal": "", "country": ""},
+    "service_area": [],
+    "hours": {},
+    "founded": null,
+    "google": {"cid": "", "place_url": "", "rating": null, "review_count": null},
+    "socials": {}
+  },
+  "page": {
+    "slug": "",
+    "topic": "",
+    "city": "",
+    "region": "",
+    "query": "",
+    "page_type": "commercial | editorial",
+    "ultimate_action": "",
+    "source_property_url": "",
+    "content_id": "",
+    "decision_id": "",
+    "canonical_url": "",
+    "siblings": []
+  },
+  "services": [],
+  "process": [],
+  "proof": {"numbers": [], "accreditations": [], "reviews": [], "awards": []},
+  "questions": [],
+  "images": [],
+  "brand": {
+    "dark": "", "light": "", "paper": "", "accent": "", "ink": "", "body": "",
+    "display_font": "", "body_font": "", "mark": "",
+    "derived_from": "incumbent site | logo | chosen (no brand tokens found)"
+  },
+  "voice": {"register": "", "banned": []},
+  "provenance": {
+    "_rule": "Every fact above traces to one of these sources. Key = a dotted path (business.phone, proof.reviews[2], services[0].name). Value = {source: tool or URL, captured: ISO date, artifact: local path or artifact id}. A fact without a provenance row is not a fact; remove it or mark it pending.",
+    "business.phone": {"source": "", "captured": "", "artifact": ""}
+  },
+  "pending": []
+}

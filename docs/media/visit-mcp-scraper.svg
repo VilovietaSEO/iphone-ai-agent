@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="131" height="34" viewBox="0 0 131 34">
+  <rect width="131" height="34" rx="8" fill="#22252a"/>
+  <path d="M18 10v14m-7-7h14m-12.2-5.2 10.4 10.4m0-10.4L12.8 22.2" fill="none" stroke="#89c8ff" stroke-linecap="round" stroke-width="1.7"/>
+  <text x="33" y="22" fill="#fff" font-family="Arial, sans-serif" font-size="13" font-weight="700">MCP Scraper</text>
+</svg>

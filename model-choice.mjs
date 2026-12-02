@@ -1,0 +1,69 @@
+export const modelPattern = /^[a-z0-9][A-Za-z0-9._-]{0,60}\/[a-z0-9][A-Za-z0-9._:-]{0,80}$/;
+export const smallContext = 200_000;
+
+const own = (record, name) => (record && typeof name === "string" && Object.hasOwn(record, name) ? record[name] : undefined);
+
+export function skillModel(settings, catalog, name) {
+  const chosen = own(settings?.models?.skills, name);
+  if (chosen) return { model: chosen, from: "Alex's choice" };
+  const named = (catalog ?? []).find(skill => skill.name === name)?.model;
+  return named ? { model: named, from: "the skill's own file" } : null;
+}
+
+export function chooseModel(settings, { activeSkills = [], catalog = [] } = {}) {
+  for (const name of [...activeSkills].reverse()) {
+    const found = skillModel(settings, catalog, name);
+    if (found) return found.model;
+  }
+  return undefined;
+}
+
+export function skillModels(settings, catalog = []) {
+  const names = [...new Set([...catalog.map(skill => skill.name), ...Object.keys(settings?.models?.skills ?? {})])].sort();
+  return names.flatMap(skill => {
+    const found = skillModel(settings, catalog, skill);
+    return found ? [{ skill, ...found }] : [];
+  });
+}
+
+export const refusedByProvider = error => Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499 && error.status !== 429;
+
+export function openRouterModelCatalog({ request = fetch, now = Date.now, keepMs = 6 * 3_600_000 } = {}) {
+  let kept;
+  return async () => {
+    if (kept && now() - kept.at < keepMs) return kept.models;
+    const response = await request("https://openrouter.ai/api/v1/models?output_modalities=all", { redirect: "error", signal: AbortSignal.timeout(15_000) });
+    if (response?.ok !== true) throw new Error("OpenRouter's model list is unavailable.");
+    const listed = (await response.json())?.data;
+    if (!Array.isArray(listed)) throw new Error("OpenRouter's model list is unavailable.");
+    kept = { at: now(), models: listed.filter(item => item && typeof item === "object" && typeof item.id === "string") };
+    return kept.models;
+  };
+}
+
+export const sharedModelCatalog = openRouterModelCatalog();
+export const callsTools = entry => Array.isArray(entry?.supported_parameters) && entry.supported_parameters.includes("tools");
+
+const perMillion = price => {
+  const each = Number(price);
+  return price !== undefined && price !== null && price !== "" && Number.isFinite(each) && each >= 0 ? Math.round(each * 1e10) / 1e4 : null;
+};
+
+export const describeModel = entry => ({
+  id: entry.id, name: typeof entry.name === "string" ? entry.name : entry.id,
+  contextLength: Number.isSafeInteger(entry.context_length) ? entry.context_length : null,
+  promptPerMillion: perMillion(entry.pricing?.prompt), completionPerMillion: perMillion(entry.pricing?.completion),
+  readsImages: Array.isArray(entry.architecture?.input_modalities) && entry.architecture.input_modalities.includes("image"),
+});
+
+export function matchModels(models, query, limit = 6) {
+  const words = [...new Set(query.toLowerCase().split(/[^a-z0-9.]+/).filter(word => word.length > 1))];
+  return models.filter(entry => callsTools(entry) && modelPattern.test(entry.id))
+    .map(entry => {
+      const text = `${entry.id} ${typeof entry.name === "string" ? entry.name : ""}`.toLowerCase();
+      return { entry, hits: words.filter(word => text.includes(word)).length };
+    })
+    .filter(item => item.hits > 0)
+    .sort((a, b) => b.hits - a.hits || (Number(b.entry.created) || 0) - (Number(a.entry.created) || 0))
+    .slice(0, limit).map(item => describeModel(item.entry));
+}

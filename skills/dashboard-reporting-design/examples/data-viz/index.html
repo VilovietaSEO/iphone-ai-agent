@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Viz examples</title>
+<link rel="stylesheet" href="../gallery.css">
+<script defer src="gallery.js"></script>
+</head>
+<body>
+<main>
+  <nav class="gallery-nav" aria-label="Visual libraries">
+    <a href="../echarts/index.html">ECharts</a>
+    <a href="index.html" aria-current="page">Data Viz</a>
+    <a href="../../references/visual-library.md">Chart chooser</a>
+  </nav>
+  <header class="gallery-header">
+    <h1>Data Viz examples</h1>
+    <div class="gallery-filter">
+      <label class="sr-only" for="category">Chart category</label>
+      <select id="category"><option value="">All categories</option></select>
+    </div>
+  </header>
+  <p id="status" role="status" class="sr-only"></p>
+  <section class="gallery-grid" aria-label="Chart examples">
+    <a id="pie-chart" class="gallery-card" data-tags="Comparison|Part to whole" href="pie-chart/index.html">
+      <span class="card-title">Pie Chart</span>
+      <iframe class="card-plot" src="pie-chart/index.html?preview=1" title="Pie Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="donut-chart" class="gallery-card" data-tags="Comparison|Part to whole" href="donut-chart/index.html">
+      <span class="card-title">Donut Chart</span>
+      <iframe class="card-plot" src="donut-chart/index.html?preview=1" title="Donut Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="vertical-bar-chart" class="gallery-card" data-tags="Comparison|Trend over time" href="vertical-bar-chart/index.html">
+      <span class="card-title">Vertical Bar Chart</span>
+      <iframe class="card-plot" src="vertical-bar-chart/index.html?preview=1" title="Vertical Bar Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="horizontal-bar-chart" class="gallery-card" data-tags="Comparison" href="horizontal-bar-chart/index.html">
+      <span class="card-title">Horizontal Bar Chart</span>
+      <iframe class="card-plot" src="horizontal-bar-chart/index.html?preview=1" title="Horizontal Bar Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="stacked-bar-chart" class="gallery-card" data-tags="Comparison|Part to whole|Trend over time" href="stacked-bar-chart/index.html">
+      <span class="card-title">Stacked Bar Chart</span>
+      <iframe class="card-plot" src="stacked-bar-chart/index.html?preview=1" title="Stacked Bar Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="line-chart" class="gallery-card" data-tags="Comparison|Trend over time" href="line-chart/index.html">
+      <span class="card-title">Line Chart</span>
+      <iframe class="card-plot" src="line-chart/index.html?preview=1" title="Line Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="radial-bar-chart" class="gallery-card" data-tags="Comparison" href="radial-bar-chart/index.html">
+      <span class="card-title">Radial Bar Chart</span>
+      <iframe class="card-plot" src="radial-bar-chart/index.html?preview=1" title="Radial Bar Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="polar-area-chart" class="gallery-card" data-tags="Comparison|Distribution" href="polar-area-chart/index.html">
+      <span class="card-title">Polar Area Chart</span>
+      <iframe class="card-plot" src="polar-area-chart/index.html?preview=1" title="Polar Area Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="heat-map" class="gallery-card" data-tags="Comparison|Trend over time|Distribution" href="heat-map/index.html">
+      <span class="card-title">Heat Map</span>
+      <iframe class="card-plot" src="heat-map/index.html?preview=1" title="Heat Map preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="pictorial-percentage-chart" class="gallery-card" data-tags="Comparison|Part to whole" href="pictorial-percentage-chart/index.html">
+      <span class="card-title">Pictorial Percentage Chart</span>
+      <iframe class="card-plot" src="pictorial-percentage-chart/index.html?preview=1" title="Pictorial Percentage Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="treemap" class="gallery-card" data-tags="Comparison|Distribution" href="treemap/index.html">
+      <span class="card-title">Treemap</span>
+      <iframe class="card-plot" src="treemap/index.html?preview=1" title="Treemap preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="radial-histogram" class="gallery-card" data-tags="Comparison|Distribution" href="radial-histogram/index.html">
+      <span class="card-title">Radial Histogram</span>
+      <iframe class="card-plot" src="radial-histogram/index.html?preview=1" title="Radial Histogram preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="grouped-bar-chart" class="gallery-card" data-tags="Comparison" href="grouped-bar-chart/index.html">
+      <span class="card-title">Grouped Bar Chart</span>
+      <iframe class="card-plot" src="grouped-bar-chart/index.html?preview=1" title="Grouped Bar Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="pictorial-stacked-chart" class="gallery-card" data-tags="Part to whole" href="pictorial-stacked-chart/index.html">
+      <span class="card-title">Pictorial Stacked Chart</span>
+      <iframe class="card-plot" src="pictorial-stacked-chart/index.html?preview=1" title="Pictorial Stacked Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="arc-diagram" class="gallery-card" data-tags="Comparison|Concept and process" href="arc-diagram/index.html">
+      <span class="card-title">Arc Diagram</span>
+      <iframe class="card-plot" src="arc-diagram/index.html?preview=1" title="Arc Diagram preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="proportional-area-chart-with-circles" class="gallery-card" data-tags="Comparison" href="proportional-area-chart-with-circles/index.html">
+      <span class="card-title">Proportional Area Chart with Circles</span>
+      <iframe class="card-plot" src="proportional-area-chart-with-circles/index.html?preview=1" title="Proportional Area Chart with Circles preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="progress-bars" class="gallery-card" data-tags="Comparison|Time and schedule" href="progress-bars/index.html">
+      <span class="card-title">Progress Bars</span>
+      <iframe class="card-plot" src="progress-bars/index.html?preview=1" title="Progress Bars preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="pictorial-fraction-chart" class="gallery-card" data-tags="Part to whole" href="pictorial-fraction-chart/index.html">
+      <span class="card-title">Pictorial Fraction Chart</span>
+      <iframe class="card-plot" src="pictorial-fraction-chart/index.html?preview=1" title="Pictorial Fraction Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="bubble-chart" class="gallery-card" data-tags="Comparison|Trend over time|Distribution" href="bubble-chart/index.html">
+      <span class="card-title">Bubble Chart</span>
+      <iframe class="card-plot" src="bubble-chart/index.html?preview=1" title="Bubble Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="bubble-map" class="gallery-card" data-tags="Comparison|Distribution|Geographic" href="bubble-map/index.html">
+      <span class="card-title">Bubble Map</span>
+      <iframe class="card-plot" src="bubble-map/index.html?preview=1" title="Bubble Map preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="box-plot" class="gallery-card" data-tags="Comparison|Distribution" href="box-plot/index.html">
+      <span class="card-title">Box Plot</span>
+      <iframe class="card-plot" src="box-plot/index.html?preview=1" title="Box Plot preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="mind-map" class="gallery-card" data-tags="Concept and process" href="mind-map/index.html">
+      <span class="card-title">Mind Map</span>
+      <iframe class="card-plot" src="mind-map/index.html?preview=1" title="Mind Map preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="funnel-chart" class="gallery-card" data-tags="Comparison|Concept and process" href="funnel-chart/index.html">
+      <span class="card-title">Funnel Chart</span>
+      <iframe class="card-plot" src="funnel-chart/index.html?preview=1" title="Funnel Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="timeline" class="gallery-card" data-tags="Time and schedule" href="timeline/index.html">
+      <span class="card-title">Timeline</span>
+      <iframe class="card-plot" src="timeline/index.html?preview=1" title="Timeline preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="gantt-chart" class="gallery-card" data-tags="Time and schedule" href="gantt-chart/index.html">
+      <span class="card-title">Gantt Chart</span>
+      <iframe class="card-plot" src="gantt-chart/index.html?preview=1" title="Gantt Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="population-pyramid" class="gallery-card" data-tags="Comparison|Distribution" href="population-pyramid/index.html">
+      <span class="card-title">Population Pyramid</span>
+      <iframe class="card-plot" src="population-pyramid/index.html?preview=1" title="Population Pyramid preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="cycle-diagram" class="gallery-card" data-tags="Concept and process" href="cycle-diagram/index.html">
+      <span class="card-title">Cycle Diagram</span>
+      <iframe class="card-plot" src="cycle-diagram/index.html?preview=1" title="Cycle Diagram preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="semicircle-donut-chart" class="gallery-card" data-tags="Comparison|Part to whole" href="semicircle-donut-chart/index.html">
+      <span class="card-title">Semicircle Donut Chart</span>
+      <iframe class="card-plot" src="semicircle-donut-chart/index.html?preview=1" title="Semicircle Donut Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="cluster-analysis" class="gallery-card" data-tags="Distribution" href="cluster-analysis/index.html">
+      <span class="card-title">Cluster Analysis Visualization</span>
+      <iframe class="card-plot" src="cluster-analysis/index.html?preview=1" title="Cluster Analysis Visualization preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="candlestick-chart" class="gallery-card" data-tags="Comparison|Trend over time" href="candlestick-chart/index.html">
+      <span class="card-title">Candlestick Chart</span>
+      <iframe class="card-plot" src="candlestick-chart/index.html?preview=1" title="Candlestick Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="spline-graph" class="gallery-card" data-tags="Comparison|Trend over time" href="spline-graph/index.html">
+      <span class="card-title">Spline Graph</span>
+      <iframe class="card-plot" src="spline-graph/index.html?preview=1" title="Spline Graph preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="connection-map" class="gallery-card" data-tags="Geographic|Concept and process" href="connection-map/index.html">
+      <span class="card-title">Connection Map</span>
+      <iframe class="card-plot" src="connection-map/index.html?preview=1" title="Connection Map preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="sparkline" class="gallery-card" data-tags="Trend over time" href="sparkline/index.html">
+      <span class="card-title">Sparkline</span>
+      <iframe class="card-plot" src="sparkline/index.html?preview=1" title="Sparkline preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="waffle-chart" class="gallery-card" data-tags="Comparison|Part to whole" href="waffle-chart/index.html">
+      <span class="card-title">Waffle Chart</span>
+      <iframe class="card-plot" src="waffle-chart/index.html?preview=1" title="Waffle Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+    <a id="dot-chart" class="gallery-card" data-tags="Comparison" href="dot-chart/index.html">
+      <span class="card-title">Dot Chart</span>
+      <iframe class="card-plot" src="dot-chart/index.html?preview=1" title="Dot Chart preview" loading="lazy" tabindex="-1" aria-hidden="true" inert></iframe>
+    </a>
+  </section>
+</main>
+</body>
+</html>

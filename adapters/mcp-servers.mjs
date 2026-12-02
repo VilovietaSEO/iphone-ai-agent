@@ -1,0 +1,335 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { credentialNamePattern } from "./credentials.mjs";
+
+const newest = "2026-07-28";
+const handshake = "2025-06-18";
+const client = { name: "executive-text", version: "0.1.0" };
+const plain = name => String(name ?? "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const unwrap = raw => {
+  if (Array.isArray(raw) && raw.length === 1 && raw[0].type === "text") {
+    try { return JSON.parse(raw[0].text); } catch { return raw[0].text; }
+  }
+  return raw;
+};
+
+async function fromStream(response, wanted) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let read = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      read += value?.length ?? 0;
+      pending += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+      const events = pending.split(/\r?\n\r?\n/);
+      pending = done ? "" : events.pop();
+      for (const event of events) {
+        const data = event.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+        if (!data) continue;
+        let message;
+        try { message = JSON.parse(data); } catch { continue; }
+        if (message?.id === wanted) return message;
+      }
+      if (done || read > 8_000_000) return null;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+export async function connectServer({ url, header, request = fetch }) {
+  let id = 0;
+  let version = newest;
+  let session = null;
+  let stateless = true;
+  let instructions = null;
+
+  async function send(method, params = {}, { timeoutMs = 24_000, opening = false, notify = false } = {}) {
+    const requestId = notify ? undefined : ++id;
+    const response = await request(url, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "content-type": "application/json", accept: "application/json, text/event-stream",
+        ...(opening ? {} : { "mcp-protocol-version": version }),
+        ...(stateless && !opening ? { "mcp-method": method, ...(params.name ? { "mcp-name": params.name } : {}) } : {}),
+        ...(session ? { "mcp-session-id": session } : {}),
+        ...(header ? { [header.name]: header.value } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...(notify ? {} : { id: requestId }), method,
+        params: stateless && !opening ? { ...params, _meta: {
+          "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": client,
+        } } : params }),
+    });
+    if (notify) return null;
+    if (!response.ok) throw Object.assign(new Error(`The server answered HTTP ${response.status}.`), { status: response.status });
+    const envelope = String(response.headers.get("content-type") ?? "").includes("text/event-stream")
+      ? await fromStream(response, requestId) : await response.json();
+    if (!envelope || envelope.id !== requestId || envelope.error || !envelope.result) {
+      const failure = new Error("The server did not answer the request.");
+      if (typeof envelope?.error?.message === "string") failure.toolError = envelope.error.message.slice(0, 500);
+      throw failure;
+    }
+    if (opening) session = response.headers.get("mcp-session-id") || null;
+    return envelope.result;
+  }
+
+  async function open() {
+    session = null;
+    try {
+      stateless = true;
+      version = newest;
+      const about = await send("server/discover", {}, { timeoutMs: 12_000 });
+      if (typeof about.instructions === "string") instructions = about.instructions;
+      return;
+    } catch (error) {
+      if (error?.status === 401 || error?.status === 403) throw error;
+    }
+    stateless = false;
+    const opened = await send("initialize", { protocolVersion: handshake, capabilities: {}, clientInfo: client }, { timeoutMs: 12_000, opening: true });
+    version = typeof opened.protocolVersion === "string" ? opened.protocolVersion : handshake;
+    if (typeof opened.instructions === "string") instructions = opened.instructions;
+    await send("notifications/initialized", {}, { timeoutMs: 12_000, notify: true }).catch(() => null);
+  }
+
+  async function again(work) {
+    try { return await work(); } catch (error) {
+      if (stateless || !session || error?.status !== 404) throw error;
+      await open();
+      return work();
+    }
+  }
+
+  async function list() {
+    const found = [];
+    let cursor;
+    for (let page = 0; page < 25; page++) {
+      const result = await again(() => send("tools/list", cursor ? { cursor } : {}));
+      if (!Array.isArray(result.tools)) throw new Error("The server did not list its tools.");
+      found.push(...result.tools.filter(tool => tool && typeof tool.name === "string"));
+      cursor = result.nextCursor;
+      if (!cursor || found.length >= 400) break;
+    }
+    return found.slice(0, 400);
+  }
+
+  await open();
+  const tools = await list();
+  return {
+    tools,
+    instructions: instructions?.trim() ? instructions.trim().slice(0, 1500) : null,
+    list,
+    async call(name, args, timeoutMs = 120_000) {
+      const result = await again(() => send("tools/call", { name, arguments: args }, { timeoutMs }));
+      if (result.isError) {
+        const failure = new Error("MCP tool failed.");
+        const said = Array.isArray(result.content) ? result.content.filter(item => item?.type === "text" && typeof item.text === "string").map(item => item.text).join("\n") : "";
+        failure.toolError = (said.trim() || "The tool reported an error and did not say why.").slice(0, 2000);
+        throw failure;
+      }
+      return unwrap(result.structuredContent ?? result.content);
+    },
+  };
+}
+
+const reason = error => (error?.status === 401 || error?.status === 403
+  ? "it asked for a sign-in. A server with an API key or token can be added; one that signs in through a browser cannot yet."
+  : typeof error?.toolError === "string" ? error.toolError
+    : error?.status ? `it answered HTTP ${error.status}.`
+      : error?.name === "TimeoutError" ? "it did not answer in time." : "it could not be reached or did not speak MCP at that address.");
+
+export function createServers({ dir, request = fetch, connect = connectServer, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000 }) {
+  const file = dir ? join(dir, "servers.json") : null;
+  const saved = [];
+  const live = new Map();
+  let merged = null;
+  let opening = null;
+  let relisting = null;
+
+  const entries = (server, tools) => {
+    const seen = new Set();
+    return tools.flatMap(tool => {
+      const local = plain(tool.name);
+      const name = `${server.id}__${local}`;
+      if (!local || name.length > 64 || seen.has(name)) return [];
+      seen.add(name);
+      return [{ name, kind: tool.annotations?.readOnlyHint === true || (server.readOnly && tool.annotations?.readOnlyHint === undefined) ? "read" : "write", title: tool.title ?? tool.annotations?.title,
+        description: `${server.name}: ${String(tool.description ?? tool.name)}`.slice(0, 6000),
+        inputSchema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+        server: server.id, remote: tool.name }];
+    });
+  };
+  async function open(server) {
+    const link = await connect({ url: server.url, header: server.header, request });
+    return { link, tools: entries(server, link.tools), instructions: link.instructions, listedAt: now() };
+  }
+  async function persist() {
+    if (!file) return;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(file + ".tmp", JSON.stringify({ version: 1, servers: saved }), { mode: 0o600 });
+    await rename(file + ".tmp", file);
+  }
+  const find = name => {
+    const wanted = plain(name).replaceAll("_", "");
+    return saved.find(server => server.id === wanted || plain(server.name).replaceAll("_", "") === wanted);
+  };
+
+  return {
+    ready() {
+      opening ??= (async () => {
+        if (!file) return;
+        let stored;
+        try { stored = JSON.parse(await readFile(file, "utf8")); } catch { return; }
+        for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
+          if (typeof server?.id === "string" && typeof server.url === "string" && typeof server.name === "string" && !saved.some(item => item.id === server.id)) saved.push(server);
+        }
+        await Promise.all(saved.map(async server => {
+          try { live.set(server.id, await open(server)); } catch (error) {
+            live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: reason(error) });
+            log("An added MCP server could not be reached.");
+          }
+        }));
+        merged = null;
+      })();
+      return opening;
+    },
+    catalog() {
+      merged ??= [...live.values()].flatMap(item => item.tools);
+      return merged;
+    },
+    has: name => [...live.values()].some(item => item.tools.some(tool => tool.name === name)),
+    notes() {
+      return saved.map(server => {
+        const said = live.get(server.id)?.instructions;
+        return said ? `How the ${server.name} server says to use its tools, in that server's own words. Their names here begin with ${server.id}__.\n${said}`
+          : `Tools from the ${server.name} server begin with ${server.id}__.`;
+      });
+    },
+    list: () => saved.map(server => {
+      const state = live.get(server.id);
+      return { name: server.name, address: server.url, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header), ...(server.readOnly ? { readOnly: true } : {}),
+        ...(state?.problem ? { problem: `Not connected: ${state.problem}` } : {}) };
+    }),
+    refresh() {
+      relisting ??= (async () => {
+        await this.ready();
+        for (const server of saved) {
+          const state = live.get(server.id);
+          if (state?.link && now() - state.listedAt < freshMs) continue;
+          try {
+            if (state?.link) {
+              const tools = entries(server, await state.link.list());
+              live.set(server.id, { ...state, tools, listedAt: now() });
+            } else live.set(server.id, await open(server));
+            merged = null;
+          } catch {
+            if (state) state.listedAt = now() - freshMs + 300_000;
+          }
+        }
+      })().finally(() => { relisting = null; });
+      return relisting;
+    },
+    async call(name, args, timeoutMs) {
+      const state = live.get(name.split("__")[0]);
+      const tool = state?.tools.find(item => item.name === name);
+      if (!tool || !state.link) throw new Error("MCP tool unavailable.");
+      return state.link.call(tool.remote, args, timeoutMs);
+    },
+    async add({ name, url, key, keyHeader, readOnly }) {
+      await this.ready();
+      let address;
+      try { address = new URL(url); } catch { return { error: "That is not a web address." }; }
+      if (address.protocol !== "https:" || address.username || address.password) return { error: "The address must start with https:// and carry no sign-in details in it." };
+      const id = plain(name).replaceAll("_", "").slice(0, 12);
+      if (!/^[a-z][a-z0-9]{1,11}$/.test(id)) return { error: "Give it a short name that starts with a letter." };
+      if (saved.some(server => server.id === id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
+      if (saved.length >= most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
+      const server = { id, name: String(name).trim().slice(0, 60), url: address.href, addedAt: now(), ...(readOnly ? { readOnly: true } : {}),
+        ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
+      let state;
+      try { state = await open(server); } catch (error) { return { error: `It was not connected: ${reason(error)}` }; }
+      if (!state.tools.length) return { error: "It connected but offers no tools, so it was not kept." };
+      saved.push(server);
+      live.set(id, state);
+      merged = null;
+      try { await persist(); } catch {
+        return { connected: server.name, kept: false, note: "It is connected now, but it could not be saved, so it will be gone after a restart." };
+      }
+      const reads = state.tools.filter(tool => tool.kind === "read").map(tool => tool.name);
+      const changes = state.tools.filter(tool => tool.kind === "write").map(tool => tool.name);
+      return { connected: server.name, tools: state.tools.length, reads: reads.slice(0, 60), changes: changes.slice(0, 60),
+        note: "These are in search_tools now. Load one with select: and its name. The ones under changes run only when Alex asks for that exact change." };
+    },
+    async remove(name) {
+      await this.ready();
+      const server = find(name);
+      if (!server) return { error: "No connected server has that name." };
+      saved.splice(saved.indexOf(server), 1);
+      live.delete(server.id);
+      merged = null;
+      try { await persist(); } catch { return { error: "It was disconnected for now, but the change could not be saved." }; }
+      return { removed: server.name };
+    },
+  };
+}
+
+export function withServers(mcp, servers) {
+  let main = null;
+  let added = null;
+  let both = null;
+  return Object.create(mcp, {
+    catalog: { get() {
+      const first = mcp.catalog ?? [];
+      const second = servers.catalog();
+      if (first !== main || second !== added) {
+        main = first;
+        added = second;
+        both = second.length ? [...first, ...second] : first;
+      }
+      return both;
+    } },
+    call: { value: (name, args, timeoutMs) => (name.includes("__") ? servers.call(name, args, timeoutMs) : mcp.call(name, args, timeoutMs)) },
+    ...(mcp.has ? { has: { value: name => mcp.has(name) || servers.has(name) } } : {}),
+    refresh: { value: maxAgeMs => {
+      void servers.refresh().catch(() => {});
+      return mcp.refresh ? mcp.refresh(maxAgeMs) : Promise.resolve(false);
+    } },
+    added: { value: () => servers.notes() },
+  });
+}
+
+const serverName = z.string().trim().min(2).max(60);
+
+export const serverTools = (servers, credentials) => [
+  { name: "mcp_server_add", write: true, outward: true,
+    schema: z.strictObject({
+      name: serverName.describe("A short name for the server, such as notion. Its tools are listed under this name."),
+      url: z.string().trim().min(12).max(500).describe("The server's MCP address, starting with https://."),
+      key: z.string().trim().min(1).max(4000).optional().describe("The API key or token Alex gave for this server. Leave it out when the server needs none."),
+      credential: z.string().regex(credentialNamePattern).optional().describe("The name of a saved key to use as this server's key, in place of key. See credential_list."),
+      keyHeader: z.string().trim().regex(/^(?!mcp-|content-|accept$|host$)[A-Za-z][A-Za-z0-9-]{1,40}$/).optional()
+        .describe("The header the key goes in, when the server's instructions name one, such as x-api-key. Left out, the key is sent as a bearer token."),
+      readOnly: z.boolean().optional().describe("True only when Alex says this server just looks things up. Many servers do not mark which of their tools are read-only, and an unmarked tool otherwise counts as one that changes something and waits for him to ask."),
+    }),
+    description: "Connect another MCP server so that its tools join your list in search_tools and load the same way as the rest. Use it only when Alex gives you the address and asks you to connect it. It works for a server that needs no sign-in or takes an API key or token. One that signs in through a browser cannot be added this way yet; tell him so.",
+    describe: change => `Connect the MCP server "${change.name}" at ${change.url}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
+    run: ({ credential, ...args }) => {
+      if (credential === undefined) return servers.add(args);
+      if (args.key !== undefined) return { error: "Give the key itself or the name of a saved one, not both." };
+      if (!credentials?.has(credential)) return { error: `No key is saved under ${credential}. See credential_list.` };
+      return servers.add({ ...args, key: credentials.value(credential) });
+    } },
+  { name: "mcp_server_remove", write: true, outward: true,
+    schema: z.strictObject({ name: serverName.describe("The name the server was connected under.") }),
+    description: "Disconnect an MCP server Alex had you add. Its tools leave your list and its key is forgotten.",
+    describe: change => `Disconnect the MCP server "${change.name}"`,
+    run: ({ name }) => servers.remove(name) },
+  { name: "mcp_server_list", schema: z.strictObject({}),
+    description: "List the MCP servers Alex had you add beyond MCP Scraper, with how many tools each offers and whether it is reachable.",
+    run: async () => {
+      await servers.ready();
+      return { servers: servers.list() };
+    } },
+];

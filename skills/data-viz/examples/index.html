@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data viz examples</title>
+<style>
+  :root { --ink: #0b0b0b; --ink-2: #52514e; --muted: #7d7b75; --page: #f6f5f1; --line: #dedcd3; color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1320px; margin: 0 auto; padding: 48px 20px 80px; }
+  header.top { max-width: 760px; margin-bottom: 28px; }
+  h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 40px); line-height: 1.1; letter-spacing: -0.025em; }
+  header.top p { margin: 0 0 8px; color: var(--ink-2); text-wrap: pretty; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: #eceae3; padding: 1px 5px; border-radius: 4px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px; position: sticky; top: 0; z-index: 3; padding: 12px 0; background: var(--page); border-bottom: 1px solid var(--line); }
+  .filters button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); cursor: pointer; }
+  .filters button:hover { border-color: var(--muted); }
+  .filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .filters button:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 36px 28px; align-items: start; }
+  .card[hidden] { display: none; }
+  .card { min-width: 0; scroll-margin-top: 80px; }
+  .card header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .card h2 { margin: 0; font-size: 16px; letter-spacing: -0.005em; }
+  .card h2 a { color: inherit; text-decoration: none; }
+  .card h2 a:hover { text-decoration: underline; }
+  .card .links { flex: none; font-size: 12.5px; }
+  .card .links a { color: var(--ink-2); text-underline-offset: 2px; }
+  .card .fn { margin: 0 0 10px; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .card iframe { display: block; width: 100%; height: 420px; border: 0; border-radius: 10px; background: #fff; }
+  .card .q { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); text-wrap: pretty; }
+  .count { color: var(--muted); font-size: 13px; align-self: center; margin-left: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>35 ways to show the data</h1>
+    <p>One working template for each chart type in the data-viz skill, with a README guide in the same folder. Every template is a single self-contained file: open it, copy the block between <code>COMPONENT START</code> and <code>COMPONENT END</code>, then change the <code>DATA</code> object and the color variables at the top of the style block.</p>
+    <p>The figures and sources shown are placeholders for layout. Hover, tap or tab to any mark for its exact value.</p>
+  </header>
+  <nav class="filters" aria-label="Filter by what the chart does">
+    <button type="button" aria-pressed="true" data-tag="">All</button>
+    <button type="button" aria-pressed="false" data-tag="Comparison">Comparison</button>
+    <button type="button" aria-pressed="false" data-tag="Part to whole">Part to whole</button>
+    <button type="button" aria-pressed="false" data-tag="Trend over time">Trend over time</button>
+    <button type="button" aria-pressed="false" data-tag="Distribution">Distribution</button>
+    <button type="button" aria-pressed="false" data-tag="Geographic">Geographic</button>
+    <button type="button" aria-pressed="false" data-tag="Time and schedule">Time and schedule</button>
+    <button type="button" aria-pressed="false" data-tag="Concept and process">Concept and process</button>
+    <span class="count" aria-live="polite"></span>
+  </nav>
+  <section class="grid">
+    <article class="card" id="pie-chart" data-tags="Comparison|Part to whole">
+      <header><h2><a href="pie-chart/index.html">Pie Chart</a></h2><span class="links"><a href="pie-chart/index.html">Open</a> &middot; <a href="pie-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/pie-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Part to Whole</p>
+      <iframe src="pie-chart/index.html" title="Pie Chart example" loading="lazy" data-slug="pie-chart"></iframe>
+      <p class="q">Which categories account for the largest and smallest shares of the total?</p>
+    </article>
+    <article class="card" id="donut-chart" data-tags="Comparison|Part to whole">
+      <header><h2><a href="donut-chart/index.html">Donut Chart</a></h2><span class="links"><a href="donut-chart/index.html">Open</a> &middot; <a href="donut-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/donut-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Part to Whole</p>
+      <iframe src="donut-chart/index.html" title="Donut Chart example" loading="lazy" data-slug="donut-chart"></iframe>
+      <p class="q">How do the categories’ shares compare?</p>
+    </article>
+    <article class="card" id="vertical-bar-chart" data-tags="Comparison|Trend over time">
+      <header><h2><a href="vertical-bar-chart/index.html">Vertical Bar Chart</a></h2><span class="links"><a href="vertical-bar-chart/index.html">Open</a> &middot; <a href="vertical-bar-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/bar-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Trend over Time</p>
+      <iframe src="vertical-bar-chart/index.html" title="Vertical Bar Chart example" loading="lazy" data-slug="vertical-bar-chart"></iframe>
+      <p class="q">Which categories or periods have higher values, and by how much?</p>
+    </article>
+    <article class="card" id="horizontal-bar-chart" data-tags="Comparison">
+      <header><h2><a href="horizontal-bar-chart/index.html">Horizontal Bar Chart</a></h2><span class="links"><a href="horizontal-bar-chart/index.html">Open</a> &middot; <a href="horizontal-bar-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/bar-chart-horizontal/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison</p>
+      <iframe src="horizontal-bar-chart/index.html" title="Horizontal Bar Chart example" loading="lazy" data-slug="horizontal-bar-chart"></iframe>
+      <p class="q">Which categories rank highest and lowest, and how far apart are they?</p>
+    </article>
+    <article class="card" id="stacked-bar-chart" data-tags="Comparison|Part to whole|Trend over time">
+      <header><h2><a href="stacked-bar-chart/index.html">Stacked Bar Chart</a></h2><span class="links"><a href="stacked-bar-chart/index.html">Open</a> &middot; <a href="stacked-bar-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/stacked-bar-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Part to Whole · Trend over Time</p>
+      <iframe src="stacked-bar-chart/index.html" title="Stacked Bar Chart example" loading="lazy" data-slug="stacked-bar-chart"></iframe>
+      <p class="q">How do the totals and their components differ across groups or periods?</p>
+    </article>
+    <article class="card" id="line-chart" data-tags="Comparison|Trend over time">
+      <header><h2><a href="line-chart/index.html">Line Chart</a></h2><span class="links"><a href="line-chart/index.html">Open</a> &middot; <a href="line-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/line-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Trend over Time · Comparison</p>
+      <iframe src="line-chart/index.html" title="Line Chart example" loading="lazy" data-slug="line-chart"></iframe>
+      <p class="q">How did the values change over time, and when did their paths diverge?</p>
+    </article>
+    <article class="card" id="radial-bar-chart" data-tags="Comparison">
+      <header><h2><a href="radial-bar-chart/index.html">Radial Bar Chart</a></h2><span class="links"><a href="radial-bar-chart/index.html">Open</a> &middot; <a href="radial-bar-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/circular-bar-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison</p>
+      <iframe src="radial-bar-chart/index.html" title="Radial Bar Chart example" loading="lazy" data-slug="radial-bar-chart"></iframe>
+      <p class="q">Which positions around the circle have the highest and lowest values?</p>
+    </article>
+    <article class="card" id="polar-area-chart" data-tags="Comparison|Distribution">
+      <header><h2><a href="polar-area-chart/index.html">Polar Area Chart</a></h2><span class="links"><a href="polar-area-chart/index.html">Open</a> &middot; <a href="polar-area-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/polar-area-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution</p>
+      <iframe src="polar-area-chart/index.html" title="Polar Area Chart example" loading="lazy" data-slug="polar-area-chart"></iframe>
+      <p class="q">Where in the cycle are the largest values concentrated?</p>
+    </article>
+    <article class="card" id="heat-map" data-tags="Comparison|Trend over time|Distribution">
+      <header><h2><a href="heat-map/index.html">Heat Map</a></h2><span class="links"><a href="heat-map/index.html">Open</a> &middot; <a href="heat-map/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/heat-map/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution · Trend over Time</p>
+      <iframe src="heat-map/index.html" title="Heat Map example" loading="lazy" data-slug="heat-map"></iframe>
+      <p class="q">Where do high and low values cluster, and how does that pattern change across the grid?</p>
+    </article>
+    <article class="card" id="pictorial-percentage-chart" data-tags="Comparison|Part to whole">
+      <header><h2><a href="pictorial-percentage-chart/index.html">Pictorial Percentage Chart</a></h2><span class="links"><a href="pictorial-percentage-chart/index.html">Open</a> &middot; <a href="pictorial-percentage-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/pictorial-fraction-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Part to Whole · Comparison</p>
+      <iframe src="pictorial-percentage-chart/index.html" title="Pictorial Percentage Chart example" loading="lazy" data-slug="pictorial-percentage-chart"></iframe>
+      <p class="q">Out of 100, how many are in the highlighted group?</p>
+    </article>
+    <article class="card" id="treemap" data-tags="Comparison|Distribution">
+      <header><h2><a href="treemap/index.html">Treemap</a></h2><span class="links"><a href="treemap/index.html">Open</a> &middot; <a href="treemap/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/treemap/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution</p>
+      <iframe src="treemap/index.html" title="Treemap example" loading="lazy" data-slug="treemap"></iframe>
+      <p class="q">Which groups and subgroups account for the most?</p>
+    </article>
+    <article class="card" id="radial-histogram" data-tags="Comparison|Distribution">
+      <header><h2><a href="radial-histogram/index.html">Radial Histogram</a></h2><span class="links"><a href="radial-histogram/index.html">Open</a> &middot; <a href="radial-histogram/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/radical-histogram/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution</p>
+      <iframe src="radial-histogram/index.html" title="Radial Histogram example" loading="lazy" data-slug="radial-histogram"></iframe>
+      <p class="q">Which directions or periods occur most and least often?</p>
+    </article>
+    <article class="card" id="grouped-bar-chart" data-tags="Comparison">
+      <header><h2><a href="grouped-bar-chart/index.html">Grouped Bar Chart</a></h2><span class="links"><a href="grouped-bar-chart/index.html">Open</a> &middot; <a href="grouped-bar-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/grouped-bar-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison</p>
+      <iframe src="grouped-bar-chart/index.html" title="Grouped Bar Chart example" loading="lazy" data-slug="grouped-bar-chart"></iframe>
+      <p class="q">How do the same series compare across categories?</p>
+    </article>
+    <article class="card" id="pictorial-stacked-chart" data-tags="Part to whole">
+      <header><h2><a href="pictorial-stacked-chart/index.html">Pictorial Stacked Chart</a></h2><span class="links"><a href="pictorial-stacked-chart/index.html">Open</a> &middot; <a href="pictorial-stacked-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/pictorial-stacked-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Part to Whole</p>
+      <iframe src="pictorial-stacked-chart/index.html" title="Pictorial Stacked Chart example" loading="lazy" data-slug="pictorial-stacked-chart"></iframe>
+      <p class="q">How many units does each component contribute to the whole?</p>
+    </article>
+    <article class="card" id="arc-diagram" data-tags="Comparison|Concept and process">
+      <header><h2><a href="arc-diagram/index.html">Arc Diagram</a></h2><span class="links"><a href="arc-diagram/index.html">Open</a> &middot; <a href="arc-diagram/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/arc-diagram/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Correlation</p>
+      <iframe src="arc-diagram/index.html" title="Arc Diagram example" loading="lazy" data-slug="arc-diagram"></iframe>
+      <p class="q">Which items are connected, and how do their patterns of connection differ?</p>
+    </article>
+    <article class="card" id="proportional-area-chart-with-circles" data-tags="Comparison">
+      <header><h2><a href="proportional-area-chart-with-circles/index.html">Proportional Area Chart with Circles</a></h2><span class="links"><a href="proportional-area-chart-with-circles/index.html">Open</a> &middot; <a href="proportional-area-chart-with-circles/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/proportional-area-chart-circle/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison</p>
+      <iframe src="proportional-area-chart-with-circles/index.html" title="Proportional Area Chart with Circles example" loading="lazy" data-slug="proportional-area-chart-with-circles"></iframe>
+      <p class="q">How large is each quantity relative to the others?</p>
+    </article>
+    <article class="card" id="progress-bars" data-tags="Comparison|Time and schedule">
+      <header><h2><a href="progress-bars/index.html">Progress Bars</a></h2><span class="links"><a href="progress-bars/index.html">Open</a> &middot; <a href="progress-bars/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/progress-bar/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Progress · Comparison</p>
+      <iframe src="progress-bars/index.html" title="Progress Bars example" loading="lazy" data-slug="progress-bars"></iframe>
+      <p class="q">How much of the target has been reached, and how much remains?</p>
+    </article>
+    <article class="card" id="pictorial-fraction-chart" data-tags="Part to whole">
+      <header><h2><a href="pictorial-fraction-chart/index.html">Pictorial Fraction Chart</a></h2><span class="links"><a href="pictorial-fraction-chart/index.html">Open</a> &middot; <a href="pictorial-fraction-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/fraction-of-pictograms/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Part to Whole</p>
+      <iframe src="pictorial-fraction-chart/index.html" title="Pictorial Fraction Chart example" loading="lazy" data-slug="pictorial-fraction-chart"></iframe>
+      <p class="q">How many equal parts of the whole are highlighted?</p>
+    </article>
+    <article class="card" id="bubble-chart" data-tags="Comparison|Trend over time|Distribution">
+      <header><h2><a href="bubble-chart/index.html">Bubble Chart</a></h2><span class="links"><a href="bubble-chart/index.html">Open</a> &middot; <a href="bubble-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/bubble-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution · Trend over Time</p>
+      <iframe src="bubble-chart/index.html" title="Bubble Chart example" loading="lazy" data-slug="bubble-chart"></iframe>
+      <p class="q">Where do the largest observations cluster, and how does that pattern change over time?</p>
+    </article>
+    <article class="card" id="bubble-map" data-tags="Comparison|Distribution|Geographic">
+      <header><h2><a href="bubble-map/index.html">Bubble Map</a></h2><span class="links"><a href="bubble-map/index.html">Open</a> &middot; <a href="bubble-map/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/bubble-map-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Geographic Distribution</p>
+      <iframe src="bubble-map/index.html" title="Bubble Map example" loading="lazy" data-slug="bubble-map"></iframe>
+      <p class="q">Where are the largest values, and how are they spread across places?</p>
+    </article>
+    <article class="card" id="box-plot" data-tags="Comparison|Distribution">
+      <header><h2><a href="box-plot/index.html">Box Plot</a></h2><span class="links"><a href="box-plot/index.html">Open</a> &middot; <a href="box-plot/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/box-plot/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution</p>
+      <iframe src="box-plot/index.html" title="Box Plot example" loading="lazy" data-slug="box-plot"></iframe>
+      <p class="q">Which groups have higher typical values, wider spreads, or unusual observations?</p>
+    </article>
+    <article class="card" id="mind-map" data-tags="Concept and process">
+      <header><h2><a href="mind-map/index.html">Mind Map</a></h2><span class="links"><a href="mind-map/index.html">Open</a> &middot; <a href="mind-map/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/mind-map/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Concept Visualization</p>
+      <iframe src="mind-map/index.html" title="Mind Map example" loading="lazy" data-slug="mind-map"></iframe>
+      <p class="q">What ideas branch from this topic, and how do they fit together?</p>
+    </article>
+    <article class="card" id="funnel-chart" data-tags="Comparison|Concept and process">
+      <header><h2><a href="funnel-chart/index.html">Funnel Chart</a></h2><span class="links"><a href="funnel-chart/index.html">Open</a> &middot; <a href="funnel-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/funnel-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Process Visualization</p>
+      <iframe src="funnel-chart/index.html" title="Funnel Chart example" loading="lazy" data-slug="funnel-chart"></iframe>
+      <p class="q">Between which steps do the most people or items drop out?</p>
+    </article>
+    <article class="card" id="timeline" data-tags="Time and schedule">
+      <header><h2><a href="timeline/index.html">Timeline</a></h2><span class="links"><a href="timeline/index.html">Open</a> &middot; <a href="timeline/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/timeline/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Chronology</p>
+      <iframe src="timeline/index.html" title="Timeline example" loading="lazy" data-slug="timeline"></iframe>
+      <p class="q">What happened when, and which events or periods overlapped?</p>
+    </article>
+    <article class="card" id="gantt-chart" data-tags="Time and schedule">
+      <header><h2><a href="gantt-chart/index.html">Gantt Chart</a></h2><span class="links"><a href="gantt-chart/index.html">Open</a> &middot; <a href="gantt-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/gannt-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Scheduling · Chronology</p>
+      <iframe src="gantt-chart/index.html" title="Gantt Chart example" loading="lazy" data-slug="gantt-chart"></iframe>
+      <p class="q">Which tasks run in parallel, and which have to finish before others begin?</p>
+    </article>
+    <article class="card" id="population-pyramid" data-tags="Comparison|Distribution">
+      <header><h2><a href="population-pyramid/index.html">Population Pyramid</a></h2><span class="links"><a href="population-pyramid/index.html">Open</a> &middot; <a href="population-pyramid/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/population-pyramid-2/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Distribution</p>
+      <iframe src="population-pyramid/index.html" title="Population Pyramid example" loading="lazy" data-slug="population-pyramid"></iframe>
+      <p class="q">How do the two groups differ across age bands?</p>
+    </article>
+    <article class="card" id="cycle-diagram" data-tags="Concept and process">
+      <header><h2><a href="cycle-diagram/index.html">Cycle Diagram</a></h2><span class="links"><a href="cycle-diagram/index.html">Open</a> &middot; <a href="cycle-diagram/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/cycle-diagram/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Concept Visualization</p>
+      <iframe src="cycle-diagram/index.html" title="Cycle Diagram example" loading="lazy" data-slug="cycle-diagram"></iframe>
+      <p class="q">How does each stage lead to the next, and what starts another round?</p>
+    </article>
+    <article class="card" id="semicircle-donut-chart" data-tags="Comparison|Part to whole">
+      <header><h2><a href="semicircle-donut-chart/index.html">Semicircle Donut Chart</a></h2><span class="links"><a href="semicircle-donut-chart/index.html">Open</a> &middot; <a href="semicircle-donut-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/semi-circle-donut-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison · Part to Whole</p>
+      <iframe src="semicircle-donut-chart/index.html" title="Semicircle Donut Chart example" loading="lazy" data-slug="semicircle-donut-chart"></iframe>
+      <p class="q">Which categories account for more or less of the total?</p>
+    </article>
+    <article class="card" id="cluster-analysis" data-tags="Distribution">
+      <header><h2><a href="cluster-analysis/index.html">Cluster Analysis Visualization</a></h2><span class="links"><a href="cluster-analysis/index.html">Open</a> &middot; <a href="cluster-analysis/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/cluster-analysis/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Distribution · Grouping</p>
+      <iframe src="cluster-analysis/index.html" title="Cluster Analysis Visualization example" loading="lazy" data-slug="cluster-analysis"></iframe>
+      <p class="q">Which observations group together under the chosen measure of similarity?</p>
+    </article>
+    <article class="card" id="candlestick-chart" data-tags="Comparison|Trend over time">
+      <header><h2><a href="candlestick-chart/index.html">Candlestick Chart</a></h2><span class="links"><a href="candlestick-chart/index.html">Open</a> &middot; <a href="candlestick-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/candlestick-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Trend over Time · Comparison</p>
+      <iframe src="candlestick-chart/index.html" title="Candlestick Chart example" loading="lazy" data-slug="candlestick-chart"></iframe>
+      <p class="q">How did the price move across periods, and when was its range widest?</p>
+    </article>
+    <article class="card" id="spline-graph" data-tags="Comparison|Trend over time">
+      <header><h2><a href="spline-graph/index.html">Spline Graph</a></h2><span class="links"><a href="spline-graph/index.html">Open</a> &middot; <a href="spline-graph/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/spline-graph/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Trend over Time · Comparison</p>
+      <iframe src="spline-graph/index.html" title="Spline Graph example" loading="lazy" data-slug="spline-graph"></iframe>
+      <p class="q">What trajectory does the curve suggest, and how does it compare with the other series?</p>
+    </article>
+    <article class="card" id="connection-map" data-tags="Geographic|Concept and process">
+      <header><h2><a href="connection-map/index.html">Connection Map</a></h2><span class="links"><a href="connection-map/index.html">Open</a> &middot; <a href="connection-map/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/connection-map/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Geographic Relationships · Flow</p>
+      <iframe src="connection-map/index.html" title="Connection Map example" loading="lazy" data-slug="connection-map"></iframe>
+      <p class="q">Which places are connected, and where do the strongest flows occur?</p>
+    </article>
+    <article class="card" id="sparkline" data-tags="Trend over time">
+      <header><h2><a href="sparkline/index.html">Sparkline</a></h2><span class="links"><a href="sparkline/index.html">Open</a> &middot; <a href="sparkline/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/sparkline/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Trend over Time</p>
+      <iframe src="sparkline/index.html" title="Sparkline example" loading="lazy" data-slug="sparkline"></iframe>
+      <p class="q">Has this measure been rising, falling, or holding steady?</p>
+    </article>
+    <article class="card" id="waffle-chart" data-tags="Comparison|Part to whole">
+      <header><h2><a href="waffle-chart/index.html">Waffle Chart</a></h2><span class="links"><a href="waffle-chart/index.html">Open</a> &middot; <a href="waffle-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/percentage-grid/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Part to Whole · Comparison</p>
+      <iframe src="waffle-chart/index.html" title="Waffle Chart example" loading="lazy" data-slug="waffle-chart"></iframe>
+      <p class="q">How much of the grid does each category occupy, and how do those shares compare?</p>
+    </article>
+    <article class="card" id="dot-chart" data-tags="Comparison">
+      <header><h2><a href="dot-chart/index.html">Dot Chart</a></h2><span class="links"><a href="dot-chart/index.html">Open</a> &middot; <a href="dot-chart/README.md">Guide</a> &middot; <a href="https://datavizproject.com/data-type/dot-chart/" target="_blank" rel="noopener">Reference</a></span></header>
+      <p class="fn">Comparison</p>
+      <iframe src="dot-chart/index.html" title="Dot Chart example" loading="lazy" data-slug="dot-chart"></iframe>
+      <p class="q">Which categories have higher or lower values, and how far apart are they?</p>
+    </article>
+  </section>
+</main>
+<script>
+  const frames = Object.fromEntries([...document.querySelectorAll('iframe[data-slug]')].map(f => [f.dataset.slug, f]));
+  addEventListener('message', e => { const f = e.data && frames[e.data.wbViz]; if (f && e.data.height > 0) f.style.height = e.data.height + 'px'; });
+  const cards = [...document.querySelectorAll('.card')], buttons = [...document.querySelectorAll('.filters button')], count = document.querySelector('.count');
+  const apply = tag => {
+    let shown = 0;
+    cards.forEach(c => { const on = !tag || c.dataset.tags.split('|').includes(tag); c.hidden = !on; shown += on; });
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tag === tag)));
+    count.textContent = shown + ' of ' + cards.length;
+  };
+  buttons.forEach(b => b.addEventListener('click', () => apply(b.dataset.tag)));
+  apply('');
+</script>
+</body>
+</html>
