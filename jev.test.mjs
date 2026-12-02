@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextLimits, createJudge } from "./jev.mjs";
 
-const validAnswer = { type: "choice", choice: "asked", confidence: 0.7 };
+const validAnswer = { type: "choice", choice: "go", confidence: 0.7 };
 const usage = { input_tokens: 8, output_tokens: 2 };
 
 function responseWith(route = validAnswer) {
@@ -16,11 +16,11 @@ test("only known judgment kinds reach the decision request", async () => {
     return responseWith();
   } });
 
-  for (const kind of ["unknown", "constructor", "toString", "__proto__", ["asked"]]) {
+  for (const kind of ["unknown", "constructor", "toString", "__proto__", ["go_ahead"]]) {
     assert.equal(await judge(kind, "fixture request"), null, String(kind));
   }
   assert.equal(requests, 0);
-  assert.equal(await judge("asked", "fixture request"), "asked");
+  assert.equal(await judge("go_ahead", "fixture request"), "go");
   assert.equal(requests, 1);
 });
 
@@ -36,7 +36,7 @@ test("the owner-intent decision requires a recognized string choice and a bounde
     ["unoffered choice", { choice: "send" }],
     ["inherited choice names", { choice: "constructor" }],
     ["prototype accessor name", { choice: "__proto__" }],
-    ["coercible choice", { choice: ["asked"] }],
+    ["coercible choice", { choice: ["go"] }],
     ["wrong route type", { type: "text" }],
   ];
   const routes = [
@@ -55,12 +55,12 @@ test("the owner-intent decision requires a recognized string choice and a bounde
 
   for (const [label, value] of routes) {
     route = value;
-    assert.equal(await judge("asked", "fixture request"), null, label);
+    assert.equal(await judge("go_ahead", "fixture request"), null, label);
   }
   route = validAnswer;
-  assert.equal(await judge("asked", "fixture request"), "asked", "the default threshold is inclusive");
-  route = { ...validAnswer, choice: "not_asked", confidence: 1 };
-  assert.equal(await judge("asked", "fixture request"), "not_asked", "one is a valid confidence");
+  assert.equal(await judge("go_ahead", "fixture request"), "go", "the default threshold is inclusive");
+  route = { ...validAnswer, choice: "ask_first", confidence: 1 };
+  assert.equal(await judge("go_ahead", "fixture request"), "ask_first", "one is a valid confidence");
   assert.deepEqual(observedUsage, Array(routes.length + 2).fill(usage));
 
   const lowThresholdJudge = createJudge({
@@ -69,9 +69,9 @@ test("the owner-intent decision requires a recognized string choice and a bounde
     request: async () => responseWith(route),
   });
   route = { ...validAnswer, confidence: -0.1 };
-  assert.equal(await lowThresholdJudge("asked", "fixture request"), null, "confidence still has to be non-negative");
+  assert.equal(await lowThresholdJudge("go_ahead", "fixture request"), null, "confidence still has to be non-negative");
   route = { ...validAnswer, confidence: 0 };
-  assert.equal(await lowThresholdJudge("asked", "fixture request"), "asked", "zero is a valid confidence");
+  assert.equal(await lowThresholdJudge("go_ahead", "fixture request"), "go", "zero is a valid confidence");
 });
 
 test("the judge reports static failure categories and limits repeated diagnostics", async () => {
@@ -98,13 +98,13 @@ test("the judge reports static failure categories and limits repeated diagnostic
       log: line => logs.push(line),
     });
     for (let attempt = 1; attempt <= 20; attempt++) {
-      assert.equal(await judge("asked", privateDetail), null);
+      assert.equal(await judge("go_ahead", privateDetail), null);
       assert.equal(logs.length, attempt < 20 ? 1 : 2);
     }
     request = async () => responseWith();
-    assert.equal(await judge("asked", "fixture request"), "asked");
+    assert.equal(await judge("go_ahead", "fixture request"), "go");
     request = fail;
-    assert.equal(await judge("asked", privateDetail), null);
+    assert.equal(await judge("go_ahead", privateDetail), null);
     assert.deepEqual(logs, Array(3).fill(`The decision model did not answer (${category}); using the cautious default.`));
   }
 });
@@ -122,13 +122,13 @@ test("the compact-context retry is bounded and keeps a timeout signal", async ()
   });
   const focus = "fixture request";
   const options = { background: "earlier fixture talk ".repeat(2000), timeoutMs: 500 };
-  assert.equal(await judge("asked", focus, options), null);
+  assert.equal(await judge("go_ahead", focus, options), null);
   assert.equal(requests.length, 2);
   assert.ok(requests[0].context.length > contextLimits.compact);
   assert.ok(requests[1].context.length <= contextLimits.compact);
   assert.ok(requests[1].context.endsWith(focus));
   assert.ok(requests.every(({ signal }) => signal instanceof AbortSignal));
-  assert.equal(await judge("asked", focus, options), null);
+  assert.equal(await judge("go_ahead", focus, options), null);
   assert.equal(requests.length, 3);
   assert.equal(requests[2].context, requests[1].context);
   assert.equal(logs.length, 2);

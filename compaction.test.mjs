@@ -154,7 +154,7 @@ test("refreshes context after a read and completes an explicitly combined remind
   const assistant = createAssistant({
     mcp: { reads: [{ name: "google_calendar_list_events", description: "Calendar", inputSchema: { type: "object" } }],
       call: async () => ({ ok: true, items: [{ title: "Project review", time: "2026-12-01T09:00:00-07:00" }] }) },
-    statePath: "fixture", now: () => now, judge: async kind => (kind === "asked" ? "asked" : null),
+    statePath: "fixture", now: () => now, judge: async kind => (kind === "go_ahead" ? "go" : null),
     complete: async (messages, tools) => {
       assert.equal(messages.filter(item => item.content?.includes('"label":"AA runtime context data"')).length, 1);
       if (step++ === 0) return call("google_calendar_list_events", {}, "actual");

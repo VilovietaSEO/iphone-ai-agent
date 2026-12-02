@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { writeMessageAttachment } from "./imessage/write-message-attachment.mjs";
 
 import {
-  directSendArgs, executiveTextPrefix, explicitReviewsRoute, imessagePhonePattern,
+  directSendArgs, executiveTextPrefix, imessagePhonePattern,
 } from "./imessage/routing.mjs";
 const run = promisify(execFile);
 const forceStopDelayMs = 250;
@@ -36,7 +36,7 @@ export function assistantText(row, owner, directAfter = 0) {
       (row.type && row.type !== "message") || row.is_from_me !== false || row.is_group !== false || row.sender !== owner ||
       typeof row.text !== "string") return null;
   const text = row.text.replaceAll("\uFFFC", "").trim();
-  if (!text || explicitReviewsRoute.test(text) || (row.id <= directAfter && !executiveTextPrefix.test(text))) return null;
+  if (!text || (row.id <= directAfter && !executiveTextPrefix.test(text))) return null;
   const body = text.replace(executiveTextPrefix, "").trim();
   return (body.length <= 12_000 ? body : `${body.slice(0, 12_000)}\n[The runtime cut this text off here at 12,000 characters.]`) ||
     "Briefly explain how to text the executive assistant and give two examples.";
@@ -46,6 +46,16 @@ export function emptyOwnerMessage(row, owner, directAfter = 0) {
   return isRecord(row) && isRowId(row.id) && isRowId(row.chat_id) && !(row.type && row.type !== "message") &&
     row.is_from_me === false && row.is_group === false && row.sender === owner && typeof row.text === "string" &&
     row.id > directAfter && !row.text.replaceAll("￼", "").trim();
+}
+
+export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, signal } = {}) {
+  const body = assistantText(watchEvent, owner, directAfter);
+  if (body !== null) {
+    return media ? { find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
+  }
+  if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;
+  return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??
+    (media ? await media.find(watchEvent, "", { signal }) : null) };
 }
 
 export const tapbacks =["like", "love", "laugh", "emphasis", "question", "dislike"];

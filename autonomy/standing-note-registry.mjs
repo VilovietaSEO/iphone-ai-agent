@@ -3,9 +3,11 @@ const page = (title, sections) => [`# ${title}`, ...Object.entries(sections)
   .map(([name, lines]) => [`## ${name}`, ...lines.map(line => `- ${line}`)].join("\n"))].join("\n\n") + "\n";
 
 export const observedSection = "Learned from how he responds";
+export const ruleSections = { allow: "Go ahead without asking", ask: "Always ask first" };
+export const learnedSection = "Learned go-aheads";
 export const standingNoteSpecs = {
   soul: {
-    title: "SOUL", heading: "Voice and character", cap: 2000,
+    title: "SOUL", heading: "Voice, character and standing rules", cap: 3000,
     editors: { owner: everything },
     template: page("SOUL", {
       Voice: [
@@ -19,6 +21,8 @@ export const standingNoteSpecs = {
         "Protect his attention. One good text beats three.",
         "Never make him repeat himself.",
       ],
+      [ruleSections.allow]: [],
+      [ruleSections.ask]: [],
     }),
   },
   user: {
@@ -39,7 +43,7 @@ export const standingNoteSpecs = {
   agents: {
     title: "AGENTS", heading: "Working conventions and lessons", cap: 3000,
     editors: { owner: everything, nightly: everything },
-    template: page("AGENTS", { "Working conventions": [], "Tool notes": [], Lessons: [] }),
+    template: page("AGENTS", { "Working conventions": [], "Tool notes": [], Lessons: [], [learnedSection]: [] }),
   },
   heartbeat: {
     title: "HEARTBEAT", heading: "Upkeep checklist", cap: 2000,

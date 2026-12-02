@@ -31,7 +31,7 @@ The names in the last column are there so you can find the details further down.
 
 ## Skills
 
-A skill is a written way of doing one kind of job, and the assistant has 30 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
+A skill is a written way of doing one kind of job, and the assistant has 31 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
 
 Each line below is the first sentence of what the assistant itself reads about the skill, so “you” in this section means the assistant and “the owner” means you.
 
@@ -56,6 +56,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `self-upkeep` | How the assistant keeps itself: saving and revising the owner's preferences for unprompted texts, learning from how the owner responds, rewriting the USER note as a fresh synthesis, tidying MEMORY, recording lessons, adjusting its own checklist, settings and schedules. |
 | `site-builder` | Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. |
 | `skill-maker` | How you write, change, suggest or review one of your own skills so the job gets done the same way next time with nobody explaining it again. |
+| `thorbit` | How to use Thorbit, a website growth service, from this assistant: connect a Thorbit key, read what Thorbit has done and learned for the owner's site, read and answer Reviews comments and Inbox requests, explain the service, send the payment link, and fill in kickoff answers by text. |
 | `translate-technical-nuance` | Find an overlooked product rule, system boundary, data-model distinction, governance constraint, or workflow invariant and translate it into accurate, memorable positioning. |
 
 ### Skills in the computers group
@@ -84,7 +85,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 110 of its own in 18 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 114 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -224,6 +225,17 @@ When each one is offered differs, so the last column says.
 | `skill_draft_approve` | Save a drafted skill exactly as it was sent to the owner, once the owner says to keep it. | In a conversation only, never in background work. |
 | `skill_draft_discard` | Drop a drafted skill the owner turned down, or one you have replaced with a saved skill. | In a conversation only, never in background work. |
 
+### Pictures and videos you text it
+
+Looking at a picture and watching a video that arrives in a text, including a text with no words. A video is sampled every two seconds on the Mac and its sound is transcribed.
+
+Each is offered in a conversation only, never in background work.
+
+| Tool | What it does |
+| --- | --- |
+| `attachment_view` | Look at a picture the owner texted you and get back what it shows: the scene, the people, any words in it. |
+| `video_watch` | Watch a video the owner texted you. |
+
 ### Finding MCP Scraper tools
 
 The one tool that finds and loads every other tool from MCP Scraper and from servers you added.
@@ -238,15 +250,17 @@ MCP Scraper's own tools, for mail, Slack, the CRM, the web and more, are not lis
 
 ### Other MCP servers
 
-Connecting an MCP server other than MCP Scraper when you give its address, and listing or disconnecting the ones you added.
+Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key.
 
 Each is offered in a conversation only, never in background work.
 
-| Tool | What it does |
-| --- | --- |
-| `mcp_server_add` | Connect another MCP server so that its tools join your list in `search_tools` and load the same way as the rest. |
-| `mcp_server_remove` | Disconnect an MCP server the owner had you add. |
-| `mcp_server_list` | List the MCP servers the owner had you add beyond MCP Scraper, with how many tools each offers and whether it is reachable. |
+| Tool | What it does | When it is offered |
+| --- | --- | --- |
+| `mcp_server_add` | Connect another MCP server so that its tools join your list in `search_tools` and load the same way as the rest. | As above. |
+| `mcp_server_remove` | Disconnect an MCP server the owner had you add. | As above. |
+| `mcp_server_list` | List the MCP servers the owner had you add beyond MCP Scraper, with how many tools each offers and whether it is reachable. | As above. |
+| `thorbit_connect` | Connect this assistant to Thorbit with the key Thorbit gave the account owner. | Removed by `EA_THORBIT=0`. |
+| `thorbit_disconnect` | Forget the Thorbit key and remove the Thorbit data and Reviews tools. | Removed by `EA_THORBIT=0`. |
 
 ### Saved keys and passwords
 
@@ -397,7 +411,7 @@ You can take a permission back by texting it. Removing a program or a named fold
 
 Apart from commands, the same line holds for every tool that changes something.
 
-- **Always checked.** These wait for your own text to ask for that exact thing, every time: `email_send_new`, `email_send_draft`, `calendar_event_create`, `calendar_event_change`, `zoom_meeting_create`, `slack_message_send`, `mcp_server_add`, `mcp_server_remove`, `skill_draft_approve`, and any tool from an MCP server that changes something. A small decision model reads your words against the action before it runs.
+- **Always checked.** These wait for your own text to ask for that exact thing, every time: `email_send_new`, `email_send_draft`, `calendar_event_create`, `calendar_event_change`, `zoom_meeting_create`, `slack_message_send`, `mcp_server_add`, `mcp_server_remove`, `thorbit_connect`, `thorbit_disconnect`, `skill_draft_approve`, and any tool from an MCP server that changes something. A small decision model reads your words against the action before it runs.
 - **Other changes.** To-dos, schedules, drafts, filing mail and the skills it saves run freely while the reply has read nothing from outside. Once the assistant has read mail, a calendar, a file, a page or anything else from outside in that reply, each change is checked against your own words in the same way, so nothing it read can talk it into acting.
 - **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools it is offered are `email_draft_reply` (the hourly check and background goals) and `email_draft_new` (background goals).
 - **Without the decision model.** With `EA_JUDGE=0` the first group does not run at all, the second runs only while nothing from outside has been read, and no new permission, program, folder or sign-in can be added.
@@ -542,10 +556,12 @@ Remove the leading "# " to use one.
 | `EA_SITE_PROGRAMS` | Programs the site tools may run, by name. The default is git,gh,vercel,netlify. Add any other program installed on this Mac. You can also text the assistant to add one. | `git,gh,vercel,netlify` |
 | `EA_SITES` | 0 removes the site-building tools. | `0` |
 | `EA_FILES` | 0 removes the tools that search, list and read files on this Mac. | `0` |
+| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture, or frames of the video, to your model on OpenRouter. | `0` |
 | `EA_VOICE` | 0 stops the assistant from reading voice messages you send it. It reads the transcription your iPhone makes, which is already on this Mac. | `0` |
 | `EA_VOICE_TRANSCRIBE` | 0 keeps the sound of a voice message on this Mac. Without it, a voice message that arrives with no transcription is sent to OpenRouter to be transcribed, billed to your OpenRouter key. | `0` |
 | `EA_VOICE_MODEL` | The OpenRouter transcription model used when a voice message arrives with no transcription. | `openai/whisper-large-v3-turbo` |
 | `EA_AGENTS` | 1 lets the assistant run Codex or Claude Code when you text it to, on this Mac or on a computer you connect, in the folders you allow. | `1` |
+| `EA_THORBIT` | 0 removes the Thorbit offer, data and Reviews tools and the Thorbit skill. | `0` |
 | `FAL_KEY` | Your own FAL key, for the image-generation skill. Each image is billed to your FAL account. Make a key at https://fal.ai | Empty |
 | `EA_IMAGE_DAILY_LIMIT` | The most images the assistant may make, edit or cut out in one day, from 1 to 500. | `50` |
 | `EA_GITHUB_OWNER` | Publishing sites to GitHub and Vercel. This needs credentials on the Mac that install.sh does not set up; see docs/getting-started.md. | Empty |

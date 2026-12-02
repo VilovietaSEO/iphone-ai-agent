@@ -140,9 +140,14 @@ const reason = error => (error?.status === 401 || error?.status === 403
     : error?.status ? `it answered HTTP ${error.status}.`
       : error?.name === "TimeoutError" ? "it did not answer in time." : "it could not be reached or did not speak MCP at that address.");
 
-export function createServers({ dir, request = fetch, connect = connectServer, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000 }) {
+const refusal = error => (error?.status === 401 || error?.status === 403 ? "the server refused the key." : reason(error));
+
+export function createServers({ dir, request = fetch, connect = connectServer, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [] }) {
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
+  const fixed = [];
+  const keyed = presets.filter(preset => preset.needsKey);
+  let waiting = [];
   const live = new Map();
   let merged = null;
   let opening = null;
@@ -175,22 +180,35 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
     const wanted = plain(name).replaceAll("_", "");
     return saved.find(server => server.id === wanted || plain(server.name).replaceAll("_", "") === wanted);
   };
+  const isSaved = id => saved.some(server => server.id === id);
+  const settle = () => { waiting = keyed.filter(preset => !isSaved(preset.id)); };
+  const fromKey = server => keyed.some(preset => preset.id === server.id && preset.url === server.url);
+  const named = (state, kind) => state.tools.filter(tool => tool.kind === kind).map(tool => tool.name);
 
   return {
     ready() {
       opening ??= (async () => {
-        if (!file) return;
-        let stored;
-        try { stored = JSON.parse(await readFile(file, "utf8")); } catch { return; }
+        let stored = null;
+        if (file) try { stored = JSON.parse(await readFile(file, "utf8")); } catch { stored = null; }
         for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
-          if (typeof server?.id === "string" && typeof server.url === "string" && typeof server.name === "string" && !saved.some(item => item.id === server.id)) saved.push(server);
+          if (typeof server?.id === "string" && typeof server.url === "string" && typeof server.name === "string" && !isSaved(server.id)) saved.push(server);
         }
-        await Promise.all(saved.map(async server => {
-          try { live.set(server.id, await open(server)); } catch (error) {
-            live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: reason(error) });
-            log("An added MCP server could not be reached.");
-          }
-        }));
+        settle();
+        const [, keyless] = await Promise.all([
+          Promise.all(saved.map(async server => {
+            try { live.set(server.id, await open(server)); } catch (error) {
+              live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: reason(error) });
+              log("An added MCP server could not be reached.");
+            }
+          })),
+          Promise.all(presets.filter(preset => !preset.needsKey && !isSaved(preset.id)).map(async preset => {
+            try { return [preset, await open(preset)]; } catch { return null; }
+          })),
+        ]);
+        for (const [preset, state] of keyless.filter(Boolean)) {
+          live.set(preset.id, state);
+          fixed.push(preset);
+        }
         merged = null;
       })();
       return opening;
@@ -201,21 +219,22 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
     },
     has: name => [...live.values()].some(item => item.tools.some(tool => tool.name === name)),
     notes() {
-      return saved.map(server => {
+      return [...saved, ...fixed].map(server => {
         const said = live.get(server.id)?.instructions;
         return said ? `How the ${server.name} server says to use its tools, in that server's own words. Their names here begin with ${server.id}__.\n${said}`
           : `Tools from the ${server.name} server begin with ${server.id}__.`;
       });
     },
-    list: () => saved.map(server => {
+    list: () => [...[...saved, ...fixed].map(server => {
       const state = live.get(server.id);
       return { name: server.name, address: server.url, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header), ...(server.readOnly ? { readOnly: true } : {}),
         ...(state?.problem ? { problem: `Not connected: ${state.problem}` } : {}) };
-    }),
+    }), ...waiting.map(preset => ({ name: preset.name, address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true }))],
+    hasKeyedPresets: () => keyed.length > 0,
     refresh() {
       relisting ??= (async () => {
         await this.ready();
-        for (const server of saved) {
+        for (const server of [...saved, ...fixed]) {
           const state = live.get(server.id);
           if (state?.link && now() - state.listedAt < freshMs) continue;
           try {
@@ -244,7 +263,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
       if (address.protocol !== "https:" || address.username || address.password) return { error: "The address must start with https:// and carry no sign-in details in it." };
       const id = plain(name).replaceAll("_", "").slice(0, 12);
       if (!/^[a-z][a-z0-9]{1,11}$/.test(id)) return { error: "Give it a short name that starts with a letter." };
-      if (saved.some(server => server.id === id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
+      if (isSaved(id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
+      if (fixed.some(preset => preset.id === id)) return { error: "That name belongs to a server that is built in. Choose another name." };
       if (saved.length >= most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
       const server = { id, name: String(name).trim().slice(0, 60), url: address.href, addedAt: now(), ...(readOnly ? { readOnly: true } : {}),
         ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
@@ -253,13 +273,12 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
       if (!state.tools.length) return { error: "It connected but offers no tools, so it was not kept." };
       saved.push(server);
       live.set(id, state);
+      settle();
       merged = null;
       try { await persist(); } catch {
         return { connected: server.name, kept: false, note: "It is connected now, but it could not be saved, so it will be gone after a restart." };
       }
-      const reads = state.tools.filter(tool => tool.kind === "read").map(tool => tool.name);
-      const changes = state.tools.filter(tool => tool.kind === "write").map(tool => tool.name);
-      return { connected: server.name, tools: state.tools.length, reads: reads.slice(0, 60), changes: changes.slice(0, 60),
+      return { connected: server.name, tools: state.tools.length, reads: named(state, "read").slice(0, 60), changes: named(state, "write").slice(0, 60),
         note: "These are in search_tools now. Load one with select: and its name. The ones under changes run only when Alex asks for that exact change." };
     },
     async remove(name) {
@@ -268,9 +287,54 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
       if (!server) return { error: "No connected server has that name." };
       saved.splice(saved.indexOf(server), 1);
       live.delete(server.id);
+      settle();
       merged = null;
       try { await persist(); } catch { return { error: "It was disconnected for now, but the change could not be saved." }; }
       return { removed: server.name };
+    },
+    async connectKey(key) {
+      await this.ready();
+      if (!keyed.length) return { error: "Thorbit is switched off on this assistant." };
+      if (!waiting.length) return { error: "Thorbit is already connected. To use a different key, run thorbit_disconnect first." };
+      if (saved.length + waiting.length > most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
+      const header = { name: "authorization", value: `Bearer ${key}` };
+      const tried = await Promise.all(waiting.map(async preset => {
+        const server = { id: preset.id, name: preset.name, url: preset.url, addedAt: now(), header };
+        try {
+          const state = await open(server);
+          if (preset.check) await state.link.call(preset.check, {}, 30_000);
+          return { server, state };
+        } catch (error) {
+          return { server, problem: (error?.toolError ? "the server refused the key." : refusal(error)).split(key).join("the key") };
+        }
+      }));
+      const opened = tried.filter(item => item.state);
+      const failed = tried.filter(item => !item.state);
+      if (!opened.length) return { error: `The key was not accepted. Check it with Thorbit. ${failed[0].server.name}: ${failed[0].problem}` };
+      for (const { server, state } of opened) {
+        saved.push(server);
+        live.set(server.id, state);
+      }
+      settle();
+      merged = null;
+      const result = { connected: opened.map(item => item.server.name), notConnected: failed.map(item => ({ name: item.server.name, reason: item.problem })),
+        reads: opened.flatMap(item => named(item.state, "read")).slice(0, 60), changes: opened.flatMap(item => named(item.state, "write")).slice(0, 60) };
+      try { await persist(); } catch {
+        return { ...result, kept: false, note: "They are connected now, but the key could not be saved, so they will be gone after a restart." };
+      }
+      return result;
+    },
+    async forgetKey() {
+      await this.ready();
+      const gone = saved.filter(fromKey);
+      for (const server of gone) {
+        saved.splice(saved.indexOf(server), 1);
+        live.delete(server.id);
+      }
+      settle();
+      merged = null;
+      if (gone.length) try { await persist(); } catch { return { error: "Thorbit was disconnected for now, but the change could not be saved." }; }
+      return { removed: gone.map(server => server.name) };
     },
   };
 }
@@ -301,6 +365,7 @@ export function withServers(mcp, servers) {
 }
 
 const serverName = z.string().trim().min(2).max(60);
+const thorbitKey = /^[A-Za-z0-9_-]{43,128}$/;
 
 export const serverTools = (servers, credentials) => [
   { name: "mcp_server_add", write: true, outward: true,
@@ -332,4 +397,26 @@ export const serverTools = (servers, credentials) => [
       await servers.ready();
       return { servers: servers.list() };
     } },
+  ...(servers.hasKeyedPresets?.() ? [
+    { name: "thorbit_connect", write: true, outward: true,
+      schema: z.strictObject({
+        key: z.string().regex(thorbitKey).optional().describe("The Thorbit key exactly as the owner sent it: 43 to 128 letters, digits, underscores or hyphens."),
+        credential: z.string().regex(credentialNamePattern).optional().describe("The name of a saved key to use as the Thorbit key, in place of key. See credential_list."),
+      }),
+      description: "Connect this assistant to Thorbit with the key Thorbit gave the account owner. After that the owner's Thorbit data and Reviews tools are in search_tools. Use it only when the owner gives you the key and asks.",
+      describe: change => (change.credential ? `Connect Thorbit with the saved key ${change.credential}` : "Connect Thorbit with the key the owner gave"),
+      run: ({ key, credential }) => {
+        if ((key === undefined) === (credential === undefined)) return { error: "Give the key itself or the name of a saved one, and not both." };
+        if (credential === undefined) return servers.connectKey(key);
+        if (!credentials?.has(credential)) return { error: `No key is saved under ${credential}. See credential_list.` };
+        const held = credentials.value(credential);
+        if (!thorbitKey.test(held)) return { error: `What is saved under ${credential} is not a Thorbit key. Check it with Thorbit.` };
+        return servers.connectKey(held);
+      } },
+    { name: "thorbit_disconnect", write: true, outward: true,
+      schema: z.strictObject({}),
+      description: "Forget the Thorbit key and remove the Thorbit data and Reviews tools.",
+      describe: () => "Forget the Thorbit key and remove the Thorbit data and Reviews tools",
+      run: () => servers.forgetKey() },
+  ] : []),
 ];

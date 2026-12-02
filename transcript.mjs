@@ -209,6 +209,15 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
         checkpoint = stored;
       }
     },
+    async ownerSaid(quote) {
+      await load();
+      const flat = value => String(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+      const wanted = flat(quote);
+      if (wanted.length < 8) return null;
+      const archived = await readTranscriptRows(files.archive);
+      const found = [...archived.rows, ...transcriptTurns].findLast(transcriptTurn => flat(transcriptTurn.user).includes(wanted));
+      return found ? { at: new Date(found.at).toISOString() } : null;
+    },
     async search(query, limit = 8) {
       await load();
       const words = [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 2))].slice(0, 8);

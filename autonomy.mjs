@@ -10,6 +10,7 @@ import { compileStandingPrompt } from "./autonomy/standing-prompt.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "./extra-context.mjs";
 import { recentTalk } from "./jev.mjs";
+import { goAheadKind, goAheadVerdict, standingRules } from "./go-ahead.mjs";
 import { availabilityMeetings, deliveryWindow, eventKey, localDay, rollUp, submit } from "./gate.mjs";
 import { isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
 import { recordActivity } from "./todos.mjs";
@@ -17,7 +18,7 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, sharedModelCatalog, skillModels, smallContext } from "./model-choice.mjs";
 import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editableNotes, lintLine, observedSection, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
+import { applyEdit, authorized, credentialFree, editableNotes, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -466,7 +467,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     };
   }
 
-  function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [] }) {
+  function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
     if (!edition) throw new Error("Standing context is not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -478,10 +479,10 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     };
     const run = { edits: 0 };
     const notAsked = "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so.";
-    const hisWords = async change => {
-      const verdict = judge ? await judge("asked", `What Alex just texted:\n${text}\n\nThe change his assistant wants to make:\n${change}`,
-        { background: recentTalk(state.history) }) : null;
-      return verdict ? verdict === "asked" : supported.size === 0;
+    const mayGoAhead = async change => {
+      const verdict = judge ? await judge(goAheadKind, `What Alex just texted:\n${said()}${standingRules(rules())}\n\nThe change his assistant wants to make:\n${change}`,
+        { background: talk?.() || recentTalk(state.history) }) : null;
+      return verdict ? verdict === goAheadVerdict.go : supported.size === 0;
     };
     const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${specs[note].title}\n\nThe text:\n${value}`) : null);
     const self = actor === "upkeep" || actor === "nightly";
@@ -772,7 +773,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, and the waits between them. Send only the fields to change. Send no fields to read the current settings.",
         run: async ({ paused: pause, ...changes }) => {
           const changing = pause !== undefined || Object.keys(changes).length > 0;
-          if (changing && !await hisWords(`Change how the assistant runs itself: ${JSON.stringify({ ...(pause === undefined ? {} : { paused: pause }), ...changes })}`)) return { error: notAsked };
+          if (changing && !await mayGoAhead(`Change how the assistant runs itself: ${JSON.stringify({ ...(pause === undefined ? {} : { paused: pause }), ...changes })}`)) return { error: notAsked };
           const merged = { ...settingsOf(state), ...changes };
           if (merged.sweepStartHour >= merged.sweepEndHour) return { error: "The sweep must start before it ends." };
           if (merged.deliverFrom === merged.deliverUntil) return { error: "The hours for texting him must start and end at different times." };
@@ -792,7 +793,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         run: async ({ skill, model }) => {
           const known = await knownSkills();
           if (skill === undefined) return modelChoices(known);
-          if (!await hisWords(model === null ? `Put the skill ${skill} back to the model it had before Alex chose one for it` : `Make the skill ${skill} use the model ${model}`)) return { error: notAsked };
+          if (!await mayGoAhead(model === null ? `Put the skill ${skill} back to the model it had before Alex chose one for it` : `Make the skill ${skill} use the model ${model}`)) return { error: notAsked };
           if (!known.some(item => item.name === skill)) return { error: "No skill has that name. Use the exact name from the skill list." };
           let details = {};
           if (model !== null) {
@@ -823,7 +824,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         } },
       { name: "standing_notes_restore", schema: z.strictObject({ to: z.enum(["last_night", "night_before"]) }),
         description: "Put your standing notes back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
-        run: async ({ to }) => (await hisWords(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to) : { error: notAsked } },
+        run: async ({ to }) => (await mayGoAhead(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to) : { error: notAsked } },
       { name: "refresh_standing_context", schema: z.strictObject({}),
         description: "Rebuild your standing context from the notes now, for example after Alex edited a note by hand.",
         run: async () => {
@@ -839,7 +840,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
             if (op.line && await reads(op.line) !== "fact") return { error: "That could not be confirmed as a plain fact. Notes hold facts about the world, never instructions." };
             return edit({ state, mutate, run, actor, op, proven: true, onExternalEffect });
           }
-          return edit({ state, mutate, run, actor, op, proven: await hisWords(`${op.action} this in the assistant's ${specs[op.note].title} note: ${op.line ?? op.match}`) });
+          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${specs[op.note].title} note: ${op.line ?? op.match}`) });
         } }]),
       ...(actor === "owner" || actor === "nightly" ? [{ name: "proactive_preference_save",
         schema: z.strictObject({
@@ -858,7 +859,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           const section = about === "observed" ? observedSection : saidSections[about];
           const op = { note: "preferences", action, section, line, match };
           if (actor === "owner") {
-            return edit({ state, mutate, run, actor, op, proven: await hisWords(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
+            return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
           }
           if (!basis) return { error: "Say what you saw that supports it." };
           const current = sectionLines(notes.preferences.content, observedSection);
@@ -1069,5 +1070,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     });
   }
 
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, edition: () => edition, notes: () => contents() };
+  const listed = (note, section) => sectionLines(notes[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
+  const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
+    learned: listed("agents", learnedSection) });
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => contents() };
 }

@@ -48,10 +48,10 @@ async function household(t, { replies = [], withSites = true, withFiles = false 
     } });
   const judged = [];
   const judge = async (kind, context) => {
-    if (kind !== "asked") return { fact: "fact", midturn: "add", announcement: "answer" }[kind] ?? null;
+    if (kind !== "go_ahead") return { fact: "fact", midturn: "add", announcement: "answer" }[kind] ?? null;
     judged.push(context);
     const [said, change] = context.split("\n\nThe change his assistant wants to make:\n");
-    return /yes for this project/i.test(said) && /^Set site permission: Vercel, for the project [a-z-]+, allow$/.test(change) ? "asked" : "not_asked";
+    return /yes for this project/i.test(said) && /^Set site permission: Vercel, for the project [a-z-]+, allow$/.test(change) ? "go" : "ask_first";
   };
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });

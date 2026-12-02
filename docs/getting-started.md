@@ -65,6 +65,30 @@ A transcription can mishear a name or a number, so the assistant knows the words
 
 If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant sends the recording to OpenRouter to be transcribed, on the same key it already uses. OpenRouter bills that to your account at the transcription model's price, which is small. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
 
+
+## Pictures and videos
+
+Text the assistant a picture or a video, with or without words, and it looks before it answers. A screenshot, a photo of a document, a clip of something on site: send it the way you would send it to a person.
+
+A video is sampled on your Mac, one frame every two seconds, and its sound is transcribed. By default the assistant looks at up to 60 frames, so a long video is spread out to cover all of it. The frames are looked at all at once, in parallel, so a long video takes about as long as a short one. You can ask it to look closer ("go frame by frame through the first ten seconds").
+
+Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
+
+
+## What it asks you about
+
+Most of what the assistant does needs no permission, and it should not ask you about things you plainly would not mind. Before it changes something after reading mail or a web page, before anything reaches other people, and in every run nobody is watching, it makes one judgment: would you want a say in this first.
+
+It goes ahead with what you asked for, agreed to or set up, and with ordinary work toward that. It holds anything that reaches other people in your name, spends real money you have not agreed to, removes something of yours you did not mention, or has no link to anything you said. When it holds something it first reconsiders, and only then tells you in one line what it would do.
+
+You can move that line by saying so:
+
+- “From now on, start a site audit whenever a staging site changes. No need to ask.” It keeps this as a standing rule and stops asking.
+- “Always check with me before adding anything to my schedule.” It keeps this too, and asks every time.
+- “Stop asking me about that, I don't care.” It notes what it has learned you do not mind.
+
+Scheduled tasks and the assistant's own background runs follow the same judgment, so a task you set up to start an audit can start it. Those runs can use tools that cost credits when the task calls for it. Sending mail or messages to other people from a run nobody is watching stays limited to the drafts and replies that run is set up for.
+
 ## What it does without being asked
 
 With `EA_AUTONOMY=1` in your settings, which the installer sets, the assistant also:
@@ -177,6 +201,14 @@ The assistant runs on one usual model, set by `EA_MODEL` in your settings file. 
 Ask "what models can you use?" to see the live list with prices, or text "use that model for site building". The assistant tests a model with your key before it saves it. Skills the assistant writes for you can carry a model too.
 
 Choosing a model by text works only when autonomy is on (`EA_AUTONOMY=1`, which the installer sets). The same is true of goals, the work that carries on after a reply, and of saving people and companies to your CRM. With autonomy off, `EA_MODEL` still sets the usual model and a skill's own model line still applies.
+
+## Thorbit (optional)
+
+Thorbit is a paid website growth service from the people who built this assistant. The assistant comes with a connection to it, which you can use, ignore or switch off.
+
+- **Only when you ask.** The assistant can explain what Thorbit includes and costs, send you the payment link and take your kickoff answers by text. It does that when you ask about Thorbit, or ask who could help with your website, search or content, and not otherwise.
+- **Connecting as a customer.** Thorbit gives each customer one key. Text the assistant "connect Thorbit with this key" followed by the key from Thorbit, once. From then on it can read what Thorbit has done for your site, read your Reviews comments, Inbox and progress, and send the team a reply when you ask for one. The key is kept on your Mac, in the assistant's data folder. "Disconnect Thorbit" forgets it.
+- **Switching it off.** Put `EA_THORBIT=0` in your settings file, `~/.config/aa-personal-assistant/env`, and restart the assistant. That removes the Thorbit offer, data and Reviews tools and the Thorbit skill. If you had connected a key, text "disconnect Thorbit" before you switch it off.
 
 ## Stopping, updating and removing it
 

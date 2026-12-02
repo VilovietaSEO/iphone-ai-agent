@@ -1,5 +1,4 @@
 export const executiveReplyPrefix = "Assistant · ";
-export const explicitReviewsRoute = /^(?:\/thbt|thorbit|\/tbt|\/tt)(?=\s|$)/i;
 export const executiveTextPrefix = /^\/ea(?=\s|$)/i;
 export const imessagePhonePattern = /^\+[1-9][0-9]{7,14}$/;
 

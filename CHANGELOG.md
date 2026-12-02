@@ -2,9 +2,30 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- Pictures and videos by text. A text that comes with a picture or a video, or is nothing but one, now reaches the assistant with a note saying what came. `attachment_view` shows it a picture. `video_watch` plays a video: a frame every two seconds taken on the Mac, the sound transcribed, up to 60 frames unless asked for more, and a long video spread out so all of it is covered. The frames go to the model four to a request, up to 50 requests at the same time, each retried twice if it fails, and one last request combines the notes with what was said. A part that never comes back is named in the answer and the rest is still used. Nothing needs installing: frames come from a small helper in `imessage/video-frames`, built from the Swift source beside it. Each look sends the picture or the frames to your model on OpenRouter. `EA_MEDIA=0` turns it off.
+- `second_look`. Being held is a first judgment. The assistant can make its case once per held change, and a quote of the owner's words is checked against the saved conversation before it counts. If the second judgment clears it, the change is made without asking him.
+- Rules the assistant and the owner can both adjust. The owner's own standing rules live in SOUL under "Go ahead without asking" and "Always ask first", and only his words change them. What the assistant learns he does not mind goes in AGENTS under "Learned go-aheads", which the assistant maintains itself. The judgment reads all three every time.
+- Built-in Thorbit connections: an offer server that needs no key and connects at start, and Thorbit data and Thorbit Reviews servers that connect when the owner texts a Thorbit key, through the new `thorbit_connect` and `thorbit_disconnect` tools. A bundled `thorbit` skill tells the assistant how to use them. `EA_THORBIT=0` removes all of it. This brings the bundled skills to 31.
+
+### Changed
+
+- Changes are now judged by whether the owner would want a say first, not by proof that he asked for that exact change. This applies when the assistant is about to change something after reading outside content, when something reaches other people, and in every run nobody is watching. It goes ahead with what he asked for and with ordinary work he would not think twice about, and holds what reaches other people in his name, spends real money he has not agreed to, removes something of his he did not mention, breaks a rule of his, or has no link to anything he said or set up.
+- Scheduled tasks and the assistant's own runs can now use tools that change things or cost credits when that judgment finds the run calls for it. Before this they could only read. Sending mail or messages to other people from such a run is still limited to the drafts and replies the run is set up for. If you would rather be asked, tell the assistant so and it keeps that as a standing rule.
+- The assistant searches with more thought. Its research guidance now covers reading what a search request is really asking, resolving what "this" or "my truck" points at, choosing between one search and two to four run side by side, writing queries the way people search, reading titles and snippets before opening a page, and searching again with better words when the first results show the real question.
+
 ### Removed
 
-- The bundled skill catalog now includes 30 skills.
+- One bundled skill was removed from the catalog.
+
+### Fixed
+
+- A text that began with the word Thorbit, or with `/thbt`, `/tbt` or `/tt`, was silently ignored. Those were left over from a private setup where a second program shared the phone number. Every text from the owner is now answered.
+- Permission the owner gave earlier in a conversation was not counted. The judgment now reads the whole conversation in view, treats his earlier texts as his words, and includes a text he sends while the assistant is working.
+- Checking on a running site crawl or audit was refused in scheduled runs, and a scheduled task could not start the work it was set up for, because runs were never offered tools that change things.
 
 ## [0.1.0] - 2026-12-02
 
