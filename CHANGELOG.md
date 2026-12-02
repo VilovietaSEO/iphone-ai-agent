@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - Pictures and videos by text. A text that comes with a picture or a video, or is nothing but one, now reaches the assistant with a note saying what came. `attachment_view` shows it a picture. `video_watch` plays a video: a frame every two seconds taken on the Mac, the sound transcribed, up to 60 frames unless asked for more, and a long video spread out so all of it is covered. The frames go to the model four to a request, up to 50 requests at the same time, each retried twice if it fails, and one last request combines the notes with what was said. A part that never comes back is named in the answer and the rest is still used. Nothing needs installing: frames come from a small helper in `imessage/video-frames`, built from the Swift source beside it. Each look sends the picture or the frames to your model on OpenRouter. `EA_MEDIA=0` turns it off.
