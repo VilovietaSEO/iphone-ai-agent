@@ -3,6 +3,7 @@ import { askedFor, goalBudgets } from "./goal.mjs";
 const minute = 60_000;
 
 export const usualBudget = goalBudgets[0];
+export const stepLimits = Object.freeze({ goalSteps: 24, inferredGoalSteps: 4 });
 export const retryDelayMs = goal => (goal.failures < 2 ? 10 : 60) * minute;
 export const budgetEnd = (goal, limits) => (askedFor(goal) ? (goal.budgetFrom ?? 0) + (goal.budget ?? limits.goalSteps) : limits.inferredGoalSteps);
 export const stepsToday = (state, date) => (state.autonomy?.goalDay?.date === date ? state.autonomy.goalDay.steps : 0);

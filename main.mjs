@@ -368,7 +368,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
       react: config.tapbacksEnabled ? messages.react : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log }) : undefined,
-      transcript, checkpoint: plan => during("compaction", () => writeCheckpoint({ complete, plan })), judge,
+      transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: () => startGmailConnection(scraperKey),
       countGmail: async () => {

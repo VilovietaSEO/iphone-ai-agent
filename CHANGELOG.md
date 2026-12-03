@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
+### Added
+
+- Tracked work outranks the summary of old conversation. The assistant is told that where the summary of older conversation disagrees with the system's own list of ongoing work, the list is right. When a summary is written, the decision model checks it against that list; a summary that disagrees is sent back once with the reason, and a second that disagrees falls back to the reduced-detail summary.
+
+### Changed
+
+- The goals block now gives each goal and loop a status from a fixed list, when it started, the step it is on out of the steps it has, the last failure or when the owner was last told, and when it next runs.
+- The summarizer is told not to record the status of work the system tracks: goals and loops, schedules, replies owed, promises and to-dos.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added

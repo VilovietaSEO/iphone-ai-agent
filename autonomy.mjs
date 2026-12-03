@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
 import { goalReady, goalStatus, openGoals } from "./autonomy/goals/goal.mjs";
+import { stepLimits } from "./autonomy/goals/goal-pace.mjs";
 import { assignGoalBudget } from "./autonomy/goals/assign-goal-budget.mjs";
 import { stepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
 import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
@@ -29,7 +30,7 @@ export const week = 7 * day;
 const selfLimits = {
   editsPerDay: 30, editsPerRun: 8, crmPerDay: 100, crmPerRun: 12, crmPerConversation: 12, scheduleDays: 7,
   learnIdleMs: 10 * minute, learnBacklog: 5, upkeepDelayMs: 10 * minute, snapshots: 14,
-  activeGoals: 3, goalSteps: 24, inferredGoalSteps: 4, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
+  activeGoals: 3, ...stepLimits, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
   goalRecoveries: 3, stuckWaitMs: 2 * 60 * minute, waitTries: 72,
 };
 

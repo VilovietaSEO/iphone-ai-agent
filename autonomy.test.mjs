@@ -1877,7 +1877,7 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
   assert.equal(await worker.autonomyTick(), null, "a blocked goal waits instead of spinning");
 
   await worker.receive(7, "Lee.");
-  assert.match(seen.at(-2).messages.at(-1).content, /## Goals you are working on in the background\n- CRM cleanup · waiting on Alex/);
+  assert.match(seen.at(-2).messages.at(-1).content, /## Work you are tracking in the background\. It is current: where the summary of older conversation disagrees with it, it is right\n- CRM cleanup · goal, waiting on owner · started [^\n]+ · step 1 of 24 · id /);
   goal = (await store.load()).state.autonomy.goals[0];
   assert.equal(goal.status, "active");
   assert.match(goal.notes, /Waiting on Alex: Which Sam[\s\S]*Alex answered: Lee/);
@@ -2059,7 +2059,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {

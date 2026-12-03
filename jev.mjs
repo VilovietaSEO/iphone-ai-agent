@@ -61,6 +61,13 @@ export const judgments = {
       failed: "The result shows it ended in failure or was cancelled, or that it can no longer happen.",
     },
   },
+  summary_consistency: {
+    instructions: "Alex's assistant has just written a summary of older conversation. Below is the work the system itself tracks for him: goals and loops, schedules, replies he owes, promises and his to-do list. That list is always right. Decide whether the summary says anything about that work that disagrees with it, such as calling something finished, cancelled or waiting on him when the list shows otherwise, or calling a reply or promise settled when the list shows it open. A summary that does not mention the tracked work agrees with it.",
+    choices: {
+      consistent: "The summary does not disagree with the list, or does not mention the tracked work.",
+      contradicts: "The summary says something about the tracked work that the list shows is wrong.",
+    },
+  },
   still_worth_sending: {
     instructions: "The assistant prepared the text below for Alex a while ago and held it. Since then the two of them have talked, as shown. Decide whether the held text should still be sent.",
     choices: {
