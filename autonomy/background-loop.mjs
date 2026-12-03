@@ -30,7 +30,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let learnRetryAt = 0;
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
-  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, log, now, zone, limits: selfLimits });
+  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, now, zone, limits: selfLimits });
   const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;

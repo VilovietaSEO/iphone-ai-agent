@@ -30,6 +30,7 @@ const selfLimits = {
   editsPerDay: 30, editsPerRun: 8, crmPerDay: 100, crmPerRun: 12, crmPerConversation: 12, scheduleDays: 7,
   learnIdleMs: 10 * minute, learnBacklog: 5, upkeepDelayMs: 10 * minute, snapshots: 14,
   activeGoals: 3, goalSteps: 24, inferredGoalSteps: 4, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
+  goalRecoveries: 3, stuckWaitMs: 2 * 60 * minute, waitTries: 72,
 };
 
 const norm = value => value.replace(/\s+/g, " ").trim().toLowerCase();
@@ -887,7 +888,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     const report = actor === "upkeep" ? { name: "report_upkeep", schema: upkeepReport,
       description: "Finish the sweep. Choose quiet, or propose one text with evidence IDs from this run." }
       : actor === "nightly" ? { name: "report_nightly", schema: nightlyReport, description: "Finish the nightly consolidation." }
-        : actor === "goal" ? { name: "goal_progress", schema: stepReportSchema({ updateRequired: task.plan?.updateRequired }),
+        : actor === "goal" ? { name: "goal_progress", schema: stepReportSchema({ updateRequired: task.plan?.updateRequired, mustFinish: task.plan?.mustFinish }),
           description: "Finish this step: continue when more remains, with an update for Alex when this step asks for one or he should hear something now; done with the text for Alex; or blocked with the one question only he can answer." }
           : null;
 

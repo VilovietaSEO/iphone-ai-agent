@@ -70,6 +70,9 @@ Two numbers shape this, and you change both by text:
 | Steps between updates | 24 | How much work passes before it checks in. Set it for one goal or for all of them. |
 | Steps a day | 144 | The most background work it runs in one day, across everything. This is the guard on cost: each step is a working session of up to 60 model calls, billed to your key. When it is reached, the work picks up the next day. |
 
+- **It can wait on something slow without spending steps.** When it starts a job elsewhere that takes a while, it checks on a timer and picks the work back up when the job is finished.
+- **When it keeps failing, it decides what to do next** from the record of what failed: wait and try later, take another route, send you what it has, ask you the one thing only you can unblock, or stop and tell you what was tried.
+
 To stop one, say so: "Stop the guide research." To see what is running: "What are you working on?"
 
 Choosing a model by text, pausing, goals, loops and unprompted work need `EA_AUTONOMY=1`, which the installer sets.

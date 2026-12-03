@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { goalWaitSchema } from "./goal-wait.mjs";
+import { stepFailureSchema } from "./step-failure.mjs";
 
 const at = z.number().int().nonnegative();
 const text = max => z.string().max(max);
@@ -9,6 +11,7 @@ export const goalDelivery = Object.freeze({ pending: "pending", attempted: "atte
 export const goalOrigin = Object.freeze({ inferred: "inferred" });
 export const goalKind = Object.freeze({ goal: "goal", loop: "loop" });
 export const goalBudgets = Object.freeze([24, 48, 64, 88, 112, 136]);
+export const wrapUpKind = Object.freeze({ sendWhatExists: "send_what_exists", askHim: "ask_him" });
 
 export const goalAttachmentSchema = z.strictObject({
   title: z.string().min(1).max(100),
@@ -37,6 +40,10 @@ export const goalSchema = z.strictObject({
   toldAtStep: z.number().int().nonnegative().optional(),
   update: text(900).optional(),
   resumeAt: at.optional(),
+  waitFor: goalWaitSchema.optional(),
+  trail: z.array(stepFailureSchema).max(12).optional(),
+  recoveries: z.number().int().nonnegative().optional(),
+  wrapUp: z.enum(Object.values(wrapUpKind)).optional(),
 });
 
 export const goalReady = goal => goal.status === goalStatus.ready

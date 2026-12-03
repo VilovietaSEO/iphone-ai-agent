@@ -15,10 +15,11 @@ export function planStep({ goal, settings, limits, today }) {
   const end = budgetEnd(goal, limits);
   const lastOfBudget = step >= end;
   const every = goal.checkInEvery ?? settings.goalCheckInEvery;
-  const checkIn = asked && !lastOfBudget && step - (goal.toldAtStep ?? goal.budgetFrom ?? 0) >= every;
+  const mustFinish = Boolean(goal.wrapUp);
+  const checkIn = asked && !mustFinish && !lastOfBudget && step - (goal.toldAtStep ?? goal.budgetFrom ?? 0) >= every;
   return {
-    step, end, every, checkIn, lastOfBudget,
-    updateRequired: asked && (checkIn || lastOfBudget),
+    step, end, every, checkIn, lastOfBudget, mustFinish, wrapUp: goal.wrapUp ?? null,
+    updateRequired: asked && !mustFinish && (checkIn || lastOfBudget),
     lastToday: asked && today + 1 >= settings.goalStepsPerDay ? settings.goalStepsPerDay : null,
   };
 }
