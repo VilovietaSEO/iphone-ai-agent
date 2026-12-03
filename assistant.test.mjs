@@ -1698,3 +1698,27 @@ test("a tapback that fails says why, from what the Messages tool reported", () =
   assert.equal(tapbackFailureReason({ name: "AbortError" }), "the assistant was stopping");
   assert.equal(tapbackFailureReason(new Error("exit 1")), "the Messages tool reported an error");
 });
+
+test("a large read is described before it is loaded, loads when the same call is repeated, and has a ceiling", async () => {
+  const sizes = [30_000, 30_000, 90_000, 90_000];
+  const results = [];
+  const replies = [call("gmail_search_messages", { query: "all" }, "r1"), call("gmail_search_messages", { query: "all" }, "r2"),
+    call("gmail_search_messages", { query: "everything" }, "r3"), call("gmail_search_messages", { query: "everything" }, "r4"), { content: "Done." }];
+  let issued = 0;
+  const assistant = createAssistant({
+    mcp: { reads: [{ name: "gmail_search_messages", description: "Find messages", inputSchema: { type: "object" } }],
+      call: async () => ({ ok: true, rows: "x".repeat(sizes[issued++]) }) },
+    statePath: "ea/state", now: () => Date.parse("2026-12-01T17:00:00Z"),
+    complete: async messages => {
+      const last = messages.findLast(item => item.role === "tool");
+      if (last) { const body = JSON.parse(last.content); results.push(body.data ?? body); }
+      return replies.shift();
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "Read everything."), "Done.");
+  assert.deepEqual([results[0].large, results[0].loaded, results[0].approxTokens > 7000], [true, false, true]);
+  assert.match(results[0].note, /repeat exactly the same call to load all of it/);
+  assert.equal(results[1].ok, true, "the repeated call loads it");
+  assert.equal(results[2].large, true, "a different call is described on its own");
+  assert.match(results[3].error, /more than can be loaded even when asked for again/);
+});

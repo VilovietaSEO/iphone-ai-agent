@@ -16,7 +16,12 @@ The assistant is told to start with `exchange` and widen only when it needs more
 | [`describe-exchange.mjs`](describe-exchange.mjs) | Gives an exchange its id, date, short title and one-line summary, and reads an id back into a sequence number. |
 | [`find-exchanges.mjs`](find-exchanges.mjs) | Matches the query's words against titles, then summaries, then the full text, and ranks the result. No model and no embeddings. |
 | [`open-exchanges.mjs`](open-exchanges.mjs) | Cuts a window of exchanges around an id within a character budget. |
+| [`describe-compaction.mjs`](describe-compaction.mjs) | Writes the compaction note from the stored checkpoint. |
 | [`checkpoint-authoring.mjs`](checkpoint-authoring.mjs), [`checkpoint-contract.mjs`](checkpoint-contract.mjs) | The summary of older conversation, and the rules it must follow. |
+
+## The compaction note
+
+When older conversation is compacted, the checkpoint heading carries a note saying when it happened, through which exchange, how many exchanges it covered, that nothing was deleted, how to search and read them, which compaction it is, and whether it has reduced detail. [`describe-compaction.mjs`](describe-compaction.mjs) writes it from what is stored with the checkpoint.
 
 ## Limits
 
@@ -33,4 +38,4 @@ The assistant is told to start with `exchange` and widen only when it needs more
 node --test history/history.test.mjs transcript.test.mjs
 ```
 
-The decision behind this design is [006](../docs/decisions/006-the-conversation-is-searched-by-short-titles-and-opened-by-window.md).
+The decisions behind this design are [006](../docs/decisions/006-the-conversation-is-searched-by-short-titles-and-opened-by-window.md) and [007](../docs/decisions/007-compaction-says-it-happened-and-large-reads-ask-twice.md).
