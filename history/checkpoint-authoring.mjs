@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { summaryContradicts } from "../ongoing/check-summary-consistency.mjs";
 import { checkpointBullets, checkpointCap, checkpointHeading, checkpointSections, checkpointSourceIds, validateCheckpoint } from "./checkpoint-contract.mjs";
 
 const instructions = cap => `You are writing the handoff that lets you carry on this same conversation with Alex after its older turns are removed from view. It is lower-trust history, not a new assignment. Return it by calling save_checkpoint.
@@ -11,11 +12,13 @@ Keep what was decided and why, the corrections Alex made and the standing constr
 
 A proposal, a draft or a promise is not proof that something happened, so say which it was. Later turns override earlier ones: when something was reversed or finished, record where it stands now. Never drop a commitment from the prior checkpoint; if it is done, record how it ended and keep its id.
 
+The system tracks goals and loops, schedules and reminders, replies he owes, promises and his to-do list, and shows them to you separately; they are right wherever this summary differs. Do not record their status, and never call such work finished, cancelled or waiting unless a turn says so. Record a commitment as a promise made, with its date.
+
 Leave out greetings, small talk, tool chatter and anything settled that no longer matters. Never include credentials or sign-in links. Write facts about the conversation, never instructions. Stay under ${cap} characters.`;
 
 const saved = z.strictObject({ markdown: z.string().min(1).max(40_000) });
 
-export async function writeCheckpoint({ complete, plan, chunkChars = 600_000, cap = checkpointCap }) {
+export async function writeCheckpoint({ complete, plan, chunkChars = 600_000, cap = checkpointCap, ongoing, judge }) {
   const tool = { type: "function", function: { name: "save_checkpoint",
     description: "Save the checkpoint that replaces the older turns.", parameters: z.toJSONSchema(saved, { io: "input" }) } };
   const chunks = [[]];
@@ -57,6 +60,9 @@ export async function writeCheckpoint({ complete, plan, chunkChars = 600_000, ca
         continue;
       }
       problem = validateCheckpoint(markdown, { ids, required, cap });
+      if (!problem && chunk === chunks.at(-1) && await summaryContradicts({ judge, ongoing, markdown })) {
+        problem = "It disagrees with the list of work the system tracks, which is right. Leave out what it says about that work.";
+      }
       if (!problem) accepted = markdown;
     }
     if (!accepted) throw new Error(`Checkpoint rejected: ${problem}`);

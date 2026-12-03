@@ -1,7 +1,7 @@
 import { levelMeaning, openReplies } from "./ontime.mjs";
 import { draftRecord, autonomyOf, liveInterests, settingsOf } from "./autonomy-state.mjs";
-import { describeGoalStep, describeOpenGoal } from "./autonomy/goals/describe-goal-step.mjs";
-import { openGoals } from "./autonomy/goals/goal.mjs";
+import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
+import { ongoingWork, renderOngoingWork } from "./ongoing/describe-ongoing-work.mjs";
 import { localDay } from "./gate.mjs";
 import { specs } from "./standing.mjs";
 import { openTodos } from "./todos.mjs";
@@ -129,7 +129,7 @@ export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, rec
     block("Your autonomy settings", [describeSettings(settings, a.paused === true)]),
     block("Changed since your standing context was built", a.changes.filter(item => item.at >= builtAt).map(describeChange)),
     state.proactivePreference ? block("Alex's saved one-line preference", [state.proactivePreference]) : null,
-    block("Goals you are working on in the background", openGoals(state).map(describeOpenGoal)),
+    block("Work you are tracking in the background. It is current: where the summary of older conversation disagrees with it, it is right", renderOngoingWork(ongoingWork(state, now).filter(item => item.kind === "goal" || item.kind === "loop"), { zone, format: moment })),
     block(`Open TODOs (${todos.length})`, todos.slice(0, 10).map(item =>
       [item.title, item.due && `due ${item.due}`, item.note?.slice(0, 130), `id ${item.id}`].filter(Boolean).join(" · "))),
     block("Things he said he is interested in", liveInterests(a, now).filter(item => item.status !== "dismissed").slice(0, 8).map(item =>

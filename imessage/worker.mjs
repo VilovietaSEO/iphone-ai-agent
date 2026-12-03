@@ -5,6 +5,7 @@ import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwne
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
 import { recordActivity } from "../todos.mjs";
 import { eventKey } from "../gate.mjs";
+import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
 import { executiveReplyPrefix } from "./routing.mjs";
 
 const gmailConnectRequest = /^(?:please\s+)?(?:connect|link|authorize|set up) (?:my |another )?gmail[.!?]*$/i;
@@ -189,7 +190,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       let markdown;
       let recovered = false;
       try {
-        markdown = await checkpoint(plan);
+        markdown = await checkpoint(plan, { ongoing: ongoingForSummary((await store.load()).state, now(), zone) });
       } catch {
         markdown = recoverCheckpoint(plan);
         recovered = true;
