@@ -9,7 +9,7 @@
   // Take the summary from the published text. Keywords are navigation metadata.
   const sections = headings.map((heading) => {
     const title = heading.textContent.trim();
-    const excerpt = heading.closest("section").querySelector("p").textContent.trim();
+    const excerpt = heading.closest("section")?.querySelector("p")?.textContent.trim() || "";
     return {
       id: heading.id,
       title,
@@ -31,7 +31,7 @@
     return items.map((section) => {
       const row = document.createElement("li");
       row.append(sectionLink(section));
-      if (showExcerpt) {
+      if (showExcerpt && section.excerpt) {
         const excerpt = document.createElement("p");
         excerpt.textContent = section.excerpt;
         row.append(excerpt);
@@ -93,6 +93,7 @@
 
   contentsButton.addEventListener("click", () => {
     results.hidden = true;
+    contentsButton.focus({ preventScroll: true });
     contents.showModal();
   });
 

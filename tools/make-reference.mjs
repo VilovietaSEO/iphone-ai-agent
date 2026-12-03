@@ -171,6 +171,8 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key." },
     { id: "keys", title: "Saved keys and passwords", tools: names(credentials.tools({ run: "conversation" })),
       about: "Saving an API key, a token or a password you text it under a name, listing the names it holds, and forgetting one when you ask." },
+    { id: "preview", title: "Checking a page it built", tools: ["page_preview_check"],
+      about: "Opens a built page in a real browser on the Mac at phone and desktop widths, in light and dark, measures it, looks at it and compares it with the design that was asked for. It runs after every deploy of a page." },
     { id: "sites", title: "Sites, artifacts, commands and sign-in", tools: names(sites.tools({ state: freshState(), run: "conversation", ask: async () => false })),
       about: "Building artifacts and sites in project folders, running command-line programs, signing in to services, and recording what you allowed." },
     { id: "tailscale", title: "Your private Tailscale network", tools: names(tailscale.tools()),

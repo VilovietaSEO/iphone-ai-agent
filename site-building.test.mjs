@@ -91,6 +91,8 @@ test("with the site-builder skill loaded the assistant builds a site, asks befor
   await worker.receive(6, "Build a landing page for Acme's spring sale and get a preview up.");
   assert.deepEqual(siteTools(seen[0]), [], "no site tool is offered until a skill that names them is in use");
   assert.ok(seen[0].tools.includes("connections_overview"), "the overview is offered from the first round, with no skill loaded");
+  assert.ok(seen[0].tools.includes("page_preview_check"), "the page check is offered from the first round, so the rule to run it can always be followed");
+  assert.match(seen[0].messages.filter(message => message.role === "system").map(message => String(message.content)).join("\n"), /not done until you have looked at it[\s\S]*page_preview_check[\s\S]*whatever the request says/, "the core text says to check every page");
   assert.deepEqual(siteTools(seen[1]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete",
     "site_file_fetch", "site_file_copy", "site_command", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_program_discover", "site_permission"]);
   assert.deepEqual(lastResult(seen[2]), { created: "acme-landing", purpose: "site", kind: "static" });

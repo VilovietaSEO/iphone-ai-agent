@@ -1,4 +1,5 @@
 import { standingNoteSpecs as specs } from "./standing-note-registry.mjs";
+import { pageCheckRule } from "../preview/page-check-rule.mjs";
 
 const h1 = "# ";
 const h2 = "## ";
@@ -159,6 +160,7 @@ export function compileStandingPrompt({ notes, blocks = {}, skills = [], builtAt
     `${h2}Who you are\n\n${identity}`,
     `${h2}Hard limits\n\n${list(hardLimits)}`,
     `${h2}How you work\n\n${steps(working)}`,
+    `${h2}Pages you build\n\n${pageCheckRule}`,
     `${h2}How you text\n\n${list(texting)}`,
     `${h2}When to text Alex unprompted\n\n${unprompted.intro}\n\n${list(unprompted.kinds)}\n\n${list(unprompted.rules)}`,
     `${h2}Keeping Alex on time and answered\n\n${onTime.intro}\n\n${h3}Meetings\n\n${list(onTime.meetings)}\n\n${h3}People waiting on his reply\n\n${list(onTime.replies)}\n\n${h3}Promises, in both directions\n\n${list(onTime.promises)}\n\n${h3}The task list\n\n${list(onTime.lists)}`,

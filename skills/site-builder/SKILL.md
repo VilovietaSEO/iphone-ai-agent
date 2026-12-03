@@ -1,7 +1,7 @@
 ---
 name: site-builder
 description: "Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. Use for 'build me a site', 'make a landing page', 'make me a dashboard I can share', 'turn this into a page', 'put this online', 'deploy it to Vercel', 'make a Next.js app for', 'push it to GitHub', 'update the page you built'. For charts use data-viz, and for a dashboard or report load dashboard-reporting-design as well."
-tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, connections_overview, vercel_read, github_repos_list, github_work_list, site_program_discover, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status]
+tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, connections_overview, vercel_read, github_repos_list, github_work_list, site_program_discover, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status, page_preview_check]
 ---
 
 # Site Builder
@@ -79,7 +79,7 @@ Deleting a repository, a project or a deployment, and force-pushing, run only wh
 
 ### Look before you say it is done
 
-You cannot see the page unless you look. After each deploy, open the preview address with your page-reading and screenshot tools, at a phone width and a desktop width, and view the image with `view_image`. Compare it with what you meant to build. Fix what is wrong and deploy again. A page you have not looked at is not finished.
+You cannot see the page unless you look. After each deploy, run `page_preview_check` on the preview address and pass it the design the owner asked for. It opens the page in a real browser at a phone width and a desktop width, in light and dark, measures what it can and looks at the result. Compare what it reports with what you meant to build. Fix what is wrong and deploy again. A page you have not looked at is not finished.
 
 ### Dashboards, reports and charts
 
@@ -113,7 +113,7 @@ Run the reading command for the host. Deploy a preview. If you get a permission 
 
 ### Step 5. Look at it and fix it
 
-Open the preview at phone and desktop widths, view the screenshots, list what is wrong, fix it, and deploy again. Repeat until the page matches the plan.
+Run `page_preview_check` on the preview, list what it found, fix it, and deploy again. Repeat until the page matches the plan.
 
 ### Step 6. Go live when asked
 

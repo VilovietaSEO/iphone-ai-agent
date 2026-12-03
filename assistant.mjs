@@ -13,6 +13,7 @@ import { systemPrompt } from "./prompts.mjs";
 import { chartMarkdown, chartSchema } from "./chart.mjs";
 import { loadSkill, requestedSkills, skillCatalog } from "./skills.mjs";
 import { openPage, openSize } from "./history/open-exchanges.mjs";
+import { previewTools } from "./preview/preview-tool.mjs";
 import { createLargeResultGate } from "./large-result-gate.mjs";
 import { settingsOf } from "./autonomy-state.mjs";
 import { chooseModel, refusedByProvider } from "./model-choice.mjs";
@@ -493,11 +494,14 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       runRequest?.journal?.push(change);
     };
     const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting, accounts: hasInventory() ? readAccountSummary : undefined }) : []),
-      ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : [])];
+      ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : []),
+      ...(sites ? previewTools({ complete }) : [])];
     const fileTool = agents?.enabled ? agents.sendSetupFile : null;
     for (const tool of local) outside.add(tool.name);
     const doorway = local.find(tool => tool.name === "connections_overview");
     if (doorway) tools.set(doorway.name, doorway);
+    const lookAtPages = local.find(tool => tool.name === "page_preview_check");
+    if (lookAtPages) tools.set(lookAtPages.name, lookAtPages);
     for (const tool of files) {
       outside.add(tool.name);
       tools.set(tool.name, tool);

@@ -1,12 +1,12 @@
 ---
 name: nextjs
 description: "Implement a selected page change in a real Next.js repository and prove the requested behaviour on a deployed preview. Use when the owner asks to change, fix, add or extend a page, route, layout or component in a Next.js app or site you hold as a project: 'fix this page in the Next.js app', 'add a route', 'change the layout', 'update this component', 'the Next.js build is failing'. For a brand-new site use site-builder, and for an existing plain HTML page use html."
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove, page_preview_check]
 ---
 
 # Nextjs
 
-In this assistant the Next.js repository is one of your artifact or site projects. Find it with `site_project_list`, read and change its files with the site file tools, and run `git` and `gh` through `site_command` inside that project. There is no shell and no browser you drive. A local build, a dev server or a repo script is only possible when the owner has switched on `npm` or `node` for the site tools; otherwise the build runs on the host when you deploy a preview, and the host's build result is your build check. Proof of behaviour is the deployed preview, opened with `extract_url` and looked at with `view_image` at a phone width and a desktop width.
+In this assistant the Next.js repository is one of your artifact or site projects. Find it with `site_project_list`, read and change its files with the site file tools, and run `git` and `gh` through `site_command` inside that project. There is no shell and no browser you drive. A local build, a dev server or a repo script is only possible when the owner has switched on `npm` or `node` for the site tools; otherwise the build runs on the host when you deploy a preview, and the host's build result is your build check. Proof of behaviour is the deployed preview, checked with `page_preview_check` at a phone width and a desktop width in light and dark, and read with `extract_url`.
 
 ## Purpose
 Implement a selected page change in the real Next.js repository and prove the requested behaviour on a deployed preview.
