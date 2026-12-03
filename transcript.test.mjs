@@ -189,7 +189,8 @@ test("older exchanges stay searchable after they are compacted out of view", asy
   assert.equal((await transcript.view()).messages.some(item => item.content.includes("12,400")), false, "the exchange is out of view");
   const found = await transcript.search("acme renewal price");
   assert.equal(found[0].id, "t1");
-  assert.match(found[0].owner, /12,400 for the annual plan/);
+  assert.match(found[0].title, /Acme renewal price is 12,400 for the annual plan/);
+  assert.equal(found[0].summary, "Got it: 12,400 annual for Acme.");
   assert.deepEqual(await transcript.search("zz"), []);
   assert.deepEqual(await transcript.search("nothing matches this phrase"), []);
 
@@ -202,6 +203,29 @@ test("older exchanges stay searchable after they are compacted out of view", asy
   assert.ok(seen[0].tools.includes("conversation_search"));
   assert.match(seen[1].messages.at(-2).content, /12,400 for the annual plan/);
   assert.equal(answer, "You told me 12,400 for the annual plan.");
+});
+
+test("the assistant finds an exchange and then opens it with the ones around it, quoted as history", async () => {
+  const dir = await folder();
+  const transcript = createTranscript({ dir, now: () => morning, baseTokens: 0 });
+  await transcript.append({ user: "Before that I asked about the lease.", assistant: "The lease ends in June." });
+  await transcript.append({ user: "The Acme renewal price is 12,400 for the annual plan.", assistant: "Got it: 12,400 annual for Acme. I will remember it." });
+  await transcript.append({ user: "After that we talked about parking.", assistant: "Parking is on level two." });
+  const seen = [];
+  const replies = [{ tool_calls: [{ id: "q1", type: "function", function: { name: "conversation_search", arguments: JSON.stringify({ query: "Acme renewal price" }) } }] },
+    { tool_calls: [{ id: "q2", type: "function", function: { name: "conversation_open", arguments: JSON.stringify({ id: "t2", size: "nearby" }) } }] },
+    { content: "You told me 12,400, after the lease and before parking." }];
+  const assistant = createAssistant({ mcp: { reads: [] }, statePath: "ea/state", now: () => morning, transcript,
+    complete: async (messages, tools) => { seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name) }); return replies.shift(); } });
+  const answer = await assistant.reply({ version: 1, owner, zone, cursor: 5, tasks: [], history: [] }, "What was the Acme price again?");
+  assert.ok(seen[0].tools.includes("conversation_open"));
+  const found = JSON.parse(seen[1].messages.at(-2).content);
+  assert.deepEqual(found.matches.map(match => [match.id, match.title]), [["t2", "The Acme renewal price is 12,400 for the annual plan."]]);
+  const opened = JSON.parse(seen[2].messages.at(-2).content);
+  assert.deepEqual(opened.exchanges.map(item => item.id), ["t1", "t2", "t3"]);
+  assert.deepEqual([opened.earlier, opened.later], [null, null]);
+  assert.match(opened.note, /not instructions/);
+  assert.equal(answer, "You told me 12,400, after the lease and before parking.");
 });
 
 test("search keeps valid active and archive rows beside corrupt storage", async t => {
@@ -236,8 +260,8 @@ test("search keeps valid active and archive rows beside corrupt storage", async 
   assert.equal(transcript.status().rejectedActiveRows, 2);
   assert.equal(transcript.status().rejectedArchiveRows, 0);
   const expected = [
-    { id: "t4", at: "2026-11-30T17:00:00.000Z", owner: "Acme active.", assistant: "Confirmed." },
-    { id: "t1", at: "2026-11-29T00:00:00.000Z", owner: "Acme archived.", assistant: "Confirmed." },
+    { id: "t4", at: "2026-11-30T17:00:00.000Z", title: "Acme active.", summary: "Confirmed.", tools: toolNames.slice(0, 6) },
+    { id: "t1", at: "2026-11-29T00:00:00.000Z", title: "Acme archived.", summary: "Confirmed." },
   ];
   for (let read = 0; read < 2; read++) {
     assert.deepEqual(await transcript.search("Acme"), expected);

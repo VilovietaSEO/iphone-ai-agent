@@ -1,0 +1,36 @@
+# History
+
+How the assistant looks back through its conversation with the owner. The conversation itself is kept by [`transcript.mjs`](../transcript.mjs); this folder holds the parts that read it.
+
+## What the assistant can do
+
+1. **Find.** `conversation_search` takes a few words and returns up to eight exchanges. Each is an id such as `t412`, a date, a short title taken from the owner's text, a one-line summary of the reply, and the tools used. When a word matched only deep inside a long message, the result also carries a short passage around it.
+2. **Open.** `conversation_open` takes an id and a size and returns the exchange with the ones around it, as quoted history. The sizes are `exchange` (just that one), `nearby` (three either side) and `wide` (ten either side). Each result carries an `earlier` and a `later` id, and a `page` of `earlier` or `later` reads on from them.
+
+The assistant is told to start with `exchange` and widen only when it needs more.
+
+## Files
+
+| File | Its one job |
+| --- | --- |
+| [`describe-exchange.mjs`](describe-exchange.mjs) | Gives an exchange its id, date, short title and one-line summary, and reads an id back into a sequence number. |
+| [`find-exchanges.mjs`](find-exchanges.mjs) | Matches the query's words against titles, then summaries, then the full text, and ranks the result. No model and no embeddings. |
+| [`open-exchanges.mjs`](open-exchanges.mjs) | Cuts a window of exchanges around an id within a character budget. |
+| [`checkpoint-authoring.mjs`](checkpoint-authoring.mjs), [`checkpoint-contract.mjs`](checkpoint-contract.mjs) | The summary of older conversation, and the rules it must follow. |
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Matches returned | 8 |
+| Words matched | 8, without filler words, at least half of them must be found |
+| One side of one exchange | 1,500 characters |
+| One window | 9,000 characters. The exchange asked for is always included. |
+
+## Tests
+
+```sh
+node --test history/history.test.mjs transcript.test.mjs
+```
+
+The decision behind this design is [006](../docs/decisions/006-the-conversation-is-searched-by-short-titles-and-opened-by-window.md).
