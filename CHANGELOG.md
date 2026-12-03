@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Added
 
 - Goals and loops by plain words. The assistant asks what finished looks like, or for a loop when to stop, only when the owner has not said and it is not plain from the request.
@@ -15,6 +17,7 @@
 ### Changed
 
 - Background work no longer stops after 24 steps. Every 24 steps it texts a short update and carries straight on. When its steps are used, the decision model is asked whether what finished looks like has been met: if so the work ends, and if not it is given more steps. Something the assistant looked into without being asked is still limited to four steps.
+- Background work can now spend more than before. A goal used to end after 24 steps; it now runs until it is judged done, up to 144 steps a day across all goals, and each step is a working session of up to 60 model calls billed to the owner's key. Text the assistant to lower the daily number, or to stop a goal.
 - The code for goals moved into `autonomy/goals`, one job per file. See [the folder's README](autonomy/goals/README.md) and decisions [004](docs/decisions/004-long-work-is-sized-checks-in-and-is-judged-against-done.md) and [005](docs/decisions/005-stuck-work-is-decided-from-a-record-of-what-failed.md).
 
 ### Fixed
