@@ -35,6 +35,7 @@ import { seedSchedules, startLocalTimer } from "./schedules.mjs";
 import { macMessages, ownerRoute } from "./messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
+import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -138,6 +139,7 @@ function readRuntimeConfig(env, argv) {
     filesEnabled: env.EA_FILES !== "0",
     voiceEnabled: env.EA_VOICE !== "0",
     mediaEnabled: env.EA_MEDIA !== "0",
+    presence: env.EA_PRESENCE === "1" ? presenceLevel.full : env.EA_PRESENCE === "read" ? presenceLevel.read : null,
     voiceTranscribes: env.EA_VOICE_TRANSCRIBE !== "0",
     voiceModel: chosenVoiceModel,
     agentsEnabled: env.EA_AGENTS === "1",
@@ -299,7 +301,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       }
     }
     const ownerContext = await loadOwnerContext(mcp, vault);
-    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal });
+    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
@@ -365,6 +367,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       store, assistant, send: messages.send, log, zone, publishSite: cloud?.publish, autonomy, agents,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
       react: config.tapbacksEnabled ? messages.react : undefined,
+      presence: config.presence ? createPresence({ owner, level: config.presence, log }) : undefined,
       transcript, checkpoint: plan => during("compaction", () => writeCheckpoint({ complete, plan })), judge,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: () => startGmailConnection(scraperKey),

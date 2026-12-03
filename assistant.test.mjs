@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAssistant, createWorker, formatDelivery, progressLine } from "./assistant.mjs";
 import { connectScraper, gmailConnectionInventory, isWorkerStateUnavailable, memoryStore, openRouterAccountUsage } from "./integrations.mjs";
-import { assistantText } from "./messages.mjs";
+import { assistantText, tapbackFailureReason } from "./messages.mjs";
 import { maxSettledOwnerRows, nextOccurrence, scheduleTools, startLocalTimer, stateSchema } from "./schedules.mjs";
 import { createTranscript } from "./transcript.mjs";
 import { validateDiscoveredArguments } from "./mcp-arguments.mjs";
@@ -1689,4 +1689,12 @@ test("the Memory size limit fails a commit without trimming owner row receipts",
   assert.equal(modelCalls, 1);
   assert.deepEqual(sent, []);
   assert.deepEqual(await store.load(), seeded);
+});
+
+test("a tapback that fails says why, from what the Messages tool reported", () => {
+  assert.match(tapbackFailureReason({ stderr: "AppleScript failed: execution error: Not authorized to send Apple events to Messages. (-1743)" }), /control Messages\. Check Automation/);
+  assert.match(tapbackFailureReason({ stderr: "System Events got an error: osascript is not allowed assistive access. (-1728)" }), /assistive access\. Check Accessibility/);
+  assert.match(tapbackFailureReason({ killed: true, signal: "SIGTERM" }), /screen is locked or another user is on screen/);
+  assert.equal(tapbackFailureReason({ name: "AbortError" }), "the assistant was stopping");
+  assert.equal(tapbackFailureReason(new Error("exit 1")), "the Messages tool reported an error");
 });

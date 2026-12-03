@@ -1243,6 +1243,27 @@ test("a tapback can be the whole reply, and the assistant chooses it", async () 
   assert.equal(sent.at(-1), "Assistant · That’s great news on Acme.");
 });
 
+test("with presence on, the conversation is opened before any tapback and the typing is cleared before the reply goes out", async () => {
+  const order = [];
+  const assistant = {
+    async say(_state, _situation, fallback) { return fallback; },
+    async reply(_state, _text, hooks) {
+      order.push("thinking");
+      await hooks.react("like");
+      return "Here’s the answer.";
+    },
+  };
+  const presence = {
+    async noticeOwnerText() { await new Promise(resolve => setTimeout(resolve, 15)); order.push("opened and typing"); return true; },
+    async stopTyping() { order.push("typing cleared"); },
+  };
+  const worker = createWorker({ store: stateStore(), assistant, now: () => morning, zone, acknowledgeAfterMs: 10_000, presence,
+    react: async (_chatId, reaction) => { order.push("tapback " + reaction); return true; },
+    send: async () => { order.push("reply sent"); } });
+  await worker.receive(6, "Dig into Acme.", { chatId: 7 });
+  assert.deepEqual(order, ["thinking", "opened and typing", "tapback like", "typing cleared", "reply sent"]);
+});
+
 test("slow work gets a tapback first, words only if it runs long, and a failed tapback falls back to words", async () => {
   const sent = [];
   const taps = [];

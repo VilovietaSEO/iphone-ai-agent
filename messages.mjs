@@ -60,7 +60,18 @@ export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, s
 
 export const tapbacks =["like", "love", "laugh", "emphasis", "question", "dislike"];
 
-export function macMessages(binary, owner, { intakeSignal, effectSignal } = {}) {
+export function tapbackFailureReason(failure) {
+  const reported = `${failure?.stderr ?? ""}\n${failure?.stdout ?? ""}\n${failure?.message ?? ""}`;
+  if (reported.includes("-1743")) return "macOS has not allowed this program to control Messages. Check Automation in Privacy & Security";
+  if (reported.includes("-1728") || /assistive access/i.test(reported)) return "macOS has not allowed this program assistive access. Check Accessibility in Privacy & Security";
+  if (failure?.name === "AbortError") return "the assistant was stopping";
+  if (failure?.killed || failure?.signal || failure?.code === "ETIMEDOUT") {
+    return "the Messages window did not respond in time, which usually means this Mac's screen is locked or another user is on screen";
+  }
+  return "the Messages tool reported an error";
+}
+
+export function macMessages(binary, owner, { intakeSignal, effectSignal, log = () => {} } = {}) {
   if (!imessagePhonePattern.test(owner)) throw new Error("Invalid assistant owner number.");
   const pending = new Set();
 
@@ -113,7 +124,8 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal } = {}) 
       try {
         await runCommand(["react", "--chat-id", String(chatId), "--reaction", reaction, "--json"], 20_000, effectSignal);
         return true;
-      } catch {
+      } catch (tapbackFailure) {
+        log(`A tapback was not sent: ${tapbackFailureReason(tapbackFailure)}.`);
         return false;
       }
     },
