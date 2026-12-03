@@ -72,7 +72,7 @@ function pathProblem(given) {
 
 export function createSites({
   roots, programs = defaultPrograms, execute = promisify(execFile), start = spawn, download = fetch, env = process.env, maxFiles = 400, maxBytes = 100_000_000,
-  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [],
+  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [], tokenRun,
 }) {
   const home = env.HOME || homedir();
   const own = [programFolder, join(home, ".config/aa-personal-assistant"), ...Object.values(roots), workbench, ...protectedFolders];
@@ -601,7 +601,7 @@ export function createSites({
         return { exitCode: done.exitCode, stdout: hide(done.stdout), stderr: hide(done.stderr) };
       };
       const connections = connectionTools({ find, run: readProgram, enabled, tokenRoutes: routes,
-        userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram, readAccounts: accounts });
+        userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram, readAccounts: accounts, tokenRun });
 
       const permission = { name: "site_permission",
         schema: z.strictObject({ provider: service.describe("github, vercel, netlify, or the name of another program that is switched on."),

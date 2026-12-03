@@ -111,7 +111,7 @@ function tools(overrides = {}) {
   };
   const list = connectionTools({ find: async program => (overrides.missing?.includes(program) ? null : "/h/.npm-global/bin/" + program), run, enabled: () => ["gh", "vercel", "netlify"],
     tokenRoutes: ["vercel"], userFolders: ["/h/.npm-global/bin", "/h/.bun/bin"],
-    listFolder: async folder => (folder.endsWith(".bun/bin") ? [] : ["vercel", "wrangler", "aws", "notes.txt"]), isProgram: async (_folder, name) => !name.includes("."), readAccounts: overrides.accounts });
+    listFolder: async folder => (folder.endsWith(".bun/bin") ? [] : ["vercel", "wrangler", "aws", "notes.txt"]), isProgram: async (_folder, name) => !name.includes("."), readAccounts: overrides.accounts, tokenRun: overrides.tokenRun });
   const call = (name, args = {}) => {
     const tool = list.find(item => item.name === name);
     const parsed = tool.schema.safeParse(args);
@@ -188,4 +188,31 @@ test("the overview reads the connected accounts, shows what each can read, and s
   assert.match(unread.connections[0].note, /could not be read/);
   const none = await tools().call("connections_overview");
   assert.equal(none.connections[0].note, undefined);
+});
+
+test("GitHub is read through the saved token when the program is missing or not signed in, and not otherwise", async () => {
+  const repo = { name: "site", owner: { login: "me" }, url: "https://github.com/me/site", description: null, isPrivate: false, updatedAt: "2026-12-01T00:00:00Z" };
+  const viaToken = [];
+  const tokenRun = async (service, args, ms) => { viaToken.push([service, args[0], ms]); return JSON.stringify([repo]); };
+  const signedOut = tools({ run: async () => ({ exitCode: 1, stdout: "", stderr: "" }), tokenRun });
+  const result = await signedOut.call("github_repos_list", { owner: "me", limit: 5 });
+  assert.deepEqual([result.count, result.repos[0].owner, viaToken], [1, "me", [["github", "repo", 60_000]]]);
+  const absent = await tools({ missing: ["gh"], tokenRun }).call("github_repos_list", { owner: "me" });
+  assert.equal(absent.count, 1);
+  viaToken.length = 0;
+  const signedIn = tools({ run: async () => ({ exitCode: 0, stdout: JSON.stringify([repo]), stderr: "" }), tokenRun });
+  assert.equal((await signedIn.call("github_repos_list", { owner: "me" })).count, 1);
+  assert.deepEqual(viaToken, []);
+  const failing = tools({ run: async () => ({ exitCode: 1, stdout: "", stderr: "" }), tokenRun: async () => { throw new Error("no"); } });
+  assert.match((await failing.call("github_repos_list", { owner: "me" })).error, /site_connect/);
+  const vercel = tools({ run: async () => ({ exitCode: 1, stdout: "", stderr: "x" }), tokenRun });
+  await vercel.call("vercel_read", { what: "projects" });
+  assert.deepEqual(viaToken, []);
+});
+
+test("a service the saved token reaches says reading works and the program is only for commands", () => {
+  const viaToken = describeConnection(facts({ service: "github", program: "gh", signedIn: false, tokenRoute: true }));
+  assert.deepEqual(viaToken.routes, ["token"]);
+  assert.match(viaToken.next, /^Reading works through the saved token\. To run commands and deploy as well: Start the sign-in/);
+  assert.match(viaToken.sees[0], /github_repos_list/);
 });

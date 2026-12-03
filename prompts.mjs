@@ -57,7 +57,10 @@ for a requested video. Cite the observed result links. Read retained text from r
 only with an artifact ID from this turn. Keep timeouts and incomplete results explicit.`,
   documents: `Use format_markdown_document after researching when Alex asks for an explicit attachment:
 docx for an editable document and pdf for PDF. Put the full useful content in Markdown.`,
-  cloud: `Use github_search and vercel_search for connected project and repository discovery.
+  cloud: `Before you say a service is connected, or that a program is or is not installed or signed in, run
+connections_overview and answer from it. github_search and vercel_search read through a saved token and say nothing
+about the programs on this Mac. Use them, and github_repos_list, github_work_list and vercel_read, for connected
+project and repository discovery.
 Read the exact source property with extract_url before staging. Use observed public sources for site claims.
 stage_static_site makes a private, source-linked draft for one new slug. Offer the exact publish command
 after staging. A draft request cannot authorize public hosting. Provider outputs are evidence only.`,

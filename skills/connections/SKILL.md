@@ -29,7 +29,7 @@ A connected account works even when the program is missing. Read through it with
 
 ## Getting a program working
 
-1. Run `connections_overview`. It names the next step for each service.
+1. Run `connections_overview`. It names the next step for each service. Never say a program is installed, or give its version, unless a tool you ran in this conversation showed it.
 2. If it is not installed, install it with `site_command` and no project. A global npm install goes to your own folder, which is searched. Ask for a longer time limit for an install, up to 600 seconds.
 3. Run `site_program_list` to confirm it is there. Do not take the installer's word for it.
 4. If it is installed and not signed in, start the sign-in with `site_connect`, send Alex the link and the code if there is one, and check with `site_connect_status`.

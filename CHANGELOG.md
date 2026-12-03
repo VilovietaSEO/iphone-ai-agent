@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-03
+
+### Fixed
+
+- The connections overview is offered from the first round of every conversation, without a skill. It was only reachable through a skill, so a question such as what the assistant could reach, or a request to install a program, was answered from the older search tools and could include a claim about a program that no tool had checked. The guidance for GitHub and Vercel questions now says to run the overview before saying a service is connected or a program is installed or signed in.
+- `github_search` and `vercel_search` say in their descriptions that they read through a saved token and say nothing about the programs on the Mac.
+- `github_repos_list` and `github_work_list` read through the saved token when the GitHub program is missing or not signed in, so the owner's repositories can be read whenever either route works.
+- When a service is readable through the saved token but its program is not ready, the overview says reading works and the program is needed only to run commands and deploy.
+
 ## [0.8.1] - 2026-12-03
 
 ### Fixed
