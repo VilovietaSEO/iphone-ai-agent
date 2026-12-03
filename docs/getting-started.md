@@ -75,6 +75,22 @@ A video is sampled on your Mac, one frame every two seconds, and its sound is tr
 Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
 
 
+## Read receipts, tapbacks and typing dots
+
+Tapbacks are on when `EA_TAPBACK=1`. Set `EA_PRESENCE=1` as well and the assistant opens your conversation in Messages each time you text it. That marks your text as read, puts it on screen so a tapback can find it, and shows the typing dots while it works. `EA_PRESENCE=read` does the first two without the dots.
+
+All of this works by using the Messages window the way a person would, so the Mac has to be set up for it:
+
+- The Mac stays unlocked, on the login the assistant runs under, with Messages open. If the screen is locked, or another user is on screen, nothing can reach the window.
+- Terminal has **Accessibility**, and **Automation** for both Messages and System Events, in System Settings, Privacy & Security.
+- For read receipts, **Send Read Receipts** is turned on in Messages, under Settings, iMessage.
+
+The typing dots are made by typing a full stop into the message box and removing it before the reply is sent. The assistant never presses Return, so the full stop is never sent. If something else takes over the window while it is working, the dots stop early. Do not turn this on for a Mac you also type on.
+
+When a tapback cannot be sent, the log says why.
+
+The steps, and what to do when something does not arrive, are in [Adjusting your assistant](settings.md#reactions-read-receipts-and-typing-dots).
+
 ## What it asks you about
 
 Most of what the assistant does needs no permission, and it should not ask you about things you plainly would not mind. Before it changes something after reading mail or a web page, before anything reaches other people, and in every run nobody is watching, it makes one judgment: would you want a say in this first.

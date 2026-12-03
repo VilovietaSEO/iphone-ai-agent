@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Read receipts and typing dots, with System Integrity Protection left on. With `EA_PRESENCE=1` the assistant opens the owner's conversation in Messages when a text arrives, which marks it read, and types a placeholder into the message box to show the dots while it works, clearing it before the reply. `EA_PRESENCE=read` leaves the dots out. The Mac must stay unlocked on the assistant's login with Messages open.
+- A guide to adjusting the assistant, [docs/settings.md](docs/settings.md): what to change by text, how to change a setting, and the settings grouped by what you want.
+
+### Fixed
+
+- A tapback could fail because the owner's conversation was not the one showing in Messages. With `EA_PRESENCE` on, the conversation is opened before a tapback is sent.
+- When a tapback could not be sent, the log now says why: Automation not allowed, Accessibility not allowed, or the Messages window not responding because the screen is locked or another user is on screen. Before it said only that the tapback did not go through.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
