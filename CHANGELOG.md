@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 
 - Tracked work outranks the summary of old conversation. The assistant is told that where the summary of older conversation disagrees with the system's own list of ongoing work, the list is right. When a summary is written, the decision model checks it against that list; a summary that disagrees is sent back once with the reason, and a second that disagrees falls back to the reduced-detail summary.
