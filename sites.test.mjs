@@ -844,3 +844,17 @@ test("the folders searched include where npm, bun, volta and nvm put programs", 
   for (const place of [".npm-global/bin", ".bun/bin", ".volta/bin", ".local/bin", ".nvm/versions/node/v22.1.0/bin"]) assert.ok(folders.includes(join(home, place)), place);
   assert.ok(folders.includes("/opt/homebrew/bin") && folders.includes("/usr/local/bin"));
 });
+
+test("the connections overview reads the owner's connected accounts through the function the run gives it", async t => {
+  const { sites, state } = await (async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "aa-sites-")));
+    t.after(() => rm(base, { recursive: true, force: true }));
+    const bin = join(base, "bin");
+    await mkdir(bin);
+    return { state: {}, sites: createSites({ roots: { artifact: join(base, "artifacts"), site: join(base, "sites") }, folders: [bin], env: { HOME: base }, execute: async () => ({ stdout: "", stderr: "" }) }) };
+  })();
+  const inventory = { connections: [{ connectionId: "c1", status: "connected", provider: "vercel", providerAccountEmail: "me@example.com", actionsEnabled: true, readTools: ["list_projects"] }], omittedConnections: 0 };
+  const overview = sites.tools({ state, run: "conversation", ask: async () => false, accounts: async () => inventory }).find(tool => tool.name === "connections_overview");
+  const vercel = (await overview.run({})).connections.find(row => row.service === "vercel");
+  assert.deepEqual([vercel.routes, vercel.connectedAccounts[0].reads], [["account"], ["list_projects"]]);
+});

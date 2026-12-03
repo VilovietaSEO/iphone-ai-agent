@@ -14,11 +14,13 @@ What the assistant can see in the services the owner has connected, and how it f
 
 Every one of them reads and changes nothing, runs at once without asking, and works in a goal as well as in a conversation.
 
-## One route, named
+## Three routes, named
 
-A service can be reached two ways: the program on the Mac, signed in as the account the assistant runs as, or a saved token. The overview names which routes are open for each service and what can be seen through each, so the assistant never answers from one route as if it were the other.
+A service can be reached up to three ways: the program on the Mac, signed in as the account the assistant runs as; a saved token; and an account the owner connected, which the assistant reads through the same list as `accounts_list`. The overview names which routes are open for each service and what can be seen through each, so the assistant never answers from one route as if it were another. For a connected account it also shows what that account can read.
 
-The overview also says whose accounts these are. A program the owner installed under their own Mac account is not visible to the assistant.
+A service can be fully readable through a connected account while its program is missing. The overview then says that reading works, and that the program is needed only to run commands and deploy.
+
+The overview also says whose accounts the program route uses. A program the owner installed under their own Mac account is not visible to the assistant.
 
 ## Files
 
@@ -32,6 +34,7 @@ The overview also says whose accounts these are. A program the owner installed u
 | [`build-github-command.mjs`](build-github-command.mjs) | Turns a request into one fixed GitHub reading command, with a limit that cannot be exceeded. |
 | [`parse-github-output.mjs`](parse-github-output.mjs) | Checks GitHub's answer against a schema before anything is used. |
 | [`read-github.mjs`](read-github.mjs) | Runs the GitHub commands and returns rows with a count and whether there may be more. |
+| [`pick-service-accounts.mjs`](pick-service-accounts.mjs) | Picks the owner's connected accounts for one service out of their connections, with what each can read. Reads nothing. |
 | [`pick-program-names.mjs`](pick-program-names.mjs) | Chooses which names found in a folder could be programs that are not switched on. |
 | [`discover-programs.mjs`](discover-programs.mjs) | Looks in the account's own program folders and in Homebrew's list. |
 | [`connection-tools.mjs`](connection-tools.mjs) | The five tools, wired to the files above. |
@@ -42,4 +45,4 @@ The overview also says whose accounts these are. A program the owner installed u
 node --test connections/connections.test.mjs
 ```
 
-The decision behind this is [009](../docs/decisions/009-the-assistant-reads-connected-services-through-fixed-reading-commands.md).
+The decisions behind this are [009](../docs/decisions/009-the-assistant-reads-connected-services-through-fixed-reading-commands.md) and [010](../docs/decisions/010-a-connected-account-is-a-route-of-its-own.md).

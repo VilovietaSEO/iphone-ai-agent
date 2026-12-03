@@ -5,23 +5,51 @@ import { buildVercelRead } from "./build-vercel-read.mjs";
 import { connectionTools } from "./connection-tools.mjs";
 import { describeConnection } from "./describe-connection.mjs";
 import { parseGithubRows } from "./parse-github-output.mjs";
+import { pickServiceAccounts } from "./pick-service-accounts.mjs";
 import { pickProgramNames } from "./pick-program-names.mjs";
 import { readProgramFacts } from "./read-program-facts.mjs";
 
-const facts = (change = {}) => ({ service: "vercel", program: "vercel", switchedOn: true, installed: true, folder: "/home/a/.npm-global/bin", signedIn: true, account: "team-owner", tokenRoute: false, ...change });
+const facts = (change = {}) => ({ service: "vercel", program: "vercel", switchedOn: true, installed: true, folder: "/home/a/.npm-global/bin", signedIn: true, account: "team-owner", tokenRoute: false, accounts: [], accountsRead: true, ...change });
+const connected = (change = {}) => ({ account: "me@example.com", working: true, canAct: true, reads: ["list_projects"], readsMore: false, ...change });
 
-test("a connection says its route, what can be seen through it, and the one next step", () => {
+test("a connection says its open routes, what can be seen through each, and the one next step", () => {
   const ready = describeConnection(facts());
-  assert.deepEqual([ready.route, ready.next, ready.account], ["program", "Nothing to do.", "team-owner"]);
+  assert.deepEqual([ready.routes, ready.next, ready.account], [["program"], "Nothing to do.", "team-owner"]);
   assert.match(ready.sees[0], /vercel_read/);
-  assert.equal(describeConnection(facts({ tokenRoute: true })).route, "both");
+  assert.deepEqual(describeConnection(facts({ tokenRoute: true })).routes, ["program", "token"]);
   const notIn = describeConnection(facts({ signedIn: false }));
-  assert.deepEqual([notIn.route, notIn.sees, notIn.next], ["none", [], "Start the sign-in with site_connect and send the owner the link."]);
-  assert.equal(describeConnection(facts({ signedIn: false, tokenRoute: true })).route, "token");
+  assert.deepEqual([notIn.routes, notIn.sees, notIn.next], [[], [], "Start the sign-in with site_connect and send the owner the link."]);
+  assert.deepEqual(describeConnection(facts({ signedIn: false, tokenRoute: true })).routes, ["token"]);
   assert.match(describeConnection(facts({ installed: false, folder: undefined, signedIn: null })).next, /npm install -g vercel/);
   assert.match(describeConnection(facts({ switchedOn: false, installed: false, folder: undefined, signedIn: null })).next, /site_program_add/);
   assert.match(describeConnection(facts({ service: "github", program: "gh", installed: false, folder: undefined, signedIn: null })).next, /brew install gh/);
   assert.throws(() => describeConnection(facts({ service: "other" })));
+});
+
+test("a connected account is a route of its own, and a program that is missing is a step only for commands and deploys", () => {
+  const viaAccount = describeConnection(facts({ installed: false, folder: undefined, signedIn: null, accounts: [connected()] }));
+  assert.deepEqual(viaAccount.routes, ["account"]);
+  assert.match(viaAccount.sees[0], /accounts_list/);
+  assert.match(viaAccount.next, /^Reading works through the connected account\. To run commands and deploy as well: Install it with npm install -g vercel/);
+  assert.deepEqual(viaAccount.connectedAccounts[0].reads, ["list_projects"]);
+  const everything = describeConnection(facts({ tokenRoute: true, accounts: [connected()] }));
+  assert.deepEqual([everything.routes, everything.next], [["program", "token", "account"], "Nothing to do."]);
+  assert.deepEqual(describeConnection(facts({ accounts: [connected({ working: false, canAct: false })] })).routes, ["program"]);
+  assert.match(describeConnection(facts({ accountsRead: false })).note, /could not be read/);
+});
+
+test("the accounts for a service are picked from the owner's connections, with what can be read, and never more than the limit says", () => {
+  const rows = [
+    { connectionId: "c1", status: "connected", provider: "Vercel", providerAccountEmail: "me@example.com", actionsEnabled: true, readTools: Array.from({ length: 15 }, (_, i) => ({ name: "read_" + i })) },
+    { connectionId: "c2", status: "connected", providerConfigKey: "github", label: "work", actionsEnabled: false, readTools: ["list_repos"] },
+    { connectionId: "c3", status: "error", provider: "vercel-team", reconnectRequired: true },
+    { connectionId: "c4", status: "connected", provider: "slack" },
+  ];
+  const vercel = pickServiceAccounts({ connections: rows }, "vercel");
+  assert.deepEqual(vercel.map(item => [item.account, item.working, item.canAct, item.reads.length, item.readsMore]), [["me@example.com", true, true, 12, true], [undefined, false, false, 0, false]]);
+  assert.deepEqual(pickServiceAccounts({ connections: rows }, "github")[0], { account: "work", working: true, canAct: false, reads: ["list_repos"], readsMore: false });
+  assert.deepEqual(pickServiceAccounts({ connections: rows }, "netlify"), []);
+  assert.deepEqual(pickServiceAccounts(null, "vercel"), []);
 });
 
 test("program facts come from finding the program, reading its sign-in and naming the account, and run nothing for a program that is off", async () => {
@@ -31,7 +59,7 @@ test("program facts come from finding the program, reading its sign-in and namin
     return args[0] === "whoami" ? { exitCode: 0, stdout: "owner-team\n", stderr: "" } : { exitCode: 1, stdout: "", stderr: "" };
   };
   const found = await readProgramFacts({ service: "vercel", find: async () => "/x/bin/vercel", run, enabled: () => ["vercel"], tokenRoutes: ["vercel"] });
-  assert.deepEqual(found, { service: "vercel", program: "vercel", switchedOn: true, installed: true, folder: "/x/bin", signedIn: true, account: "owner-team", tokenRoute: true });
+  assert.deepEqual(found, { service: "vercel", program: "vercel", switchedOn: true, installed: true, folder: "/x/bin", signedIn: true, account: "owner-team", tokenRoute: true, accounts: [], accountsRead: true });
   ran.length = 0;
   const off = await readProgramFacts({ service: "vercel", find: async () => "/x/bin/vercel", run, enabled: () => [], tokenRoutes: [] });
   assert.deepEqual([off.switchedOn, off.installed, off.signedIn, ran], [false, false, null, []]);
@@ -83,7 +111,7 @@ function tools(overrides = {}) {
   };
   const list = connectionTools({ find: async program => (overrides.missing?.includes(program) ? null : "/h/.npm-global/bin/" + program), run, enabled: () => ["gh", "vercel", "netlify"],
     tokenRoutes: ["vercel"], userFolders: ["/h/.npm-global/bin", "/h/.bun/bin"],
-    listFolder: async folder => (folder.endsWith(".bun/bin") ? [] : ["vercel", "wrangler", "aws", "notes.txt"]), isProgram: async (_folder, name) => !name.includes(".") });
+    listFolder: async folder => (folder.endsWith(".bun/bin") ? [] : ["vercel", "wrangler", "aws", "notes.txt"]), isProgram: async (_folder, name) => !name.includes("."), readAccounts: overrides.accounts });
   const call = (name, args = {}) => {
     const tool = list.find(item => item.name === name);
     const parsed = tool.schema.safeParse(args);
@@ -99,14 +127,14 @@ test("the tools are read-only, strict about their arguments, and named for what 
   return Promise.all([call("github_work_list", { kind: "nope" }), call("vercel_read", { what: "env" })]).then(results => assert.deepEqual(results, [{ invalid: true }, { invalid: true }]));
 });
 
-test("the overview shows every service with its route and next step, and says whose accounts these are", async () => {
+test("the overview shows every service with its routes and next step, and says whose accounts these are", async () => {
   const { call } = tools({ missing: ["netlify"], run: async (program, args) => (program === "gh" && args[0] === "auth" ? { exitCode: 1, stdout: "", stderr: "" } : { exitCode: 0, stdout: "acct\n", stderr: "" }) });
   const result = await call("connections_overview");
-  assert.deepEqual(result.connections.map(row => [row.service, row.route, row.installed, row.signedIn]),
-    [["github", "none", true, false], ["vercel", "both", true, true], ["netlify", "none", false, null]]);
+  assert.deepEqual(result.connections.map(row => [row.service, row.routes, row.installed, row.signedIn]),
+    [["github", [], true, false], ["vercel", ["program", "token"], true, true], ["netlify", [], false, null]]);
   assert.match(result.connections[0].next, /site_connect/);
   assert.match(result.connections[2].next, /netlify-cli/);
-  assert.match(result.note, /not visible here/);
+  assert.match(result.note, /not visible there/);
 });
 
 test("repositories come back with their organisations and say when there may be more", async () => {
@@ -147,4 +175,17 @@ test("programs already on the Mac are listed apart from the ones switched on, wi
   assert.deepEqual(result.homebrew, ["awscli", "wget"]);
   const noBrew = await tools({ missing: ["brew"] }).call("site_program_discover");
   assert.equal(noBrew.homebrew, undefined);
+});
+
+test("the overview reads the connected accounts, shows what each can read, and says so when they cannot be read", async () => {
+  const inventory = { connections: [{ connectionId: "c1", status: "connected", provider: "vercel", providerAccountEmail: "me@example.com", actionsEnabled: false, readTools: ["list_projects"] }], omittedConnections: 0 };
+  const seen = await tools({ missing: ["vercel"], accounts: async () => inventory }).call("connections_overview");
+  const vercel = seen.connections.find(row => row.service === "vercel");
+  assert.deepEqual([vercel.routes, vercel.installed, vercel.connectedAccounts[0].reads, vercel.connectedAccounts[0].canAct], [["token", "account"], false, ["list_projects"], false]);
+  assert.match(vercel.next, /^Reading works through the connected account/);
+  assert.equal(seen.connections.find(row => row.service === "github").connectedAccounts.length, 0);
+  const unread = await tools({ accounts: async () => { throw new Error("down"); } }).call("connections_overview");
+  assert.match(unread.connections[0].note, /could not be read/);
+  const none = await tools().call("connections_overview");
+  assert.equal(none.connections[0].note, undefined);
 });
