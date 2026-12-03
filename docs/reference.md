@@ -190,7 +190,7 @@ When each one is offered differs, so the last column says. Needs `EA_AUTONOMY=1`
 | `reply_update` | Close a tracked reply or promise that is settled, snooze its reminder, or change how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. |
 | `self_status` | Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. | Always, in a conversation and in every kind of background work. |
 | `models` | Look up the AI models this assistant can use. | Always, in a conversation and in every kind of background work. |
-| `autonomy_settings` | Read or change how you run yourself when the owner asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text the owner, how many unprompted texts a day, and the waits between them. | In a conversation only, never in background work. |
+| `autonomy_settings` | Read or change how you run yourself when the owner asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text the owner, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. | In a conversation only, never in background work. |
 | `skill_model` | Read or change which model a skill uses, when the owner asks. | In a conversation only, never in background work. |
 | `standing_notes_restore` | Put your standing notes back to how they were at the last nightly snapshot, or the one before, when the owner asks you to undo changes. | In a conversation only, never in background work. |
 | `refresh_standing_context` | Rebuild your standing context from the notes now, for example after the owner edited a note by hand. | In a conversation only, never in background work. |
@@ -376,7 +376,7 @@ When each one is offered differs, so the last column says.
 | `report_scheduled_result` | Finish this scheduled run as quiet, unavailable, or a supported notice. | In scheduled briefings and scheduled watches only, never in a conversation. |
 | `report_upkeep` | Finish the sweep. | In the hourly check only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 | `report_nightly` | Finish the nightly consolidation. | In the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
-| `goal_progress` | Finish this step: continue when more remains, done with the text for the owner, or blocked with the one question only the owner can answer. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `goal_progress` | Finish this step: continue when more remains, with an update for the owner when this step asks for one or the owner should hear something now; done with the text for the owner; or blocked with the one question only the owner can answer. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 
 ## Permission and what asks first
 

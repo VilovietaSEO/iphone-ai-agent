@@ -1,6 +1,7 @@
 import { calendarSchema, trackedCommitmentSchema } from "./ontime.mjs";
 import { z } from "zod";
 import { noteNames } from "./autonomy/standing-note-registry.mjs";
+import { goalSchema } from "./autonomy/goals/goal.mjs";
 import { modelPattern } from "./model-choice.mjs";
 
 const at = z.number().int().nonnegative();
@@ -44,6 +45,8 @@ export const settingsSchema = z.strictObject({
   meetingDebrief: z.boolean().optional().describe("Whether to follow up after each meeting: record what was promised, update the CRM and draft the follow-up."),
   interestFollowUps: z.boolean().optional().describe("Whether to look into something he says he is interested in, once, without being asked."),
   interestsPerDay: z.number().int().min(0).max(5).optional().describe("How many such follow-ups you may start in a day."),
+  goalCheckInEvery: z.number().int().min(4).max(96).optional().describe("How many steps of background work pass between the short updates you text him about it. 24 when he has not said."),
+  goalStepsPerDay: z.number().int().min(4).max(1000).optional().describe("The most steps of background work you may run in one day, across all goals. This is the guard on what long work costs. Raise it when he says to go harder, lower it when he says to slow down."),
   models: modelsSchema.optional(),
   sitePermissions: z.strictObject({
     always: z.array(z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,39}$/)).max(24).optional(),
@@ -62,30 +65,10 @@ export const defaultSettings = {
   sweeps: true, learning: true, dailyTexts: 3, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
   sweepEveryHours: 1, sweepStartHour: 8, sweepEndHour: 17, sweepWeekends: true, deliverFrom: "08:00", deliverUntil: "21:00",
   meetingReminderMinutes: [30, 10], replyReminders: true, meetingPrep: true, meetingDebrief: true,
-  interestFollowUps: true, interestsPerDay: 2,
+  interestFollowUps: true, interestsPerDay: 2, goalCheckInEvery: 24, goalStepsPerDay: 144,
 };
 export const settingsOf = state => ({ ...defaultSettings, ...(state.autonomy?.settings ?? {}) });
 
-export const goalAttachmentSchema = z.strictObject({
-  title: z.string().min(1).max(100),
-  format: z.enum(["pdf", "docx"]),
-  startAt: z.string().min(3).max(120).optional()
-    .describe("Send the work file only from the last place this exact text appears, for example the heading that opens the finished document after your working notes."),
-});
-
-export const goalSchema = z.strictObject({
-  id: z.uuid(), title: text(80), asked: text(600), objective: text(600),
-  status: z.enum(["active", "blocked", "ready", "done", "cancelled"]),
-  notes: text(3000), steps: z.number().int().nonnegative(), failures: z.number().int().nonnegative(),
-  createdAt: at, updatedAt: at,
-  text: text(900).optional(),
-  attach: goalAttachmentSchema.optional(),
-  waiting: z.boolean().optional(),
-  executionOutcome: z.enum(["completed", "needs_input", "exhausted", "failed"]).optional(),
-  deliveryOutcome: z.enum(["pending", "attempted", "accepted", "unknown"]).optional(),
-  skills: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)).max(4).optional(),
-  origin: z.enum(["inferred"]).optional(),
-});
 export const interestSchema = z.strictObject({
   id: z.uuid(), title: text(80), quote: text(400), at,
   status: z.enum(["inferred", "investigated", "adopted", "dismissed"]),
@@ -128,6 +111,7 @@ export const autonomySchema = z.strictObject({
     day: z.iso.date(), edits: z.number().int().nonnegative(), crm: z.number().int().nonnegative(),
   }).optional(),
   upkeep: z.strictObject({ lastSlot: at.optional(), lastSummary: text(300).optional() }).optional(),
+  goalDay: z.strictObject({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), steps: z.number().int().nonnegative() }).optional(),
   nightly: z.strictObject({
     lastDate: z.iso.date().optional(), slot: z.number().int().min(0).max(13).optional(),
     summary: text(400).optional(),

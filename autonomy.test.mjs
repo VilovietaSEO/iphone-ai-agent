@@ -19,6 +19,7 @@ import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
 import { compileEdition } from "./edition.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { buildTail, prefetch, rosterMatches } from "./extra-context.mjs";
+import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { deliveryWindow, eventKey, gateLimits, ownerSpoke, release, settleGateDelivery, submit, takeRollup } from "./gate.mjs";
 import { applyEdit, authorized, lintLine, specs } from "./standing.mjs";
 
@@ -93,7 +94,7 @@ async function started(options = {}) {
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
 }
 
-function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), dataDir, mail = true } = {}) {
+function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
   const seeded = structuredClone(initial);
   const a = seeded.autonomy ??= {};
   a.settings = { sweeps: false, learning: false, meetingReminderMinutes: [], replyReminders: false, meetingPrep: false,
@@ -120,7 +121,7 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
       if (!reply || reply instanceof Error) throw reply ?? new Error("Fixture has no model result.");
       return reply;
     };
-    const autonomy = createAutonomy({ mcp, zone, dataDir, now, complete, judge: async name => name === "fact" ? "fact" : null,
+    const autonomy = createAutonomy({ mcp, zone, dataDir, now, complete, judge,
       log: line => fixture.logs.push(line) });
     await autonomy.start();
     const assistant = createAssistant({ mcp, zone, now, complete, autonomy, statePath: "fixture/autonomy-state" });
@@ -1775,6 +1776,45 @@ test("a scheduled briefing that fails is retried, then Alex is told, and a faile
 
 const quiet = Date.parse("2026-12-01T02:30:00Z");
 
+test("long work tells him early what it cannot do, checks in, and never asks whether to continue", async () => {
+  const start = { title: "Discovery guide", objective: "A guide to how new projects get found, with at least ten sourced tactics.",
+    notes: "Nothing gathered yet. Next: search for how projects get found.", text: "On it. I’ll keep building this and send updates.", checkInEvery: 4 };
+  const cannot = "I can’t publish the page yet because nothing here is signed in to a host. Sign in when you can. I’m carrying on with the research.";
+  const checkIn = "The guide now covers launch-day tactics and three case studies. Next: what keeps a project visible after launch.";
+  const home = await household({ at: quiet, replies: [
+    call("goal_start", start, "g1"),
+    call("goal_progress", { status: "continue", notes: "Hosting is missing. Research started.", update: cannot }, "p1"),
+    call("goal_progress", { status: "continue", notes: "Two sources read." }, "p2"),
+    call("goal_progress", { status: "continue", notes: "Four sources read." }, "p3"),
+    call("goal_progress", { status: "continue", notes: "Six sources read." }, "p4"),
+    call("goal_progress", { status: "continue", notes: "Launch tactics written." }, "p5-without"),
+    call("goal_progress", { status: "continue", notes: "Launch tactics written.", update: checkIn }, "p5"),
+    call("goal_progress", { status: "continue", notes: "Nothing new today.", resumeAfterMinutes: 600 }, "p6"),
+  ] });
+  const { worker, seen, sent, store } = home;
+  await worker.receive(6, "Research how new projects get found and build me a guide with at least ten sourced tactics.");
+  const stepPrompt = number => seen.map(item => String(item.messages[1]?.content)).find(text => text.includes(`This is step ${number} of the 24`));
+  const goal = async () => (await store.load()).state.autonomy.goals[0];
+  assert.equal((await goal()).budget, 24);
+  await worker.tick();
+  await worker.autonomyTick();
+  assert.match(stepPrompt(1), /Before the long work, check that you can hand over the result/);
+  assert.equal((await goal()).update, cannot);
+  for (let step = 2; step <= 4; step++) await worker.autonomyTick();
+  assert.deepEqual(sent.slice(1), ["Assistant · " + cannot], "what it cannot do reaches him after the first step, not at the end");
+  assert.doesNotMatch(stepPrompt(4), /This step is a check-in/);
+  await worker.autonomyTick();
+  assert.match(stepPrompt(5), /This step is a check-in, which comes every 4 steps[\s\S]*do not ask whether to continue/);
+  assert.deepEqual([(await goal()).status, (await goal()).steps, (await goal()).toldAtStep], ["active", 5, 5], "a check-in without an update is sent back for one");
+  const next = await worker.autonomyTick();
+  assert.deepEqual(sent.slice(2), ["Assistant · " + checkIn]);
+  assert.deepEqual([(await goal()).status, (await goal()).steps], ["active", 6], "it dives back in without being asked");
+  assert.equal(next, (await goal()).resumeAt, "and rests until the time it chose");
+  const calls = seen.length;
+  await worker.autonomyTick();
+  assert.equal(seen.length, calls);
+});
+
 test("a goal keeps the work going by itself until it is done, then texts the result", async () => {
   const start = { title: "Sort the inbox senders", objective: "A list of all 201 senders sorted into clients, prospects and subscriptions.",
     notes: "Pulled 201 message IDs. Next: fetch sender and subject for each.", text: "On it. I’ll send the sorted list when it’s done." };
@@ -1797,14 +1837,14 @@ test("a goal keeps the work going by itself until it is done, then texts the res
   await worker.tick();
   assert.equal(typeof await worker.autonomyTick(), "number", "it asks to be run again straight away while a goal is open");
   const stepOne = seen[2].messages;
-  assert.match(stepOne[1].content, /^# Goal in progress: Sort the inbox senders[\s\S]*step 1 of at most 24[\s\S]*## What done looks like\nA list of all 201 senders[\s\S]*## Where you are\nPulled 201 message IDs/);
+  assert.match(stepOne[1].content, /^# Goal in progress: Sort the inbox senders[\s\S]*This is step 1 of the 24 you have for now\.[\s\S]*Before the long work, check that you can hand over the result[\s\S]*## What done looks like\nA list of all 201 senders[\s\S]*## Where you are\nPulled 201 message IDs/);
   assert.ok(seen[2].tools.includes("goal_notes_append") && seen[2].tools.includes("goal_progress") && !seen[2].tools.includes("goal_start"));
   goal = (await store.load()).state.autonomy.goals[0];
   assert.deepEqual([goal.status, goal.steps, goal.notes], ["active", 1, "First 100 sorted. Next: IDs 101 to 201."]);
   assert.equal(sent.length, 1, "nothing is texted between steps");
 
   await worker.autonomyTick();
-  assert.match(seen[5].messages[1].content, /step 2 of at most 24[\s\S]*## Work file\n\d+ characters so far\. It ends:\n\n## Clients\n- Sam Lee, Acme/);
+  assert.match(seen[5].messages[1].content, /This is step 2 of the 24 you have for now\.[\s\S]*## Work file\n\d+ characters so far\. It ends:\n\n## Clients\n- Sam Lee, Acme/);
   await worker.autonomyTick();
   assert.deepEqual(sent.at(-1), ["Assistant · Sorted all 201 senders. 14 clients, 9 prospects, the rest subscriptions.", "Inbox senders"]);
   goal = (await store.load()).state.autonomy.goals[0];
@@ -1861,16 +1901,16 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
     await worker.autonomyTick();
     home.time.now += 60 * minute;
   }
-  assert.match(sent.at(-1), /^Assistant · I couldn’t keep going on “CRM cleanup”\. I kept trying for about ten hours and every step failed\. Here’s where it stands: /);
+  assert.match(sent.at(-1), /^Assistant · I couldn’t keep going on “CRM cleanup”\. I tried 12 times over about \d+ hours and every try failed\. The last time, the step /);
   assert.equal((await store.load()).state.autonomy.goals[0].status, "done");
 
   const state = fresh();
   const chat = autonomy.session({ state, text: "Do three big things.", supported: new Set() });
   const begin = name => run(chat, "goal_start", { title: name, objective: "Finish " + name + " completely.", notes: "Not started.", text: "On it." });
-  for (const name of ["one", "two", "three"]) assert.equal(begin(name).started, true);
-  assert.match(begin("four").error, /Three goals are already running/);
+  for (const name of ["one", "two", "three"]) assert.equal((await begin(name)).started, true);
+  assert.match((await begin("four")).error, /Three goals are already running/);
   assert.equal(run(chat, "goal_update", { id: state.autonomy.goals[0].id, action: "cancel" }).status, "cancelled");
-  assert.equal(begin("four").started, true);
+  assert.equal((await begin("four")).started, true);
   assert.deepEqual(autonomy.status(state).goals.map(item => item.title), ["two", "three", "four"]);
 });
 
@@ -2019,7 +2059,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {
@@ -2039,7 +2079,7 @@ test("a held text is dropped when the conversation since made it moot, and a run
 
   const state = fresh();
   const chat = home.autonomy.session({ state, text: "Only the 2025 clients matter for that list.", supported: new Set() });
-  const goal = run(chat, "goal_start", { title: "Client list", objective: "A list of every client with contact details.", notes: "20 of 80 done.", text: "On it." });
+  const goal = await run(chat, "goal_start", { title: "Client list", objective: "A list of every client with contact details.", notes: "20 of 80 done.", text: "On it." });
   assert.equal(run(chat, "goal_update", { id: goal.id, action: "amend", answer: "Only the 2025 clients matter." }).status, "active");
   assert.match(state.autonomy.goals[0].notes, /20 of 80 done\.\nAlex added, and this overrides anything above it: Only the 2025 clients matter\./);
 });
@@ -3776,10 +3816,319 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     }
   });
 
+  await t.test("a step that owes an update must carry one, and other steps need none", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant });
+    const report = updateRequired => autonomy.session({
+      state: seeded(goal({})), text: "", task: { category: "goal", goal: { id }, journal: [], plan: { updateRequired } }, supported: new Set(),
+    }).report.schema;
+    const going = { status: "continue", notes: "More work remains." };
+    assert.equal(report(true).safeParse(going).success, false);
+    assert.equal(report(true).safeParse({ ...going, update: "Three sections are written. Next: the returns." }).success, true);
+    assert.equal(report(true).safeParse({ status: "done", notes: "Finished.", text: "Inventory reviewed." }).success, true);
+    assert.equal(report(false).safeParse(going).success, true);
+  });
+
+  await t.test("the decision model sizes the work when it starts, and the usual size is used when it gives no answer", async () => {
+    const asked = [];
+    const sized = await started({ at: lifecycleInstant, judge: async (kind, context) => {
+      asked.push([kind, context]);
+      return kind === "work_budget" ? "steps_88" : null;
+    } });
+    const begin = (autonomy, state) => {
+      const start = autonomy.session({ state, text: "Build the five-page site and keep going until it is live.", supported: new Set() }).tools.find(item => item.name === "goal_start");
+      return start.run(start.schema.parse({ title: "Five-page site", objective: "All five pages are live at the preview address.", notes: "Not started.", text: "On it." }));
+    };
+    const state = fresh();
+    assert.equal((await begin(sized.autonomy, state)).started, true);
+    assert.equal(state.autonomy.goals[0].budget, 88);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0][1], /^What Alex asked:\nBuild the five-page site[\s\S]*What done looks like:\nAll five pages are live at the preview address\.[\s\S]*Where the work stands, in the assistant's words:\nNot started\.$/);
+    const unsized = fresh();
+    await begin((await started({ at: lifecycleInstant })).autonomy, unsized);
+    assert.equal(unsized.autonomy.goals[0].budget, 24);
+  });
+
+  await t.test("a loop needs its interval, and waits that long between passes", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant });
+    const state = fresh();
+    const start = autonomy.session({ state, text: "Check the queue every half hour until it is empty.", supported: new Set() }).tools.find(item => item.name === "goal_start");
+    const loop = { title: "Watch the queue", objective: "The queue is empty.", notes: "Not started.", text: "On it.", kind: "loop" };
+    assert.equal(start.schema.safeParse(loop).success, false);
+    await start.run(start.schema.parse({ ...loop, everyMinutes: 30 }));
+    assert.deepEqual([state.autonomy.goals[0].kind, state.autonomy.goals[0].everyMinutes], ["loop", 30]);
+    const home = lifecycleFixture({ initial: seeded(goal({ kind: "loop", everyMinutes: 30 })) });
+    const tasks = [];
+    home.run = (snapshot, task) => {
+      tasks.push(task);
+      return { status: "continue", notes: "Four items still in the queue." };
+    };
+    const running = await home.restart();
+    assert.equal(await running.tick(), lifecycleInstant + 30 * minute);
+    home.at += 29 * minute;
+    await running.tick();
+    assert.equal(tasks.length, 1);
+    home.at += 2 * minute;
+    await running.tick();
+    assert.equal(tasks.length, 2);
+  });
+
+  await t.test("work that reaches its check-in sends the update and carries straight on", async () => {
+    const home = lifecycleFixture({ initial: seeded(goal({ steps: 23, budget: 48 })) });
+    const tasks = [];
+    const update = "Three sections of the review are written. Next: the returns.";
+    home.run = (state, task) => {
+      tasks.push(task);
+      return task.plan.checkIn ? { status: "continue", notes: "Sections one to three written.", update } : { status: "continue", notes: "Returns started." };
+    };
+    const loop = await home.restart();
+    assert.equal(typeof await loop.tick(), "number");
+    let saved = record(await home.read());
+    assert.deepEqual([tasks[0].plan.checkIn, tasks[0].plan.lastOfBudget, tasks[0].plan.updateRequired, tasks[0].plan.end], [true, false, true, 48]);
+    assert.deepEqual([saved.status, saved.steps, saved.update, saved.toldAtStep, saved.executionOutcome], ["active", 24, update, 24, undefined]);
+    assert.deepEqual(home.deliveries, []);
+    await loop.tick();
+    saved = record(await home.read());
+    assert.deepEqual(home.deliveries.map(item => item.text), [update]);
+    assert.deepEqual([saved.status, saved.steps, saved.update, tasks[1].plan.checkIn], ["active", 25, undefined, false]);
+    assert.ok(home.logs.includes(`Goal ${id} step 24: continue, update queued.`));
+  });
+
+  for (const [name, verdicts, expected] of [
+    ["judged not met, it is given more steps and carries on", { done_yet: "not_met", work_budget: "steps_64" }, ["active", 24, 64, undefined]],
+    ["judged met, it finishes with the update it wrote", { done_yet: "met" }, ["ready", undefined, undefined, "completed"]],
+    ["with no answer from the decision model, it carries on at the usual size", {}, ["active", 24, 24, undefined]],
+  ]) {
+    await t.test("when the steps are used: " + name, async () => {
+      const asked = [];
+      const home = lifecycleFixture({ initial: seeded(goal({ steps: 23 })), judge: async (kind, context) => {
+        asked.push([kind, context]);
+        return verdicts[kind] ?? null;
+      } });
+      const tasks = [];
+      const update = "The first four shelves are reviewed and listed. The back room remains.";
+      home.run = (state, task) => {
+        tasks.push(task);
+        return { status: "continue", notes: "Shelves one to four done. Back room next.", update };
+      };
+      const loop = await home.restart();
+      await loop.tick();
+      const saved = record(await home.read());
+      assert.deepEqual([tasks[0].plan.lastOfBudget, tasks[0].plan.updateRequired, tasks[0].plan.checkIn], [true, true, false]);
+      assert.deepEqual([saved.status, saved.budgetFrom, saved.budget, saved.executionOutcome], expected);
+      assert.equal(asked[0][0], "done_yet");
+      assert.match(asked[0][1], /What done looks like:\nCheck each item\n\nWhere the work stands, in the assistant's words:\nShelves one to four done\. Back room next\.$/);
+      assert.deepEqual(asked.map(([kind]) => kind), verdicts.done_yet === "met" ? ["done_yet"] : ["done_yet", "work_budget"]);
+      await loop.tick();
+      assert.deepEqual(home.deliveries.map(item => item.text), [update], "he hears where it stands either way, in the assistant's words");
+      if (saved.status === "active") assert.equal(record(await home.read()).steps, 25, "and it dives back in without being asked");
+    });
+  }
+
+  const failedTries = count => Array.from({ length: count }, (_, index) => ({ at: lifecycleInstant - (count - index) * 60 * minute, step: index, reason: "step_error", detail: "Upstream returned 503" }));
+
+  await t.test("a failed step leaves a record of why", async () => {
+    const home = lifecycleFixture({ initial: seeded(goal({})) });
+    home.run = () => { throw Object.assign(new Error("The host refused the upload"), { name: "TimeoutError" }); };
+    const loop = await home.restart();
+    await loop.tick();
+    const saved = record(await home.read());
+    assert.deepEqual([saved.status, saved.failures, saved.trail], ["active", 1, [{ at: lifecycleInstant, step: 1, reason: "timed_out", detail: "The host refused the upload" }]]);
+    assert.ok(home.logs.includes(`Goal ${id} step 1: failed, timed_out.`));
+    home.run = () => ({ status: "continue", notes: "Recovered." });
+    home.at += 11 * minute;
+    await loop.tick();
+    assert.deepEqual([record(await home.read()).failures, record(await home.read()).trail], [0, undefined]);
+  });
+
+  for (const [choice, check] of [
+    ["stop", saved => assert.deepEqual([saved.status, saved.executionOutcome, saved.text],
+      ["ready", "failed", "I couldn’t keep going on “Review inventory”. I tried 12 times over about 11 hours and every try failed. The last time, the step hit an error (Upstream returned 503)."])],
+    [null, saved => assert.deepEqual([saved.status, saved.executionOutcome], ["ready", "failed"])],
+    ["wait", saved => assert.deepEqual([saved.status, saved.recoveries, saved.failures, saved.resumeAt], ["active", 1, 0, lifecycleInstant + 120 * minute])],
+    ["another_route", saved => {
+      assert.deepEqual([saved.status, saved.recoveries, saved.failures, saved.trail, saved.resumeAt], ["active", 1, 0, undefined, undefined]);
+      assert.match(saved.notes, /^In progress\.\nThe way above kept failing: the step hit an error \(Upstream returned 503\)\. It is closed\. Reach the same result a different way and do not repeat it\.$/);
+    }],
+    ["send_what_exists", saved => assert.deepEqual([saved.status, saved.wrapUp, saved.recoveries], ["active", "send_what_exists", 1])],
+    ["ask_him", saved => assert.deepEqual([saved.status, saved.wrapUp], ["active", "ask_him"])],
+  ]) {
+    await t.test("out of tries, the decision model chooses what happens next: " + choice, async () => {
+      const asked = [];
+      const home = lifecycleFixture({ initial: seeded(goal({ steps: 11, failures: 11, trail: failedTries(11) })), judge: async (kind, context) => {
+        asked.push([kind, context]);
+        return kind === "stuck_work" ? choice : null;
+      } });
+      home.run = () => { throw new Error("Upstream returned 503"); };
+      await (await home.restart()).tick();
+      check(record(await home.read()));
+      assert.equal(asked.at(-1)[0], "stuck_work");
+      assert.match(asked.at(-1)[1], /What failed, oldest first:\n- at step 0: the step hit an error \(Upstream returned 503\)[\s\S]*Tries that failed in a row: 12\. Times it has already recovered and carried on: 0\.$/);
+    });
+  }
+
+  await t.test("after three recoveries it stops, whatever is chosen", async () => {
+    const home = lifecycleFixture({ initial: seeded(goal({ steps: 11, failures: 11, trail: failedTries(11), recoveries: 3 })), judge: async kind => (kind === "stuck_work" ? "wait" : null) });
+    home.run = () => { throw new Error("Upstream returned 503"); };
+    await (await home.restart()).tick();
+    const saved = record(await home.read());
+    assert.deepEqual([saved.status, saved.executionOutcome], ["ready", "failed"]);
+    assert.match(saved.text, /I had already waited and tried another way\.$/);
+  });
+
+  await t.test("the last step hands over what exists, and a last step that fails ends the work", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant });
+    const lastStep = autonomy.session({
+      state: seeded(goal({})), text: "", task: { category: "goal", goal: { id }, journal: [], plan: { mustFinish: true } }, supported: new Set(),
+    }).report.schema;
+    assert.equal(lastStep.safeParse({ status: "continue", notes: "More remains.", update: "Still going." }).success, false);
+    assert.equal(lastStep.safeParse({ status: "done", notes: "Handed over.", text: "Here is what I have." }).success, true);
+    const home = lifecycleFixture({ initial: seeded(goal({ wrapUp: "send_what_exists", recoveries: 1 })) });
+    const tasks = [];
+    home.run = (state, task) => {
+      tasks.push(task);
+      return { status: "done", notes: "Handed over.", text: "Here are the four shelves I finished. The back room is not done because the list would not load." };
+    };
+    await (await home.restart()).tick();
+    assert.deepEqual([tasks[0].plan.mustFinish, tasks[0].plan.wrapUp, tasks[0].plan.updateRequired], [true, "send_what_exists", false]);
+    assert.deepEqual([record(await home.read()).status, record(await home.read()).executionOutcome, record(await home.read()).wrapUp], ["ready", "completed", undefined]);
+    const failing = lifecycleFixture({ initial: seeded(goal({ wrapUp: "ask_him", recoveries: 1 })) });
+    failing.run = () => { throw new Error("Upstream returned 503"); };
+    await (await failing.restart()).tick();
+    assert.deepEqual([record(await failing.read()).status, record(await failing.read()).executionOutcome], ["ready", "failed"]);
+  });
+
+  await t.test("the wording of a last step and of a step woken from a wait", () => {
+    const request = fields => ({ goal: goal(fields), workFile: { characters: 0 }, maxSteps: 24, ...fields.request });
+    const headings = { h1: "# ", h2: "## " };
+    assert.match(describeGoalStep(request({ request: { plan: { step: 3, end: 24, wrapUp: "send_what_exists" } } }), headings), /This is the last step: finish with done\. Hand over what exists/);
+    assert.match(describeGoalStep(request({ request: { plan: { step: 3, end: 24, wrapUp: "ask_him" } } }), headings), /finish with blocked, giving the one question and what failed/);
+    assert.match(describeGoalStep(request({ request: { plan: { step: 3, end: 24 }, waited: { what: "The site audit has finished.", tool: "job_status", verdict: "happened" } } }), headings),
+      /## What you were waiting for\nThe site audit has finished\.\nThe check says it has happened\. Read the result yourself with job_status before you act on it\./);
+  });
+
+  const waiting = fields => ({ what: "The site audit started at noon has finished.", tool: "job_status", arguments: { id: "job-1" }, everyMinutes: 10, tries: 0, ...fields });
+  const jobService = result => {
+    const mcp = fakeVault();
+    const base = mcp.call.bind(mcp);
+    const calls = [];
+    mcp.catalog = [{ name: "job_status", kind: "read" }, { name: "job_cancel", kind: "write" }];
+    mcp.call = async (name, args) => {
+      if (name !== "job_status" && name !== "job_cancel") return base(name, args);
+      calls.push([name, args]);
+      return result();
+    };
+    return { mcp, calls };
+  };
+
+  await t.test("a wait is checked on a timer without a step, and wakes the work when it has happened", async () => {
+    let status = "running";
+    const { mcp, calls } = jobService(() => ({ status }));
+    const asked = [];
+    const home = lifecycleFixture({ initial: seeded(goal({ waitFor: waiting({}), resumeAt: lifecycleInstant })), mcp, judge: async (kind, context) => {
+      asked.push([kind, context]);
+      return kind === "wait_over" ? (status === "running" ? "not_yet" : "happened") : null;
+    } });
+    const tasks = [];
+    home.run = (state, task) => {
+      tasks.push(task);
+      return { status: "continue", notes: "Audit results read." };
+    };
+    const loop = await home.restart();
+    assert.equal(await loop.tick(), lifecycleInstant + 10 * minute);
+    let saved = record(await home.read());
+    assert.deepEqual([tasks.length, saved.steps, saved.waitFor.tries, saved.resumeAt], [0, 0, 1, lifecycleInstant + 10 * minute]);
+    assert.deepEqual(calls, [["job_status", { id: "job-1" }]]);
+    assert.match(asked[0][1], /^What it is waiting for:\nThe site audit started at noon has finished\.\n\nThe latest result of checking:\n\{"status":"running"\}$/);
+    assert.equal((await home.read()).state.autonomy.goalDay, undefined, "a check is not a step");
+    status = "completed";
+    home.at += 10 * minute;
+    await loop.tick();
+    saved = record(await home.read());
+    assert.deepEqual([tasks.length, tasks[0].waited, saved.steps, saved.waitFor], [1, { what: waiting({}).what, tool: "job_status", verdict: "happened" }, 1, undefined]);
+  });
+
+  await t.test("a wait that never ends goes to the same decision as failed tries", async () => {
+    const { mcp } = jobService(() => ({ status: "running" }));
+    const home = lifecycleFixture({ initial: seeded(goal({ waitFor: waiting({ tries: 71 }), resumeAt: lifecycleInstant })), mcp,
+      judge: async kind => ({ wait_over: "not_yet", stuck_work: "ask_him" })[kind] ?? null });
+    let runs = 0;
+    home.run = () => { runs++; return { status: "blocked", notes: "Audit never finished.", text: "The audit has been running for twelve hours. Start it again or leave it?" }; };
+    const loop = await home.restart();
+    await loop.tick();
+    const saved = record(await home.read());
+    assert.deepEqual([runs, saved.status, saved.wrapUp, saved.waitFor, saved.trail.at(-1).reason], [0, "active", "ask_him", undefined, "wait_expired"]);
+    await loop.tick();
+    assert.deepEqual([runs, record(await home.read()).executionOutcome], [1, "needs_input"]);
+  });
+
+  await t.test("a check that is not read-only is never called, and the work looks for itself", async () => {
+    const { mcp, calls } = jobService(() => ({ status: "running" }));
+    const home = lifecycleFixture({ initial: seeded(goal({ waitFor: waiting({ tool: "job_cancel" }), resumeAt: lifecycleInstant })), mcp, judge: async () => "happened" });
+    const tasks = [];
+    home.run = (state, task) => {
+      tasks.push(task);
+      return { status: "continue", notes: "Looked myself." };
+    };
+    await (await home.restart()).tick();
+    assert.deepEqual([calls, tasks[0].waited.verdict], [[], "unknown"]);
+  });
+
+  await t.test("a goal can start later, or start by waiting", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant });
+    const state = fresh();
+    const start = autonomy.session({ state, text: "Run the audit and tell me what it finds.", supported: new Set() }).tools.find(item => item.name === "goal_start");
+    const base = { objective: "The audit findings are sent to him.", notes: "Audit job-1 started.", text: "Audit started. I’ll send what it finds." };
+    await start.run(start.schema.parse({ ...base, title: "Later", startAfterMinutes: 20 }));
+    const { tries, ...request } = waiting({});
+    await start.run(start.schema.parse({ ...base, title: "Waiting", waitFor: request }));
+    const [later, waits] = state.autonomy.goals;
+    assert.deepEqual([later.resumeAt, later.waitFor], [lifecycleInstant + 20 * minute, undefined]);
+    assert.deepEqual([waits.resumeAt, waits.waitFor], [lifecycleInstant + 10 * minute, waiting({})]);
+  });
+
+  await t.test("work rests until the time it chose, then picks up again", async () => {
+    const home = lifecycleFixture({ initial: seeded(goal({})) });
+    let runs = 0;
+    home.run = () => {
+      runs++;
+      return { status: "continue", notes: "Nothing new yet.", resumeAfterMinutes: 90 };
+    };
+    const loop = await home.restart();
+    assert.equal(await loop.tick(), lifecycleInstant + 90 * minute);
+    assert.equal(record(await home.read()).resumeAt, lifecycleInstant + 90 * minute);
+    home.at += 30 * minute;
+    await loop.tick();
+    assert.equal(runs, 1);
+    home.at += 61 * minute;
+    await loop.tick();
+    assert.equal(runs, 2);
+  });
+
+  await t.test("background work stops at the day's ceiling and starts again the next day", async () => {
+    const initial = seeded(goal({}));
+    initial.autonomy.goalDay = { date: "2026-12-01", steps: 143 };
+    const home = lifecycleFixture({ initial });
+    const tasks = [];
+    home.run = (state, task) => {
+      tasks.push(task);
+      return { status: "continue", notes: "More work remains." };
+    };
+    const loop = await home.restart();
+    await loop.tick();
+    assert.deepEqual([tasks.length, tasks[0].plan.lastToday], [1, 144]);
+    assert.equal(await loop.tick(), null);
+    assert.equal(tasks.length, 1);
+    assert.deepEqual((await home.read()).state.autonomy.goalDay, { date: "2026-12-01", steps: 144 });
+    home.at += 24 * 60 * minute;
+    await loop.tick();
+    assert.deepEqual([tasks.length, tasks[1].plan.lastToday], [2, null]);
+    assert.deepEqual((await home.read()).state.autonomy.goalDay, { date: "2026-12-02", steps: 1 });
+  });
+
   for (const [outcome, fields, report] of [
     ["completed", {}, { status: "done", notes: "Finished.", text: "Inventory reviewed." }],
     ["needs_input", {}, { status: "blocked", notes: "One duplicate.", text: "Which item?" }],
-    ["exhausted", { steps: 23 }, { status: "continue", notes: "More work remains." }],
+    ["exhausted", { steps: 3, origin: "inferred" }, { status: "continue", notes: "More work remains." }],
     ["failed", { failures: 11 }, null],
   ]) {
     await t.test(outcome, async () => {

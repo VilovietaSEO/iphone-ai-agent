@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Added
+
+- Goals and loops by plain words. The assistant asks what finished looks like, or for a loop when to stop, only when the owner has not said and it is not plain from the request.
+- A goal is sized before it starts, at 24, 48, 64, 88, 112 or 136 steps, by one question to the decision model.
+- A step can text the owner something they should know straight away while the work carries on, such as a missing sign-in that blocks publishing. The first step checks that the result can be handed over the way it was asked for.
+- A goal can rest until a later time between steps, and a loop waits its interval between passes.
+- Waiting on something slow. A goal can start later, and a goal or a step can wait for something by naming a read-only tool to check on a timer. Each result is judged as happened, not yet or failed; a check uses no steps, and the assistant is woken only when the wait is over.
+- A decision when work is stuck. After 12 failed steps in a row, or a wait that never ends, the decision model is shown the record of what failed and chooses: wait and try later, take another route, send what exists, ask the owner, or stop. A goal recovers at most three times.
+- Two settings the owner changes by text: the steps between updates (24) and the steps of background work a day (144).
+
+### Changed
+
+- Background work no longer stops after 24 steps. Every 24 steps it texts a short update and carries straight on. When its steps are used, the decision model is asked whether what finished looks like has been met: if so the work ends, and if not it is given more steps. Something the assistant looked into without being asked is still limited to four steps.
+- Background work can now spend more than before. A goal used to end after 24 steps; it now runs until it is judged done, up to 144 steps a day across all goals, and each step is a working session of up to 60 model calls billed to the owner's key. Text the assistant to lower the daily number, or to stop a goal.
+- The code for goals moved into `autonomy/goals`, one job per file. See [the folder's README](autonomy/goals/README.md) and decisions [004](docs/decisions/004-long-work-is-sized-checks-in-and-is-judged-against-done.md) and [005](docs/decisions/005-stuck-work-is-decided-from-a-record-of-what-failed.md).
+
+### Fixed
+
+- The text sent when background work ran out of steps was a fixed sentence followed by the assistant's raw working notes. Every update is now written by the assistant for the owner.
+- A failed background step threw away its error and kept only a count. Each failure is now recorded with its reason, the log names it, and the text sent when work stops says how many tries were made, over how long, and what the last failure was.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

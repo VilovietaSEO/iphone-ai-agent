@@ -44,13 +44,38 @@ These need no file and no restart. Say it in your own words.
 | Something it keeps asking about | "Stop asking me about that, I don't care." |
 | What it texts you unprompted | "Stop the morning rundown." or "Only text me between 9 and 6." |
 | A pause on unprompted work | "Stand down until I say." |
+| A goal: long work toward a finished result | "Make it a goal: research how projects get found and build me the guide." |
+| A loop: the same thing over and over until an end | "Loop this: check the queue every half hour until it is empty." |
+| How often it updates you on long work | "Update me on that twice as often." or "Check in on background work every 48 steps." |
+| How hard it works in the background | "Go harder on background work." or "Slow the background work down to 40 steps a day." |
 | A reminder or a recurring check | "Remind me tomorrow at 8:30 to call the client." or "Check for a reply every hour and text me when one arrives." |
 | Which model it uses | "What models can you use?" then "Use that model for site building." |
 | A key for a service | Text it the key. It saves it under a name and never shows it again. |
 
 The first three become standing rules. The assistant keeps your own rules in your words, and only your words change them. [What it asks you about](getting-started.md#what-it-asks-you-about) explains how it decides.
 
-Choosing a model by text, pausing and unprompted work need `EA_AUTONOMY=1`, which the installer sets.
+### Goals and loops
+
+Work that needs more than one reply carries on in the background as a goal. You can ask for one in plain words, and the assistant also starts one by itself when a job turns out to be long.
+
+- **It needs to know what finished looks like.** If you have not said and it is not obvious, it asks you once. For a loop it asks when to stop. It does not ask when you already told it.
+- **It is given a number of steps to work with**, from 24 for a contained job up to 136 for open-ended work.
+- **Every 24 steps it texts you a short update** on what it found or built and where to see it, then dives straight back in. You do not have to answer.
+- **When its steps are used, it is judged against what finished looks like.** If that is met, it wraps up. If not, it is given more steps and carries on.
+
+Two numbers shape this, and you change both by text:
+
+| What | Usual value | What it does |
+| --- | --- | --- |
+| Steps between updates | 24 | How much work passes before it checks in. Set it for one goal or for all of them. |
+| Steps a day | 144 | The most background work it runs in one day, across everything. This is the guard on cost: each step is a working session of up to 60 model calls, billed to your key. When it is reached, the work picks up the next day. |
+
+- **It can wait on something slow without spending steps.** When it starts a job elsewhere that takes a while, it checks on a timer and picks the work back up when the job is finished.
+- **When it keeps failing, it decides what to do next** from the record of what failed: wait and try later, take another route, send you what it has, ask you the one thing only you can unblock, or stop and tell you what was tried.
+
+To stop one, say so: "Stop the guide research." To see what is running: "What are you working on?"
+
+Choosing a model by text, pausing, goals, loops and unprompted work need `EA_AUTONOMY=1`, which the installer sets.
 
 ## Settings by what you want
 
