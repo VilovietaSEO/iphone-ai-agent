@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-03
+
+### Fixed
+
+- A global npm install made by the assistant lands where it can be used. It used to go to the shared global folder, which the account the assistant runs as often cannot write to, so the install failed and the assistant asked for it again. Global installs now go to `~/.npm-global`, which is searched.
+- The site-builder instructions say that a program installed under the owner's own account is not visible to the assistant, so the assistant installs it itself.
+
 ## [0.7.1] - 2026-12-03
 
 ### Added

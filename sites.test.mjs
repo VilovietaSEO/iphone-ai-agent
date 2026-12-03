@@ -298,7 +298,7 @@ test("a reading command and a local command run with no question, in the project
     [join(bin, "vercel"), ["whoami"]], [join(bin, "netlify"), ["deploy", "--help"]]], "the program and each argument stay separate items all the way to the process call");
   const [first, second] = ran.map(item => item.options);
   assert.deepEqual([first.cwd, first.shell, first.timeout, first.maxBuffer, second.timeout], [join(root, "acme-landing"), false, 120_000, 2_000_000, 30_000]);
-  assert.deepEqual(first.env, { HOME: home, PATH: `${bin}:/bin`, CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1", GH_TOKEN: "made-up-github-value" });
+  assert.deepEqual(first.env, { HOME: home, PATH: `${bin}:/bin`, CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1", NPM_CONFIG_PREFIX: join(home, ".npm-global"), GH_TOKEN: "made-up-github-value" });
   for (const args of [{ project: "acme-landing", program: "git", args: ["status"], timeoutSeconds: 5 }, { project: "acme-landing", program: "git", args: "status" },
     { project: "acme-landing", program: "git", args: ["status"], shell: true }]) assert.deepEqual(await call("site_command", args), { invalid: true });
 });

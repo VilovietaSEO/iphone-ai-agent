@@ -84,7 +84,7 @@ export function createSites({
   const { read: readMs = 20_000, settle: settleMs = 1_000, keep: keepMs = 600_000, poll: pollMs = 100 } = waits;
   const carriedTokens = ["GH_TOKEN", "VERCEL_TOKEN", "NETLIFY_AUTH_TOKEN"].filter(name => env[name]);
   const childEnv = () => ({
-    HOME: home, PATH: [...searching(), "/bin"].join(":"), CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1",
+    HOME: home, PATH: [...searching(), "/bin"].join(":"), CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1", NPM_CONFIG_PREFIX: join(home, ".npm-global"),
     ...Object.fromEntries(carriedTokens.map(name => [name, env[name]])),
   });
   const secrets = carriedTokens.map(name => env[name]).filter(value => value.length >= 8);
