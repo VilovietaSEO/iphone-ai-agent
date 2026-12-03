@@ -1,0 +1,26 @@
+{
+  "name": "Field Notes",
+  "title": "A guide to quieter pages",
+  "deck": "Help readers see the structure of a guide and choose where they need more detail.",
+  "themeKey": "field-notes-appearance",
+  "noindex": true,
+  "takeawaysHtml": "<ul><li>Put the important idea first.</li><li>Keep examples and details close to the chapter they explain.</li></ul>",
+  "chapters": [
+    {
+      "id": "reading-path",
+      "title": "The reading path",
+      "summary": "A visible summary and contents list help readers choose a starting point.",
+      "keyNote": "Let the reader jump to the next useful section.",
+      "qualification": "Keep the full chapter available.",
+      "keywords": "outline jump navigation",
+      "bodyHtml": "<p>Give the reader an opening summary, then use clear chapter titles in reading order.</p><nav class=\"related-links\" aria-label=\"Related reading\"><span>Read next</span><a href=\"#supporting-detail\">Supporting detail</a></nav>"
+    },
+    {
+      "id": "supporting-detail",
+      "title": "Supporting detail",
+      "summary": "A short example can stay within reach while the reading path remains clear.",
+      "keyNote": "Keep the example beside the point it illustrates.",
+      "bodyHtml": "<p>Use short paragraphs for the main idea. Keep supporting notes in the chapter.</p><div class=\"editorial-card-grid\"><section class=\"editorial-card\" data-surface=\"sky\"><h3>Launch checklist</h3><p><strong>Put the checklist before the examples</strong> so readers can find what to do.</p><details class=\"editorial-card-details\"><summary>Example placement</summary><p>Keep source notes beside the part of the checklist they explain.</p></details></section><section class=\"editorial-card\" data-surface=\"mint\"><h3>Source notes</h3><p>Use a nearby note for the evidence and qualifications that back up a step.</p></section></div>"
+    }
+  ]
+}

@@ -8,7 +8,8 @@ The supplied workflows and dock screenshot informed the guide. These notes prese
 | News Web Dev | Keep an article layout coherent across widths. Let the TOC stick independently of the lead image. Use exclusive FAQ rows only when the design calls for that behavior. Its Next.js and Tailwind implementation stays with its own templates. |
 | News Writer | Build the TOC from the same final semantic heading inventory and inspect the composed page. A visual should answer a reader question, and source-backed wording should survive presentation changes. |
 | Page Build | Plan with real content, make phone layout deliberate, keep one primary action visually dominant and test actual open states in WebKit as well as Chromium. Test whether exclusive accordion rows shift the tapped target. |
-| Page Portal | Use short reader questions and answer previews, keep the complete answer in HTML and reveal depth on demand. Let long labels or important visuals use the full row. |
+| MCP Scraper Editorial Reading Room | Use a typographic masthead and title, source-led deck, single dominant reading column, ruled contents, and previous/next reading. |
+| Page Portal | Use its compact opening, visible short version, chapter previews, layered depth and full reading path. Preserve the guide’s descriptive headings and reading order. |
 | Site Ask | Borrow the bottom mobile search field, submit action and adjacent shortcut from the supplied visual reference. The guide dock opens real section links and the shortcut opens Contents. |
 | LLMS and Robots | Adapt lowercased keyword matching and weighted title/summary overlap to guide headings and excerpts. Local editorial aliases cover readers’ terms. |
 

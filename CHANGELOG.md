@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+### Changed
+
+- Vanilla Page Design teaches editorial reading flow, preview-led accordions, and meaningful links between related sections of a finished guide.
+- Vanilla Page Design includes color and elevation styles for comparable editorial cards, with a visible preview and optional detail.
+- Vanilla Page Design includes runnable Reading Room, Blog Article, and Chapter Portal templates that share a single manuscript packet.
+- Vanilla Page Design now offers three editorial templates with chapter summaries, key notes, semantic emphasis and restrained color roles.
+- The floating guide search bar and its results panel are centered across phone, tablet and desktop widths.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added
