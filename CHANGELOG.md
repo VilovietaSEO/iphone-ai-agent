@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+### Added
+
+- `page_preview_check`. It opens a built page in a real browser on the Mac at phone and desktop widths, in light and dark, measures side scrolling, broken pictures, small tap targets, failed requests and page errors, looks at the screenshots, and compares the page with the design that was asked for. It reads the page and changes nothing, and it is offered from the first round with no skill.
+
+### Changed
+
+- The standing context and the plain prompt now say that a page is not done until it has been looked at: after every deploy the assistant runs the check with the design the owner asked for, fixes what it finds and checks again, even when asked to skip it, and says which views were checked and what could not be.
+- The site-builder, html, nextjs and vanilla-page-design skills use `page_preview_check`. They used to say to take a screenshot with `extract_url` and look at it with `view_image`, which gave the assistant no picture it could look at: the screenshot comes back inside the result, not as an address.
+- The Vanilla Page Design skill reads a finished guide or article as a responsive reading page: a contents rail, local keyword search with jump links, and carousels with shareable images. It moved to `skills/vanilla-page-design`.
+
+### Changed
+
+- Vanilla Page Design is a standalone skill and now focuses on presenting finished guides, with a documented mobile search dock, desktop contents rail, and shareable image carousels. The example keeps section jump links available on unmatched searches and restores focus from the mobile contents sheet.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added

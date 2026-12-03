@@ -59,6 +59,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `skill-maker` | How you write, change, suggest or review one of your own skills so the job gets done the same way next time with nobody explaining it again. |
 | `thorbit` | How to use Thorbit, a website growth service, from this assistant: connect a Thorbit key, read what Thorbit has done and learned for the owner's site, read and answer Reviews comments and Inbox requests, explain the service, send the payment link, and fill in kickoff answers by text. |
 | `translate-technical-nuance` | Find an overlooked product rule, system boundary, data-model distinction, governance constraint, or workflow invariant and translate it into accurate, memorable positioning. |
+| `vanilla-page-design` | Present a finished guide or article as a polished, responsive HTML/CSS/vanilla JavaScript reading experience. |
 
 ### Skills in the computers group
 
@@ -83,11 +84,10 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `nextjs` | Implement a selected page change in a real Next.js repository and prove the requested behaviour on a deployed preview. |
 | `research-system-architecture-diagram` | Research and fact-check a software system architecture, then create an evidence-labeled diagram and deliver it as a page the owner can open. |
 | `systems-design` | Design, audit, diagnose or optimize software architecture and execution across applications, shared backends and services. |
-| `vanilla-page-design` | Design polished light and dark mode pages in plain HTML, CSS and vanilla JavaScript. |
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 121 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 122 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -276,6 +276,16 @@ When each one is offered differs, so the last column says.
 | `credential_save` | Save an API key, token or password the owner gave you, under a name, so you and your tools can use it from now on. | In a conversation only, never in background work. |
 | `credential_list` | List the names of the saved keys and passwords, with when each was saved and its note. | Always, in a conversation and in every kind of background work. |
 | `credential_remove` | Forget one saved key or password by name. | In a conversation only, never in background work. |
+
+### Checking a page it built
+
+Opens a built page in a real browser on the Mac at phone and desktop widths, in light and dark, measures it, looks at it and compares it with the design that was asked for. It runs after every deploy of a page.
+
+Offered always, in a conversation and in every kind of background work. Removed by `EA_SITES=0`.
+
+| Tool | What it does |
+| --- | --- |
+| `page_preview_check` | Open a built page in a real browser at phone width (390) and desktop width (1440), in light and dark, measure it, look at it and compare it with the design that was asked for. |
 
 ### Sites, artifacts, commands and sign-in
 

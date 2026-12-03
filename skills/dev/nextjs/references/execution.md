@@ -11,7 +11,7 @@
 ## Proof
 Actual changed files/revision, meaningful repo checks and requested rendered behavior; deployment only within the authority the owner actually gave.
 
-The rendered behavior is proved on the deployed preview: open each changed URL with `extract_url`, take a screenshot at a phone width and at a desktop width, and look at each one with `view_image`. Read the page text that came back as well, because a screenshot does not show a missing title, description or heading order. A state you could not reach this way, such as one behind a sign-in or a click, is reported as not checked.
+The rendered behavior is proved on the deployed preview: run `page_preview_check` on each changed URL with the design that was asked for. It opens the page in a real browser at a phone width and a desktop width, in light and dark, measures it and looks at it. Read the page text with `extract_url` as well, because a screenshot does not show a missing title, description or heading order. A state you could not reach this way, such as one behind a sign-in or a click, is reported as not checked.
 
 ## Tool route
 Use the repo's declared scripts and installed package manager/runtime; do not invent universal Next.js commands or versions.
