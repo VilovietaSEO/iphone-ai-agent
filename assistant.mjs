@@ -492,7 +492,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       change(state);
       runRequest?.journal?.push(change);
     };
-    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []),
+    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting, accounts: hasInventory() ? readAccountSummary : undefined }) : []),
       ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : [])];
     const fileTool = agents?.enabled ? agents.sendSetupFile : null;
     for (const tool of local) outside.add(tool.name);

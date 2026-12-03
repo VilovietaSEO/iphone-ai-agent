@@ -4,6 +4,7 @@ import { githubWorkKinds } from "./build-github-command.mjs";
 import { vercelReadKinds } from "./build-vercel-read.mjs";
 import { describeConnection } from "./describe-connection.mjs";
 import { discoverPrograms } from "./discover-programs.mjs";
+import { pickServiceAccounts } from "./pick-service-accounts.mjs";
 import { readGithubRepos, readGithubWork } from "./read-github.mjs";
 import { readProgramFacts } from "./read-program-facts.mjs";
 import { readVercel } from "./read-vercel.mjs";
@@ -13,13 +14,17 @@ const safely = run => async args => {
   try { return await run(args); } catch { return failed; }
 };
 
-export function connectionTools({ find, run, enabled, tokenRoutes, userFolders, listFolder, isProgram }) {
+export function connectionTools({ find, run, enabled, tokenRoutes, userFolders, listFolder, isProgram, readAccounts }) {
   return [
     { name: "connections_overview", schema: z.strictObject({}),
-      description: "Show what is connected for Alex: GitHub, Vercel and Netlify, each with whether its program is installed and signed in, which account, and what you can see through it. Use it first whenever he asks what you can see or reach, before you say a service is or is not connected, and whenever a program seems to be missing.",
+      description: "Show what is connected for Alex: GitHub, Vercel and Netlify, each with its open routes (the program on this Mac, a saved token, a connected account), whether the program is installed and signed in, which account, what you can see through each route, and the one next step. Use it first whenever he asks what you can see or reach, before you say a service is or is not connected, and whenever a program seems to be missing.",
       run: safely(async () => {
+        const inventory = readAccounts ? await readAccounts().catch(() => null) : null;
         const rows = [];
-        for (const service of Object.values(connectionService)) rows.push(describeConnection(await readProgramFacts({ service, find, run, enabled, tokenRoutes })));
+        for (const service of Object.values(connectionService)) {
+          const accounts = inventory ? pickServiceAccounts(inventory, service) : [];
+          rows.push(describeConnection(await readProgramFacts({ service, find, run, enabled, tokenRoutes, accounts, accountsRead: Boolean(inventory) || !readAccounts })));
+        }
         return { connections: rows, note: accountNote };
       }) },
     { name: "github_repos_list", schema: z.strictObject({

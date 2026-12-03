@@ -221,7 +221,7 @@ export function createSites({
       await put(place.file, data);
       return { saved: given, bytes: data.length };
     })(),
-    tools({ state, run, ask, mutate = change => change(state) }) {
+    tools({ state, run, ask, mutate = change => change(state), accounts }) {
       const talking = run === "conversation";
       const settings = () => state.autonomy?.settings ?? {};
       const keep = change => mutate(target => {
@@ -601,7 +601,7 @@ export function createSites({
         return { exitCode: done.exitCode, stdout: hide(done.stdout), stderr: hide(done.stderr) };
       };
       const connections = connectionTools({ find, run: readProgram, enabled, tokenRoutes: routes,
-        userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram });
+        userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram, readAccounts: accounts });
 
       const permission = { name: "site_permission",
         schema: z.strictObject({ provider: service.describe("github, vercel, netlify, or the name of another program that is switched on."),

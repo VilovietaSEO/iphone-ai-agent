@@ -17,34 +17,40 @@ const seenThroughToken = {
   vercel: "project names, with how many there are (vercel_search)",
 };
 
-function routeOf(usable, tokenRoute) {
-  if (usable && tokenRoute) return connectionRoute.both;
-  if (usable) return connectionRoute.program;
-  return tokenRoute ? connectionRoute.token : connectionRoute.none;
-}
+const seenThroughAccount = "what the connected account allows: accounts_list with the service name lists what can be read and done, and read_service_connection and export_connected_service_data read it";
 
-function nextStep(facts) {
-  if (!facts.switchedOn) return `Switch the program on with site_program_add, then check again.`;
+function programStep(facts) {
+  if (!facts.switchedOn) return "Switch the program on with site_program_add, then check again.";
   if (!facts.installed) return installLine[facts.service];
   if (facts.signedIn === false) return "Start the sign-in with site_connect and send the owner the link.";
-  return "Nothing to do.";
+  return null;
+}
+
+function nextStep(facts, routes) {
+  const step = programStep(facts);
+  if (!step) return "Nothing to do.";
+  return routes.includes(connectionRoute.account) ? `Reading works through the connected account. To run commands and deploy as well: ${step}` : step;
 }
 
 export function describeConnection(given) {
   const facts = programFactsSchema.parse(given);
   const usable = facts.installed && facts.signedIn === true;
+  const working = facts.accounts.some(account => account.working);
+  const routes = [
+    ...(usable ? [connectionRoute.program] : []),
+    ...(facts.tokenRoute && seenThroughToken[facts.service] ? [connectionRoute.token] : []),
+    ...(working ? [connectionRoute.account] : []),
+  ];
   const sees = [
     ...(usable ? [seenThroughProgram[facts.service]] : []),
-    ...(facts.tokenRoute && seenThroughToken[facts.service] ? [seenThroughToken[facts.service]] : []),
+    ...(routes.includes(connectionRoute.token) ? [seenThroughToken[facts.service]] : []),
+    ...(working ? [seenThroughAccount] : []),
   ];
   return connectionSchema.parse({
-    service: facts.service,
-    route: routeOf(usable, facts.tokenRoute),
-    installed: facts.installed,
-    signedIn: facts.signedIn,
+    service: facts.service, routes, installed: facts.installed, signedIn: facts.signedIn,
     ...(facts.account ? { account: facts.account } : {}),
     ...(facts.folder ? { folder: facts.folder } : {}),
-    sees,
-    next: nextStep(facts),
+    connectedAccounts: facts.accounts, sees, next: nextStep(facts, routes),
+    ...(!facts.accountsRead ? { note: "The list of connected accounts could not be read, so that route is not shown." } : {}),
   });
 }

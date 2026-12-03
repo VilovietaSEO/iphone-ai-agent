@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+
+### Fixed
+
+- The connections overview shows an account the owner connected as a route of its own. It used to know only the program on the Mac and a saved token, so it could show a service as not connected while the assistant was already reading it through a connected account. A connection now lists its open routes, and for a connected account it shows whether the account is working, whether the assistant may act in it, and what it can read.
+- When a program is missing but a connected account works, the next step says that reading works and that the program is needed only to run commands and deploy.
+- When the list of connected accounts cannot be read, the overview says so instead of leaving the route out.
+
 ## [0.8.0] - 2026-12-03
 
 ### Added
