@@ -8,6 +8,8 @@ tools: [site_project_list, site_file_read, site_file_list, site_file_write, site
 
 In this assistant the page is one of your artifact or site projects. Find it with `site_project_list`, read and change its files with the site file tools, and run `git` and `gh` through `site_command` inside that project. There is no shell, no local server and no browser you drive. Proof of behaviour is a deployed preview, opened with `extract_url` and looked at with `view_image` at a phone width and a desktop width.
 
+For a plain HTML page with a light and dark theme, accordions or expandable cards, load `vanilla-page-design` for the design and interaction patterns.
+
 ## Purpose
 Implement a semantic responsive HTML/CSS/JS page outcome on an existing page, verified on the real rendered page.
 

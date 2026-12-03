@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>A field guide to quieter pages</title>
+  <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="page.css">
+  <script src="page.js" defer></script>
+  <script src="reader.js" defer></script>
+</head>
+<body>
+  <header class="masthead wrap">
+    <a class="brand" href="./">Field Notes</a>
+    <div class="theme" data-theme-control hidden>
+      <label for="appearance">Appearance</label>
+      <span class="theme__picker">
+        <select id="appearance" data-theme-choice>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </span>
+    </div>
+  </header>
+  <div class="wrap reading-layout">
+    <main id="guide">
+      <section class="hero" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">A field guide to quieter pages.</h1>
+          <p class="lede">Give readers an answer at a glance, then let them choose how far to explore.</p>
+          <a class="primary" href="#patterns">Explore the patterns <span aria-hidden="true">↓</span></a>
+        </div>
+        <figure class="palette">
+          <div class="palette__surface">
+            <div class="palette__accent"><span class="palette__swatch" aria-hidden="true"></span><span>Accent</span></div>
+            <span>Surface</span>
+          </div>
+          <figcaption>Page ground</figcaption>
+        </figure>
+      </section>
+
+      <section class="patterns" id="patterns" aria-labelledby="patterns-title">
+        <div class="intro">
+          <h2 id="patterns-title" data-guide-heading data-keywords="accordion disclosure expandable reveal" tabindex="-1">Depth on demand.</h2>
+          <p>Each question gives you a starting point. Open it for the reasoning and an example.</p>
+        </div>
+        <div class="cards">
+          <details id="summary-card" class="card">
+            <summary>
+              <span class="card__title">What should a closed card show?</span>
+              <span class="preview">Give away the first useful sentence.</span>
+            </summary>
+            <div class="answer">
+              <p>Make the preview answer the question directly. The expanded view can add an example or the conditions that change the answer.</p>
+              <p id="closed-card-example" tabindex="-1">For example, “System follows your device” is useful before the reader opens an explanation of saved preferences.</p>
+            </div>
+          </details>
+          <details id="inline-expansion" class="card">
+            <summary>
+              <span class="card__title">Where should detail open?</span>
+              <span class="preview">Keep short answers in the reading flow.</span>
+            </summary>
+            <div class="answer">
+              <p>Reveal the answer directly under its preview. The reader keeps their place, and the next question stays within reach.</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="faq" aria-labelledby="faq-title">
+        <div class="intro">
+          <h2 id="faq-title" data-guide-heading data-keywords="dark mode light mode theme toggle persistence color colour" tabindex="-1">Appearance FAQ.</h2>
+          <p>Open two answers to compare them, or jump to the <a href="#closed-card-example">closed-card example</a>.</p>
+        </div>
+        <div class="faq__rows">
+          <details>
+            <summary>What does System do?</summary>
+            <div class="answer"><p>System uses your device’s current appearance and follows changes while the page is open.</p></div>
+          </details>
+          <details>
+            <summary>Will my choice be remembered?</summary>
+            <div class="answer"><p>Light or Dark is saved in this browser when storage is available. Choosing System clears that saved choice.</p></div>
+          </details>
+          <details>
+            <summary>Can I read this with JavaScript off?</summary>
+            <div class="answer"><p>Yes. The page follows your device appearance, and the cards and questions open using native HTML.</p></div>
+          </details>
+        </div>
+      </section>
+      <section class="images" aria-labelledby="images-title">
+        <div class="intro">
+          <h2 id="images-title" data-guide-heading data-keywords="gallery carousel pictures screenshots share" tabindex="-1">Two palettes, one layout.</h2>
+          <p>Compare the two treatments of the same color diagram. Swipe through the images or open either image on its own.</p>
+        </div>
+        <div class="gallery" data-gallery>
+          <div class="gallery__controls" data-gallery-controls hidden>
+            <button type="button" data-gallery-previous>Previous image</button>
+            <button type="button" data-gallery-next>Next image</button>
+          </div>
+          <ul class="gallery__track" aria-label="Palette images" tabindex="0">
+            <li id="light-palette">
+              <img src="light-palette.png" width="460" height="401" loading="lazy" alt="Light palette diagram with an ivory page ground, paper surface, and olive accent.">
+              <div class="gallery__actions">
+                <a href="light-palette.png">Open light palette</a>
+                  <a href="#light-palette">Link to light palette</a>
+                <button type="button" data-share hidden>Share light palette</button>
+              </div>
+            </li>
+            <li id="dark-palette">
+              <img src="dark-palette.png" width="460" height="401" loading="lazy" alt="Dark palette diagram with a deep green ground, lighter green surface, and lime accent.">
+              <div class="gallery__actions">
+                <a href="dark-palette.png">Open dark palette</a>
+                  <a href="#dark-palette">Link to dark palette</a>
+                <button type="button" data-share hidden>Share dark palette</button>
+              </div>
+            </li>
+          </ul>
+          <p role="status" data-share-status></p>
+        </div>
+      </section>
+    </main>
+    <aside class="reading-rail" data-reading-tools hidden>
+      <nav aria-label="On this page">
+        <p class="reading-rail__title">On this page</p>
+        <ol data-toc></ol>
+      </nav>
+    </aside>
+  </div>
+  <footer class="wrap foot">Field Notes <a href="#page-title">Back to top ↑</a></footer>
+  <div class="reading-dock" data-reading-tools hidden>
+    <section class="search-results" id="search-results" aria-labelledby="results-title" hidden>
+      <div class="panel-head">
+        <h2 id="results-title" tabindex="-1">Search results</h2>
+        <button type="button" data-close-results>Close results</button>
+      </div>
+      <p data-search-status></p>
+      <ol data-results></ol>
+    </section>
+    <div class="reading-dock__row">
+      <form role="search" class="guide-search">
+        <label class="visually-hidden" for="guide-query">Search this guide</label>
+        <input id="guide-query" name="q" type="search" placeholder="Search this guide" autocomplete="off" maxlength="256">
+        <button type="submit" aria-label="Find sections">→</button>
+      </form>
+      <button class="contents-button" type="button" aria-haspopup="dialog">Contents</button>
+    </div>
+  </div>
+  <dialog class="contents-sheet" aria-labelledby="contents-title">
+    <div class="panel-head">
+      <h2 id="contents-title">On this page</h2>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <nav aria-label="On this page"><ol data-toc></ol></nav>
+  </dialog>
+</body>
+</html>

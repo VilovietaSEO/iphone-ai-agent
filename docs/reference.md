@@ -31,7 +31,7 @@ The names in the last column are there so you can find the details further down.
 
 ## Skills
 
-A skill is a written way of doing one kind of job, and the assistant has 32 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
+A skill is a written way of doing one kind of job, and the assistant has 33 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
 
 Each line below is the first sentence of what the assistant itself reads about the skill, so “you” in this section means the assistant and “the owner” means you.
 
@@ -83,6 +83,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `nextjs` | Implement a selected page change in a real Next.js repository and prove the requested behaviour on a deployed preview. |
 | `research-system-architecture-diagram` | Research and fact-check a software system architecture, then create an evidence-labeled diagram and deliver it as a page the owner can open. |
 | `systems-design` | Design, audit, diagnose or optimize software architecture and execution across applications, shared backends and services. |
+| `vanilla-page-design` | Design polished light and dark mode pages in plain HTML, CSS and vanilla JavaScript. |
 
 ## Tools the assistant has
 

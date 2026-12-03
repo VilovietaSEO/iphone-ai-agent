@@ -8,6 +8,8 @@ tools: [site_project_create, site_project_list, site_file_write, site_file_edit,
 
 Site Builder is how you make a real website and ship it. You write every file yourself, you put it on a host, and you look at what you made before you call it done.
 
+For a plain HTML page with a light and dark theme, accordions or expandable cards, load `vanilla-page-design` for the design and interaction patterns.
+
 ## Purpose
 
 Turn a request for a page or a site into a working address the owner can open, built to a standard they would be proud to share.
