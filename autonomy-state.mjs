@@ -1,6 +1,7 @@
 import { calendarSchema, trackedCommitmentSchema } from "./ontime.mjs";
 import { z } from "zod";
 import { noteNames } from "./autonomy/standing-note-registry.mjs";
+import { goalSchema } from "./autonomy/goals/goal.mjs";
 import { modelPattern } from "./model-choice.mjs";
 
 const at = z.number().int().nonnegative();
@@ -66,26 +67,6 @@ export const defaultSettings = {
 };
 export const settingsOf = state => ({ ...defaultSettings, ...(state.autonomy?.settings ?? {}) });
 
-export const goalAttachmentSchema = z.strictObject({
-  title: z.string().min(1).max(100),
-  format: z.enum(["pdf", "docx"]),
-  startAt: z.string().min(3).max(120).optional()
-    .describe("Send the work file only from the last place this exact text appears, for example the heading that opens the finished document after your working notes."),
-});
-
-export const goalSchema = z.strictObject({
-  id: z.uuid(), title: text(80), asked: text(600), objective: text(600),
-  status: z.enum(["active", "blocked", "ready", "done", "cancelled"]),
-  notes: text(3000), steps: z.number().int().nonnegative(), failures: z.number().int().nonnegative(),
-  createdAt: at, updatedAt: at,
-  text: text(900).optional(),
-  attach: goalAttachmentSchema.optional(),
-  waiting: z.boolean().optional(),
-  executionOutcome: z.enum(["completed", "needs_input", "exhausted", "failed"]).optional(),
-  deliveryOutcome: z.enum(["pending", "attempted", "accepted", "unknown"]).optional(),
-  skills: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)).max(4).optional(),
-  origin: z.enum(["inferred"]).optional(),
-});
 export const interestSchema = z.strictObject({
   id: z.uuid(), title: text(80), quote: text(400), at,
   status: z.enum(["inferred", "investigated", "adopted", "dismissed"]),

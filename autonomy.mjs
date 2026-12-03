@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { appendFile, mkdir, open, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
-import { draftOutcomes, draftRecord, autonomyOf, goalAttachmentSchema, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
+import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
+import { goalReady, goalStatus, openGoals } from "./autonomy/goals/goal.mjs";
+import { goalStepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
+import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
+import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
+import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
 import { compileStandingPrompt } from "./autonomy/standing-prompt.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "./extra-context.mjs";
@@ -133,31 +135,6 @@ const statusRequest = z.strictObject({
     .describe("overview: cadence, next and last runs, today's budget, and goal results and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
 });
 const nightlyReport = z.strictObject({ summary: z.string().trim().min(1).max(400) });
-const goalStart = z.strictObject({
-  title: z.string().trim().min(1).max(80).describe("A short name for the work."),
-  objective: z.string().trim().min(10).max(600).describe("What done looks like, concretely enough to check."),
-  notes: z.string().trim().min(1).max(3000).describe("Exactly where the work stands now: what is finished, what is left, and anything needed to pick it up."),
-  text: z.string().trim().min(1).max(300).describe("What to tell Alex right now, in one short text. Do not ask whether to continue."),
-});
-const goalProgress = z.strictObject({
-  status: z.enum(["continue", "done", "blocked"]),
-  notes: z.string().trim().min(1).max(3000).describe("Exactly where the work stands after this step."),
-  text: z.string().trim().min(1).max(900).optional().describe("For done: the text Alex gets with the result. For blocked: the one question only he can answer."),
-  attachWorkFile: z.preprocess(value => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    const attachment = { ...value };
-    if (typeof attachment.title === "string") attachment.title = attachment.title.trim();
-    if (typeof attachment.startAt === "string") attachment.startAt = attachment.startAt.trim();
-    return attachment;
-  }, goalAttachmentSchema).optional()
-    .describe("For done, when the work file is the deliverable: send it as a document with this title."),
-}).refine(value => value.status === "continue" || value.text, "Done and blocked need a text for Alex.");
-const goalReady = goal => goal.status === "ready" && (goal.deliveryOutcome === undefined || goal.deliveryOutcome === "pending");
-function queueGoalResult(goal, executionOutcome, text, attach) {
-  Object.assign(goal, { status: "ready", executionOutcome, deliveryOutcome: "pending", text });
-  if (attach) goal.attach = attach;
-  else delete goal.attach;
-}
 const learned = z.strictObject({
   items: z.array(z.strictObject({
     note: z.enum(["user", "memory", "preferences"]), action: z.enum(["add", "replace"]),
@@ -244,54 +221,9 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
   const contents = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.content]));
   const stored = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.stored ?? note.content]));
   const available = name => mcp.has?.(name) ?? true;
-  const workFile = id => join(dataDir, "goals", `${id}.md`);
-  const work = {
-    read: async id => (dataDir ? await readFile(workFile(id), "utf8").catch(() => "") : ""),
-    async attachment(id, { title, format, startAt }) {
-      if (!dataDir) return;
-      // The work-file writer caps UTF-16 characters and appends a two-character separator.
-      const sourceCharacters = selfLimits.goalFileBytes + 2;
-      const sourceBytes = sourceCharacters * 3;
-      let file;
-      try {
-        file = await open(workFile(id), constants.O_RDONLY | constants.O_NONBLOCK);
-        const info = await file.stat();
-        if (!info.isFile() || info.size === 0 || info.size > sourceBytes) return;
-        const buffer = Buffer.alloc(info.size + 1);
-        let bytes = 0;
-        while (bytes < buffer.length) {
-          const { bytesRead } = await file.read(buffer, bytes, buffer.length - bytes, bytes);
-          if (!bytesRead) break;
-          bytes += bytesRead;
-        }
-        if (bytes !== info.size) return;
-        const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, bytes));
-        if (source.length > sourceCharacters) return;
-        if (startAt !== undefined && !startAt.trim()) return;
-        const from = startAt === undefined ? 0 : source.lastIndexOf(startAt);
-        if (from < 0) return;
-        const markdown = source.slice(from);
-        if (markdown.length > selfLimits.goalDocumentCharacters || !markdown.trim()) return;
-        return { title, format, markdown };
-      } catch {
-        return;
-      } finally {
-        await file?.close().catch(() => {});
-      }
-    },
-    async append(id, text) {
-      if (!dataDir) return { error: "No work file is available. Keep what you need in your notes." };
-      const existing = await work.read(id);
-      if (existing.length + text.length > selfLimits.goalFileBytes) return { error: "The work file is full. Finish with what you have." };
-      await mkdir(join(dataDir, "goals"), { recursive: true, mode: 0o700 });
-      await appendFile(workFile(id), text.trimEnd() + "\n\n", { mode: 0o600 });
-      return { saved: true, workFileCharacters: existing.length + text.length + 2 };
-    },
-  };
+  const work = createGoalWorkFile({ dataDir, limits: selfLimits });
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
-  const stepsFor = goal => (goal.origin === "inferred" ? selfLimits.inferredGoalSteps : selfLimits.goalSteps);
-  const openGoals = state => (state.autonomy?.goals ?? []).filter(goal => goal.status === "active" || goal.status === "blocked" || goal.status === "ready");
 
   async function rebuild() {
     const loaded = await standing.loadAll(seeds);
@@ -412,7 +344,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
             changeWith: "reply_update for one item; autonomy_settings: replyReminders for all" },
           { what: "Calendar read", runs: "every ten minutes", last: when(a.calendar?.syncedAt), changeWith: "fixed" },
           { what: "Work in the background", runs: "continuously while a goal is open",
-            next: (a.goals ?? []).filter(goal => ["active", "blocked"].includes(goal.status)).map(goal => `${goal.title}, ${goal.status}, id ${goal.id}`), changeWith: "goal_update" },
+            next: (a.goals ?? []).filter(goal => goal.status === goalStatus.active || goal.status === goalStatus.blocked).map(goal => `${goal.title}, ${goal.status}, id ${goal.id}`), changeWith: "goal_update" },
         ],
         schedules: scheduledTasks.map(item => ({ id: item.id, title: item.title, category: item.category, frequency: item.frequency,
           madeBy: item.origin === "self" ? "you" : "Alex", enabled: item.enabled, next: item.enabled ? when(item.nextAt) : null,
@@ -630,19 +562,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     } });
 
     const goalTools = actor === "owner" ? [
-      { name: "goal_start", schema: goalStart,
-        description: "Keep working on something after this reply, on your own, until it is done. Use it whenever the work needs more steps than one reply allows, instead of asking Alex whether to continue. It ends this reply with your text and the work carries on in the background.",
-        run: ({ title, objective, notes: where, text: reply }) => {
-          if (goalsOf(state).filter(goal => goal.status === "active").length >= selfLimits.activeGoals) {
-            return { error: "Three goals are already running. Finish or cancel one first, and tell Alex." };
-          }
-          const at = now();
-          const using = inUse().slice(0, 4);
-          const goal = { id: randomUUID(), title, asked: text.replace(/\s+/g, " ").slice(0, 600), objective, status: "active", notes: where,
-            steps: 0, failures: 0, createdAt: at, updatedAt: at, ...(using.length ? { skills: using } : {}) };
-          mutate(target => { autonomyOf(target).goals = [...goalsOf(target).filter(item => item.id !== goal.id), structuredClone(goal)].slice(-8); });
-          return { started: true, id: goal.id, final: reply };
-        } },
+      startGoalTool({ state, mutate, text, now, inUse, limits: selfLimits }),
       { name: "interest_update", schema: z.strictObject({ id: z.uuid(), action: z.enum(["drop", "keep"]) }),
         description: "Change something you noted Alex is interested in. Drop it when he says he is not interested or to stop looking into it; it will not be raised again. Keep it when he says he does want you to stay on it. The IDs are in self_status.",
         run: ({ id, action }) => {
@@ -653,47 +573,13 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
             const entry = autonomyOf(target).interests?.find(found => found.id === id);
             if (!entry) return;
             Object.assign(entry, { status: action === "drop" ? "dismissed" : "adopted", movedAt: at });
-            const goal = action === "drop" ? goalsOf(target).find(found => found.id === entry.goalId && found.status === "active") : null;
+            const goal = action === "drop" ? goalsOf(target).find(found => found.id === entry.goalId && found.status === goalStatus.active) : null;
             if (goal) Object.assign(goal, { status: "cancelled", updatedAt: at });
           });
           return { id, title: item.title, now: action === "drop" ? "dropped" : "kept" };
         } },
-      { name: "goal_update", schema: z.strictObject({ id: z.uuid(), action: z.enum(["cancel", "resume", "amend"]),
-        answer: z.string().trim().min(1).max(1000).optional().describe("For resume: what Alex said that unblocks it. For amend: what he added or changed about the work.") }),
-        description: "Cancel a goal Alex no longer wants, resume a blocked one with his answer, or amend a running one when he adds to or changes what he wants from it. The goal reads the amendment at its next step.",
-        run: ({ id, action, answer }) => {
-          const goal = goalsOf(state).find(item => item.id === id && ["active", "blocked"].includes(item.status));
-          if (!goal) return { error: "That goal is not running." };
-          const at = now();
-          if (action === "cancel") steps.get(id)?.abort();
-          mutate(target => {
-            const goal = goalsOf(target).find(entry => entry.id === id);
-            if (!goal) return;
-            goal.updatedAt = at;
-            if (action === "cancel") goal.status = "cancelled";
-            else if (action === "amend") goal.notes = `${goal.notes}\nAlex added, and this overrides anything above it: ${answer ?? ""}`.slice(-3000);
-            else {
-              Object.assign(goal, { status: "active", failures: 0, notes: `${goal.notes}\nAlex answered: ${answer ?? "go ahead"}`.slice(-3000) });
-              delete goal.waiting;
-              delete goal.executionOutcome;
-              delete goal.deliveryOutcome;
-              delete goal.text;
-              delete goal.attach;
-            }
-          });
-          return { id, status: action === "cancel" ? "cancelled" : action === "amend" ? goal.status : "active" };
-        } },
-    ] : actor === "goal" ? [
-      { name: "goal_notes_append", schema: z.strictObject({ text: z.string().trim().min(1).max(12_000) }),
-        description: "Add results to this goal's work file so they survive between steps. Write finished material here as you produce it.",
-        run: ({ text: addition }) => work.append(task.goal.id, addition) },
-      { name: "goal_notes_read", schema: z.strictObject({ offset: z.number().int().min(0).max(selfLimits.goalFileBytes).optional() }),
-        description: "Read this goal's work file, 8,000 characters at a time from an offset.",
-        run: async ({ offset = 0 }) => {
-          const all = await work.read(task.goal.id);
-          return { characters: all.length, offset, text: all.slice(offset, offset + 8000), nextOffset: offset + 8000 < all.length ? offset + 8000 : null };
-        } },
-    ] : [];
+      updateGoalTool({ state, mutate, now, steps }),
+    ] : actor === "goal" ? workFileTools(work, task.goal.id, selfLimits) : [];
     const tools = [
       ...goalTools,
       ...(actor === "scheduled" ? [] : [
@@ -999,7 +885,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     const report = actor === "upkeep" ? { name: "report_upkeep", schema: upkeepReport,
       description: "Finish the sweep. Choose quiet, or propose one text with evidence IDs from this run." }
       : actor === "nightly" ? { name: "report_nightly", schema: nightlyReport, description: "Finish the nightly consolidation." }
-        : actor === "goal" ? { name: "goal_progress", schema: goalProgress,
+        : actor === "goal" ? { name: "goal_progress", schema: goalStepReportSchema,
           description: "Finish this step: continue when more remains, done with the text for Alex, or blocked with the one question only he can answer." }
           : null;
 
@@ -1066,7 +952,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
       now, zone, log, mcp, judge, vault, complete,
       contents, edit, rebuild, standing, stored, work, steps,
       minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
-      goalReady, queueGoalResult, interestObjective, stepsFor, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
+      interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });
   }
 

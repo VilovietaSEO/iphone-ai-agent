@@ -15,20 +15,23 @@ import { during } from "../ledger.mjs";
 import { openTodos } from "../todos.mjs";
 import { recentTalk } from "../jev.mjs";
 import { wallTime } from "../schedules.mjs";
+import { createGoalDelivery } from "./goals/deliver-goal-results.mjs";
+import { goalOrigin, goalReady, goalStatus, runningGoals } from "./goals/goal.mjs";
+import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
   now, zone, log, mcp, judge, vault, complete,
   contents, edit, rebuild, standing, stored, work, steps,
   minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
-  goalReady, queueGoalResult, interestObjective, stepsFor, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
+  interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
 }) {
   let cached;
   let busy = false;
   let learnRetryAt = 0;
-  const goalAttachmentRetryAt = new Map();
-  const goalDeliveryDue = (goal, at) => goalReady(goal) && at >= (goalAttachmentRetryAt.get(goal.id) ?? 0);
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
+  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, log, now, limits: selfLimits });
+  const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;
   let reminding = false;
@@ -212,7 +215,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     if (!vault || at - listNote.at < 2 * minute) return;
     const a = cached.autonomy ?? {};
     const parts = { replies: (a.replies ?? []).filter(item => !item.doneAt || item.doneAt >= at - 7 * day), todos: openTodos(cached),
-      goals: (a.goals ?? []).filter(goal => ["active", "blocked"].includes(goal.status)).map(({ title, status }) => ({ title, status })),
+      goals: (a.goals ?? []).filter(goal => goal.status === goalStatus.active || goal.status === goalStatus.blocked).map(({ title, status }) => ({ title, status })),
       meetings: (calendar?.events ?? []).filter(event => event.meeting && event.end > at) };
     const print = JSON.stringify([parts.replies.map(item => [item.id, item.level, item.draft, item.doneAt, item.due]), parts.todos.map(item => [item.title, item.due, item.note]),
       parts.goals, parts.meetings.map(event => event.key)]);
@@ -483,7 +486,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         if (!item || item.status === "dismissed") continue;
         Object.assign(item, { status: motion.kind === "followed_up" ? "adopted" : "dismissed", movedAt: at });
         if (motion.kind !== "not_interested") continue;
-        const goal = a.goals.find(entry => entry.id === item.goalId && entry.status === "active");
+        const goal = a.goals.find(entry => entry.id === item.goalId && entry.status === goalStatus.active);
         if (goal) Object.assign(goal, { status: "cancelled", updatedAt: at });
       }
       if (!settings.interestFollowUps || a.paused) return;
@@ -491,9 +494,9 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         const same = entry => norm(entry.title) === norm(found.title) || norm(entry.quote) === norm(found.quote);
         const today = a.interests.filter(entry => entry.goalId && localDay(entry.at, zone) === localDay(at, zone)).length;
         if (a.interests.some(same) || today >= settings.interestsPerDay || a.interests.length >= 24 ||
-            a.goals.filter(goal => goal.status === "active").length >= selfLimits.activeGoals) continue;
-        const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: "active",
-          notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: "inferred" };
+            a.goals.filter(goal => goal.status === goalStatus.active).length >= selfLimits.activeGoals) continue;
+        const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: goalStatus.active,
+          notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: goalOrigin.inferred };
         a.goals = [...a.goals, goal].slice(-8);
         a.interests.push({ id: randomUUID(), title: found.title, quote: found.quote, at, status: "inferred", goalId: goal.id });
         started++;
@@ -567,113 +570,6 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     log(`Nightly consolidation ${date}: standing context rebuilt.`);
   }
 
-  const goalRetryAt = new Map();
-  const goalWaiting = (goal, at) => (goalRetryAt.get(goal.id) ?? 0) > at;
-
-  async function goalStep(id) {
-    const { state } = await store.load();
-    const goal = state.autonomy?.goals?.find(item => item.id === id && item.status === "active");
-    if (!goal) return;
-    const file = await work.read(id);
-    const controller = new AbortController();
-    steps.set(id, controller);
-    const task = { category: "goal", title: goal.title, instruction: goal.objective, goal, workFile: { characters: file.length, tail: file.slice(-5000) },
-      maxSteps: stepsFor(goal), nextAt: now(), lastRunAt: goal.updatedAt, rounds: 60, timeoutMs: 1_200_000, journal: [], signal: controller.signal,
-      skills: goal.skills ?? [] };
-    const result = await assistant.run(structuredClone(state), task).catch(() => null).finally(() => steps.delete(id));
-    if (controller.signal.aborted) {
-      log(`Goal ${id} step stopped.`);
-      return;
-    }
-    const at = now();
-    if (result?.status) goalRetryAt.delete(id);
-    else goalRetryAt.set(id, at + (goal.failures < 2 ? 10 : 60) * minute);
-    const advance = latest => {
-      const goal = latest.autonomy?.goals?.find(entry => entry.id === id);
-      if (!goal || goal.status !== "active") return;
-      goal.steps++;
-      goal.updatedAt = at;
-      if (!result?.status) {
-        goal.failures++;
-        if (goal.failures >= selfLimits.goalFailures) {
-          queueGoalResult(goal, "failed", `I couldn’t keep going on “${goal.title}”. I kept trying for about ten hours and every step failed. Here’s where it stands: ${goal.notes.slice(0, 500)}`);
-          return;
-        }
-      } else {
-        goal.failures = 0;
-        goal.notes = result.notes;
-        if (result.status === "blocked") {
-          goal.notes = `${result.notes}\nWaiting on Alex: ${result.text}`.slice(-3000);
-          queueGoalResult(goal, "needs_input", result.text);
-          return;
-        }
-        if (result.status === "done") {
-          queueGoalResult(goal, "completed", result.text, result.attachWorkFile);
-          return;
-        }
-      }
-      if (goal.steps >= stepsFor(goal)) {
-        queueGoalResult(goal, "exhausted", goal.origin === "inferred"
-          ? `You mentioned “${goal.title}”, so I started looking into it. I didn’t get it finished in the time I allow myself. Where it stands: ${goal.notes.slice(0, 500)}`
-          : `I’ve used all ${selfLimits.goalSteps} steps on “${goal.title}” and it isn’t finished. Where it stands: ${goal.notes.slice(0, 500)}`);
-      }
-    };
-    await settle(task.journal, latest => {
-      advance(latest);
-      const goal = latest.autonomy?.goals?.find(entry => entry.id === id);
-      const interest = latest.autonomy?.interests?.find(entry => entry.goalId === id && entry.status === "inferred");
-      if (interest && goal?.status === "ready") Object.assign(interest, { status: "investigated", movedAt: at });
-    });
-    log(`Goal ${id} step: ${result?.status ?? "failed"}.`);
-  }
-
-  async function deliverGoals() {
-    const context = gate();
-    const local = new Date(wallTime(context.now, zone));
-    const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
-    const open = context.window.start < context.window.end ? minutes >= context.window.start && minutes < context.window.end
-      : minutes >= context.window.start || minutes < context.window.end;
-    if (!open) return;
-    await serial(async () => {
-      const { state, revision } = await store.load();
-      if (state.autonomy?.paused) return;
-      const ready = (state.autonomy?.goals ?? []).filter(goalReady);
-      for (const id of goalAttachmentRetryAt.keys()) {
-        if (!ready.some(goal => goal.id === id)) goalAttachmentRetryAt.delete(id);
-      }
-      const goalDelivery = new Map();
-      const at = now();
-      for (const goal of ready) {
-        if (!goalDeliveryDue(goal, at)) continue;
-        const attachment = goal.attach ? await work.attachment(goal.id, goal.attach) : undefined;
-        if (goal.attach && !attachment) {
-          goalAttachmentRetryAt.set(goal.id, now() + selfLimits.goalDeliveryRetryMs);
-          log("Goal delivery deferred because the requested attachment is unavailable.");
-          continue;
-        }
-        goalAttachmentRetryAt.delete(goal.id);
-        goalDelivery.set(goal.id, attachment);
-        const waiting = goal.executionOutcome === "needs_input" || goal.waiting === true;
-        Object.assign(goal, { status: waiting ? "blocked" : "done", deliveryOutcome: "attempted", updatedAt: at });
-        delete goal.waiting;
-      }
-      if (!goalDelivery.size) return;
-      const claimed = await saveCached(state, revision);
-      const settled = structuredClone(claimed.state);
-      const confirmed = (settled.autonomy?.goals ?? []).filter(goal => goalDelivery.has(goal.id) && goal.deliveryOutcome === "attempted");
-      if (confirmed.length !== goalDelivery.size) log("Goal delivery claim missing from saved state.");
-      if (!confirmed.length) return;
-      for (const goal of confirmed) {
-        goal.deliveryOutcome = await dispatchText("Goal result", goal.text, goalDelivery.get(goal.id));
-        if (goal.deliveryOutcome === "accepted") {
-          delete goal.text;
-          delete goal.attach;
-        }
-      }
-      await saveDeliverySettlement(settled, claimed.revision, "Goal result");
-    });
-  }
-
   function learnDue(state, at) {
     const since = state.autonomy?.learnedThrough ?? 0;
     const pending = state.history.filter(pair => (pair.at ?? 0) > since);
@@ -721,11 +617,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
             log("Learning pass deferred.");
           });
         }
-        if (cached.autonomy?.goals?.some(goal => goalDeliveryDue(goal, at))) await deliverGoals().catch(() => log("A finished goal could not be delivered."));
+        if (cached.autonomy?.goals?.some(goal => goalResults.due(goal, at))) await goalResults.deliver().catch(() => log("A finished goal could not be delivered."));
         const night = nightlyDue(cached, at);
         const due = sweepSlot(at, zone, settingsOf(cached));
         const sweepDue = due !== null && at >= due + selfLimits.upkeepDelayMs && attempted.upkeep !== due && (a.upkeep?.lastSlot ?? -1) < due;
-        const running = cached.autonomy?.goals?.filter(goal => goal.status === "active" && !goalWaiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
+        const running = runningGoals(cached).filter(goal => !goalSteps.waiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
         if (night && attempted.nightly !== night) {
           attempted.nightly = night;
           await nightly(night).catch(() => log("Nightly consolidation did not finish."));
@@ -737,11 +633,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         } else if (settingsOf(cached).meetingDebrief && debriefDue(calendar?.events ?? [], at)) {
           await focused("debrief", debriefDue(calendar.events, at)).catch(() => log("Meeting follow-up did not finish."));
         } else if (running) {
-          await goalStep(running.id).catch(() => log("A goal step did not finish."));
+          await goalSteps.runStep(running.id).catch(() => log("A goal step did not finish."));
         }
-        const active = cached.autonomy?.goals?.filter(goal => goal.status === "active") ?? [];
-        if (active.some(goal => !goalWaiting(goal, now()))) return now() + 500;
-        if (active.length) return Math.min(...active.map(goal => goalRetryAt.get(goal.id)));
+        const active = runningGoals(cached);
+        if (active.some(goal => !goalSteps.waiting(goal, now()))) return now() + 500;
+        if (active.length) return Math.min(...active.map(goalSteps.retryAt));
         if (cached.autonomy?.goals?.some(goalReady)) return now() + selfLimits.goalDeliveryRetryMs;
       } finally {
         busy = false;

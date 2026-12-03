@@ -1,5 +1,7 @@
 import { levelMeaning, openReplies } from "./ontime.mjs";
 import { draftRecord, autonomyOf, liveInterests, settingsOf } from "./autonomy-state.mjs";
+import { describeGoalStep, describeOpenGoal } from "./autonomy/goals/describe-goal-step.mjs";
+import { openGoals } from "./autonomy/goals/goal.mjs";
 import { localDay } from "./gate.mjs";
 import { specs } from "./standing.mjs";
 import { openTodos } from "./todos.mjs";
@@ -82,24 +84,7 @@ export function runHeader(runRequest, state) {
       `Last sweep: ${state.autonomy?.upkeep?.lastSummary ?? "none recorded."}`,
     ].join("\n\n");
   }
-  if (runRequest.category === "goal") {
-    const goal = runRequest.goal;
-    return [
-      `${h1}Goal in progress: ${goal.title}`,
-      goal.origin === "inferred"
-        ? `This is a private background goal step. Alex did not ask for this. You noticed he was interested and you are looking into it once, on your own. This is step ${goal.steps + 1} of at most ${runRequest.maxSteps}, so keep it short.`
-        : `This is a private background goal step. You are carrying on, by yourself, with work he asked for. This is step ${goal.steps + 1} of at most ${runRequest.maxSteps}.`,
-      `${h2}${goal.origin === "inferred" ? "What he said" : "What he asked"}\n${goal.asked}`,
-      `${h2}What done looks like\n${goal.objective}`,
-      `${h2}Where you are\n${goal.notes}`,
-      `${h2}Work file\n${runRequest.workFile.characters ? `${runRequest.workFile.characters} characters so far. It ends:\n\n${runRequest.workFile.tail}` : "Empty so far."}`,
-      [
-        "Do the next chunk of the work now, as much as this step allows. Do not redo what your notes say is finished.",
-        "Save finished material with goal_notes_append as you go, so nothing is lost between steps.",
-        "Finish this step with goal_progress. Choose continue while work remains and say exactly where you are. Choose done when the objective is met, with the text Alex gets; set attachWorkFile when the work file is the thing he asked for. Choose blocked only when he alone can unblock it, and give the one question.",
-      ].map((line, index) => `${index + 1}. ${line}`).join("\n"),
-    ].join("\n\n");
-  }
+  if (runRequest.category === "goal") return describeGoalStep(runRequest, { h1, h2 });
   if (runRequest.category === "nightly") {
     return [
       `${h1}Nightly consolidation`,
@@ -143,8 +128,7 @@ export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, rec
     block("Your autonomy settings", [describeSettings(settings, a.paused === true)]),
     block("Changed since your standing context was built", a.changes.filter(item => item.at >= builtAt).map(describeChange)),
     state.proactivePreference ? block("Alex's saved one-line preference", [state.proactivePreference]) : null,
-    block("Goals you are working on in the background", (a.goals ?? []).filter(goal => ["active", "blocked", "ready"].includes(goal.status)).map(goal =>
-      `${goal.title} · ${goal.status === "active" ? `in progress, step ${goal.steps}` : goal.status === "blocked" ? "waiting on Alex" : "finished, result about to be sent"} · ${goal.notes.replace(/\s+/g, " ").slice(0, 200)} · id ${goal.id}`)),
+    block("Goals you are working on in the background", openGoals(state).map(describeOpenGoal)),
     block(`Open TODOs (${todos.length})`, todos.slice(0, 10).map(item =>
       [item.title, item.due && `due ${item.due}`, item.note?.slice(0, 130), `id ${item.id}`].filter(Boolean).join(" · "))),
     block("Things he said he is interested in", liveInterests(a, now).filter(item => item.status !== "dismissed").slice(0, 8).map(item =>
