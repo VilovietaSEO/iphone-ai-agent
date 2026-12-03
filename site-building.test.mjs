@@ -91,7 +91,7 @@ test("with the site-builder skill loaded the assistant builds a site, asks befor
   await worker.receive(6, "Build a landing page for Acme's spring sale and get a preview up.");
   assert.deepEqual(siteTools(seen[0]), [], "no site tool is offered until a skill that names them is in use");
   assert.deepEqual(siteTools(seen[1]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete",
-    "site_file_fetch", "site_file_copy", "site_command", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_permission"]);
+    "site_file_fetch", "site_file_copy", "site_command", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_program_discover", "site_permission"]);
   assert.deepEqual(lastResult(seen[2]), { created: "acme-landing", purpose: "site", kind: "static" });
   assert.deepEqual(lastResult(seen[3]), { saved: "index.html", bytes: page.length });
   assert.equal(await readFile(join(base, "sites", "acme-landing", "index.html"), "utf8"), page);
@@ -130,7 +130,7 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
   await worker.tick();
   await worker.autonomyTick();
   assert.deepEqual(siteTools(seen[2]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete",
-    "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list"], "a goal has the building tools and none that sign in, add a program or record permission");
+    "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list", "site_program_discover"], "a goal has the building tools and none that sign in, add a program or record permission");
   assert.deepEqual(lastResult(seen[5]), { service: "vercel", signedIn: true, account: "acme-team-owner" });
   assert.deepEqual(lastResult(seen[6]), { needsPermission: { provider: "vercel", project: "bakers-guild", question: question("bakers-guild") } });
   assert.deepEqual(deploys(), [], "nothing was deployed");

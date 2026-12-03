@@ -62,9 +62,16 @@ try {
     console.log(JSON.stringify({ slug: team.slug, plan }));
   } else if (operation === "projects") {
     failure = [3, "Vercel project listing failed."];
-    const { projects } = await decode(await api("/v9/projects", { teamId, limit: 20, ...(subject ? { search: subject } : {}) }));
-    if (!Array.isArray(projects)) throw new Error();
-    console.log(JSON.stringify({ projects: projects.map(projectSummary) }));
+    const found = [];
+    let until;
+    for (let page = 0; page < 3; page++) {
+      const { projects, pagination } = await decode(await api("/v9/projects", { teamId, limit: 100, ...(subject ? { search: subject } : {}), ...(until ? { until } : {}) }));
+      if (!Array.isArray(projects)) throw new Error();
+      found.push(...projects.map(projectSummary));
+      until = isObject(pagination) && Number.isFinite(pagination.next) ? pagination.next : undefined;
+      if (until === undefined) break;
+    }
+    console.log(JSON.stringify({ projects: found, more: until !== undefined }));
   } else {
     if (plan !== "hobby") process.exit(2);
     failure = [3, "Vercel publish input could not be read."];

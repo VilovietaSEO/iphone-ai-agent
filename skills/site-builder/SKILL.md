@@ -1,7 +1,7 @@
 ---
 name: site-builder
 description: "Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. Use for 'build me a site', 'make a landing page', 'make me a dashboard I can share', 'turn this into a page', 'put this online', 'deploy it to Vercel', 'make a Next.js app for', 'push it to GitHub', 'update the page you built'. For charts use data-viz, and for a dashboard or report load dashboard-reporting-design as well."
-tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status]
+tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, connections_overview, vercel_read, github_repos_list, github_work_list, site_program_discover, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status]
 ---
 
 # Site Builder

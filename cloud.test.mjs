@@ -100,9 +100,10 @@ test("leaves existing repositories and Pro Vercel teams alone", async () => {
     });
     await draftTool(cloud).run(draft);
     assert.match(await cloud.publish("github-pages", draft.slug), /already exists/);
-    await draftTool(cloud).run({ ...draft, provider: "vercel" });
+    const staged = await draftTool(cloud).run({ ...draft, provider: "vercel" });
+    assert.equal(staged.vercelPlan, "pro");
     assert.match(await cloud.publish("vercel", draft.slug), /Hobby/);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -128,7 +129,7 @@ test("keeps chart labels as text and includes all values and a PNG control", () 
 
 test("advertises skill descriptions, loads the full selected skill, and exposes its chart tool", async () => {
   const catalog = await skillCatalog();
-  assert.equal(catalog.length, 31);
+  assert.equal(catalog.length, 32);
   let round = 0;
   const state = { history: [], tasks: [], zone: "America/Denver" };
   const assistant = createAssistant({ statePath: "fixture", mcp: { reads: [] },

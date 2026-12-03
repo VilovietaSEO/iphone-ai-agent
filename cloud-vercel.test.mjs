@@ -57,7 +57,7 @@ const teamsRead = (plan = "hobby") => ({
     { slug: vercelScope, id: teamId, billing: { plan } }] },
 });
 const projectsRead = response => ({
-  request: { url: `https://api.vercel.com/v9/projects?teamId=${teamId}&limit=20&search=guide`, method: "GET", body: null },
+  request: { url: `https://api.vercel.com/v9/projects?teamId=${teamId}&limit=100&search=guide`, method: "GET", body: null },
   response,
 });
 const createWrite = (receipt = { response: project }) => ({
@@ -109,7 +109,13 @@ test("the Vercel helper verifies the exact Hobby team and preserves project proj
     latestProductionUrl: "https://other-guide.vercel.app" };
   assert.deepEqual(await runHelper(t, { operation: "projects", requests: [
     teamsRead(), projectsRead({ projects: [{ ...project, targets: { production: null } }, production] }),
-  ] }), success(JSON.stringify({ projects: [project, summary] }) + "\n"));
+  ] }), success(JSON.stringify({ projects: [project, summary], more: false }) + "\n"));
+});
+
+test("the Vercel helper follows the pagination cursor and says when there is more", async t => {
+  const pageTwo = { request: { url: `https://api.vercel.com/v9/projects?teamId=${teamId}&limit=100&search=guide&until=555`, method: "GET", body: null }, response: { projects: [project] } };
+  assert.deepEqual(await runHelper(t, { operation: "projects", requests: [teamsRead(), projectsRead({ projects: [project], pagination: { next: 555 } }), pageTwo] }),
+    success(JSON.stringify({ projects: [project, project], more: false }) + "\n"));
 });
 
 test("the Vercel helper creates and deploys once and emits the verified URL", async t => {
@@ -190,6 +196,7 @@ test("the parent refuses malformed members in every supported project-list wrapp
   const stage = cloud.tools.find(tool => tool.name === "stage_static_site");
   const wrappers = [projects => ({ projects }), projects => ({ data: { projects } }), projects => projects];
   await stage.run(draft);
+  calls.length = 0;
   for (const wrap of wrappers) {
     payload = wrap([{ name: "other-guide", id: "prj_other" }, { name: "malformed-project" }]);
     await assert.rejects(search.run({ query: slug }), /unrecognized project list/);
@@ -200,8 +207,8 @@ test("the parent refuses malformed members in every supported project-list wrapp
       ["vercel", "projects", vercelScope, slug],
     ]);
     payload = wrap([project]);
-    assert.deepEqual(await search.run({ query: slug }), [{ ...project, scope: vercelScope,
-      updatedAt: undefined, latestProductionUrl: undefined }]);
+    assert.deepEqual(await search.run({ query: slug }), { scope: vercelScope, matched: 1, showing: 1, more: false,
+      projects: [{ name: project.name, id: project.id, latestProductionUrl: undefined, updatedAt: undefined }] });
     calls.length = 0;
   }
   assert.equal(readbacks, 0);
@@ -223,7 +230,10 @@ test("the parent keeps its check-before-retry response for an unconfirmed subpro
     request: async () => { readbacks++; throw new Error("Unexpected public readback."); },
     sleep: async () => {},
   });
-  await cloud.tools.find(tool => tool.name === "stage_static_site").run(draft);
+  const staged = await cloud.tools.find(tool => tool.name === "stage_static_site").run(draft);
+  assert.equal(staged.vercelPlan, "hobby");
+  assert.match(staged.publishRequires, /Hobby plan/);
+  calls.length = 0;
   assert.equal(await cloud.publish("vercel", slug), checkBeforeRetry);
   assert.deepEqual(calls, ["verified-team", "projects", "publish-static"]);
   assert.equal(readbacks, 0);

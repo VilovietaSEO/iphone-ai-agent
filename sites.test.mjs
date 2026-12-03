@@ -431,8 +431,8 @@ test("tokens in a command's output are hidden, long output keeps its end, and a 
 
 test("in a background run the permission, program, folder and sign-in tools are not offered, the rest are, and none carries a write flag", async t => {
   const { tools } = await workspace(t);
-  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list"];
-  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 10), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_permission"]);
+  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover"];
+  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 10), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover", "site_permission"]);
   for (const run of ["goal", "sweep", "nightly", "scheduled"]) assert.deepEqual(tools(run).map(tool => tool.name), everywhere, run);
   for (const tool of tools("conversation")) {
     assert.deepEqual([tool.write, tool.outward], [undefined, undefined], `${tool.name} decides for itself and carries no flag`);
