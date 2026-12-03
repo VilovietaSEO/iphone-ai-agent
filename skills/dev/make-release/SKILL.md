@@ -1,7 +1,7 @@
 ---
 name: make-release
 description: Take a pull request or merged change through a complete, verified software release. Use when you are asked to release, ship, cut a version, merge and publish a PR, finalize a changelog, create or push a release tag, publish packages or a GitHub release, or verify the resulting deployment. Handles both open and already-merged PRs, follows repository-native release automation, and resumes partial releases safely.
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_program_list, site_folder_add, site_folder_remove]
 ---
 
 # Make Release

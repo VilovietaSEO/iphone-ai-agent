@@ -1,7 +1,7 @@
 ---
 name: make-pr
 description: Prepare, verify, publish, and document focused GitHub pull requests from local Git work. Use when the user asks to make, create, open, prepare, publish, or ready a PR; turn current changes or commits into a PR; assess whether work is PR-ready; or establish a practical PR workflow for a solo developer or very small team.
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_program_list, site_folder_add, site_folder_remove]
 ---
 
 # Make PR

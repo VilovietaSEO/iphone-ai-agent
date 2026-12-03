@@ -1,7 +1,7 @@
 ---
 name: site-builder
 description: "Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. Use for 'build me a site', 'make a landing page', 'make me a dashboard I can share', 'turn this into a page', 'put this online', 'deploy it to Vercel', 'make a Next.js app for', 'push it to GitHub', 'update the page you built'. For charts use data-viz, and for a dashboard or report load dashboard-reporting-design as well."
-tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status]
+tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status]
 ---
 
 # Site Builder
@@ -54,7 +54,7 @@ A preview comes first. On Vercel a plain deploy gives a preview address, and pro
 
 ### Commands that belong to no project
 
-Some commands are about the Mac and not about one site: installing a program, checking a version, signing in. Run those with `site_command` and no project. They run in a neutral workbench folder, and anything that reaches outside the Mac asks the owner first under the name general commands. When the owner asks for a program that is not installed, add the installer they use (`npm` or `brew`) with `site_program_add`, then install it this way.
+Some commands are about the Mac and not about one site: installing a program, checking a version, signing in. Run those with `site_command` and no project. They run in a neutral workbench folder, and anything that reaches outside the Mac asks the owner first under the name general commands. When the owner asks for a program that is not installed, add the installer they use (`npm` or `brew`) with `site_program_add`, then install it this way. When the install finishes, run `site_program_list` to confirm the program is there and see which folder it went to; do not take the installer's word for it, and do not say a program is missing before you have run that list. If the program is installed but not signed in, that is a sign-in, not an install: use `site_connect_status`, then `site_connect`.
 
 ### A folder the owner names
 

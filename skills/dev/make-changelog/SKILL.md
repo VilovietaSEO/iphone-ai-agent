@@ -1,7 +1,7 @@
 ---
 name: make-changelog
 description: Create, update, audit, repair, and release human-readable project changelogs from verified repository changes. Use when the user asks to make or maintain CHANGELOG.md, add entries for current work, prepare release notes, promote Unreleased into a version, backfill missing releases, audit changelog quality, recommend a semantic version from changes, or keep a changelog aligned with tags and releases.
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_program_list, site_folder_add, site_folder_remove]
 ---
 
 # Make Changelog

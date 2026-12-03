@@ -1,7 +1,7 @@
 ---
 name: make-readme
 description: Research, create, improve, or review a project README using project evidence, reader needs, a first-use path, purposeful media, and verified documentation links. Use when asked to write a README, improve or rewrite an existing README, audit its quality, or research and plan one for a repository or project.
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_command, site_permission, site_connect_status, site_program_list, site_folder_add, site_folder_remove]
 ---
 
 # Make README

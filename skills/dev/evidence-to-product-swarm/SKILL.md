@@ -1,7 +1,7 @@
 ---
 name: evidence-to-product-swarm
 description: "Run one long background job that researches a publicly observable software product, iteratively revises an execution-grade spec as understanding changes, builds an original UI and working system in a project, and runs bounded self-healing verification. Use for 'clone this product', 'rebuild X from public information', 'make an alternative to X', 'research this SaaS and build it', 'reverse-spec this app', or 'run a product-building swarm'. In this assistant it runs as a single worker, one stage after another. Not for proprietary code or asset copying, authenticated inspection, access-control bypass, or deceptive brand imitation."
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, view_image, extract_url, extract_url_status]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status]
 ---
 
 # Evidence to Product Swarm

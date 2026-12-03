@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, constants, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -28,7 +29,7 @@ const titled = provider => titles[provider] ?? provider;
 const notSaid = "Alex's own texts do not say that.";
 const noProject = "There is no site project by that name. See site_project_list.";
 const notOn = "That program is not switched on. Alex can tell you to add it, or add it to EA_SITE_PROGRAMS in the settings file.";
-const notInstalled = "That program is not installed on this Mac.";
+const lookedIn = places => `It was not found in the folders the site tools look in: ${places.join(", ")}. If it was just installed, it went somewhere else. Check with site_program_list, and install it with brew, which puts it in /opt/homebrew/bin, where it is always found.`;
 const notInSkill = "That file is not part of that skill.";
 const reservedName = "That name is kept for commands that belong to no project. Choose another.";
 const notWorkedIn = "That path is in a place the site tools do not work in.";
@@ -41,7 +42,13 @@ const tail = (text, most) => (text.length > most ? text.slice(-most) : text);
 const tokenShapes = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|nf[a-z]_[A-Za-z0-9_-]{20,}|vc[a-z]_[A-Za-z0-9_-]{20,})|((?:token|bearer|authorization|secret)\b["']?\s*[:=]?\s*["']?)(?!hidden\b)[A-Za-z0-9_.-]{20,}/gi;
 const signInAddress = /device|log-?in|sign-?in|auth|activate|verify|user_code|ticket/i;
 
-export const programFolders = home => ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local/bin"), "/usr/bin"];
+const nodeVersionBins = home => {
+  const root = join(home, ".nvm/versions/node");
+  try { return readdirSync(root).sort().reverse().map(version => join(root, version, "bin")); } catch { return []; }
+};
+
+export const programFolders = home => ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local/bin"), join(home, ".npm-global/bin"), join(home, ".bun/bin"),
+  join(home, ".volta/bin"), join(home, ".cargo/bin"), join(home, "Library/pnpm"), ...nodeVersionBins(home), "/usr/bin"];
 
 export function signInDetails(output) {
   const text = String(output).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
@@ -73,19 +80,19 @@ export function createSites({
     const all = await withRealPaths(places);
     return targets.some(target => all.some(place => within(target, place)));
   };
-  const searched = folders ?? programFolders(home);
+  const searching = () => folders ?? programFolders(home);
   const { read: readMs = 20_000, settle: settleMs = 1_000, keep: keepMs = 600_000, poll: pollMs = 100 } = waits;
   const carriedTokens = ["GH_TOKEN", "VERCEL_TOKEN", "NETLIFY_AUTH_TOKEN"].filter(name => env[name]);
-  const childEnv = {
-    HOME: home, PATH: [...searched, "/bin"].join(":"), CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1",
+  const childEnv = () => ({
+    HOME: home, PATH: [...searching(), "/bin"].join(":"), CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1",
     ...Object.fromEntries(carriedTokens.map(name => [name, env[name]])),
-  };
+  });
   const secrets = carriedTokens.map(name => env[name]).filter(value => value.length >= 8);
   const hide = text => secrets.reduce((shown, secret) => shown.replaceAll(secret, "hidden"), savedKeys ? savedKeys.scrub(text) : String(text ?? "")).replace(tokenShapes, (found, label) => (label ?? "") + "hidden");
   const pending = new Map();
 
   async function find(program) {
-    for (const folder of searched) {
+    for (const folder of searching()) {
       const file = join(folder, program);
       try {
         await access(file, constants.X_OK);
@@ -172,7 +179,7 @@ export function createSites({
 
   async function launch(file, args, cwd, seconds, given = {}) {
     try {
-      const running = execute(file, args, { cwd, env: { ...childEnv, ...given }, timeout: seconds * 1000, maxBuffer: 2_000_000, shell: false, windowsHide: true });
+      const running = execute(file, args, { cwd, env: { ...childEnv(), ...given }, timeout: seconds * 1000, maxBuffer: 2_000_000, shell: false, windowsHide: true });
       running?.child?.stdin?.end();
       const { stdout, stderr } = await running;
       return { exitCode: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
@@ -397,7 +404,7 @@ export function createSites({
           if (unsaved.length) return { error: `No key is saved under ${unsaved.join(", ")}. See credential_list.` };
           if (keys.some(key => !givenToPrograms.test(key))) return { error: notGiven };
           const file = await find(program);
-          if (!file) return { error: notInstalled };
+          if (!file) return { error: lookedIn(searching()) };
           if (loose) await mkdir(workbench, { recursive: true, mode: 0o700 });
           const dir = place?.dir ?? await realpath(workbench);
           const refused = checkArguments(program, args, dir);
@@ -431,7 +438,7 @@ export function createSites({
           run: safely(async ({ name }) => {
             if (enabled().includes(name)) return { added: name, programs: enabled() };
             if (!await asked(`Let the site tools run the program ${name}`)) return { error: notSaid };
-            if (!await find(name)) return { error: notInstalled };
+            if (!await find(name)) return { error: lookedIn(searching()) };
             const added = settings().sitePrograms ?? [];
             if (added.length >= 20) return { error: "20 added programs is the most. Remove one first." };
             keep({ sitePrograms: [...added, name] });
@@ -502,8 +509,8 @@ export function createSites({
           if (!await asked(`Sign this Mac in to ${titled(known.key)}`)) return { error: notSaid };
           if (pending.get(known.key)?.state === "waiting") return { error: "A sign-in for that service is already waiting. Check it with site_connect_status." };
           const file = await find(known.program);
-          if (!file) return { error: notInstalled };
-          const child = start(file, starting, { cwd: home, env: childEnv, stdio: ["pipe", "pipe", "pipe"], shell: false, detached: true });
+          if (!file) return { error: lookedIn(searching()) };
+          const child = start(file, starting, { cwd: home, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], shell: false, detached: true });
           const entry = { state: "waiting", child };
           pending.set(known.key, entry);
           let output = "";
@@ -554,7 +561,7 @@ export function createSites({
           const started = waiting ? { signIn: waiting } : {};
           if (!known.read) return { service: known.key, ...started, note: "No check is built in for that program. Run its own check with site_command." };
           const file = await find(known.program);
-          if (!file) return { error: notInstalled };
+          if (!file) return { error: lookedIn(searching()) };
           const signedIn = (await launch(file, known.read, home, 30)).exitCode === 0;
           const saved = settings().siteAccounts ?? {};
           let account = signedIn ? saved[known.key] : undefined;
@@ -568,6 +575,17 @@ export function createSites({
             }
           }
           return { service: known.key, signedIn, ...(account ? { account } : {}), ...started };
+        }) };
+
+      const installed = { name: "site_program_list", schema: z.strictObject({}),
+        description: "List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. Use it before saying a program is missing, and after installing one to confirm the install worked. It looks again each time, so it never goes by what it saw earlier.",
+        run: safely(async () => {
+          const rows = [];
+          for (const name of enabled()) {
+            const file = await find(name);
+            rows.push({ program: name, installed: file !== null, ...(file ? { folder: dirname(file) } : {}) });
+          }
+          return { programs: rows, searched: searching() };
         }) };
 
       const permission = { name: "site_permission",
@@ -595,7 +613,7 @@ export function createSites({
           return { saved: true, permissions: allowed };
         }) };
 
-      return [...files, command, ...(talking ? [...programTools, ...folderTools, connect] : []), status, ...(talking ? [permission] : [])];
+      return [...files, command, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...(talking ? [permission] : [])];
     },
   };
 }

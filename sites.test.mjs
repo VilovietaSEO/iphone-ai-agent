@@ -303,14 +303,14 @@ test("a reading command and a local command run with no question, in the project
     { project: "acme-landing", program: "git", args: ["status"], shell: true }]) assert.deepEqual(await call("site_command", args), { invalid: true });
 });
 
-test("the real search path is Homebrew, the local folders and the system folder, in that order", async t => {
+test("the real search path is Homebrew, the local and package-manager folders and the system folder, in that order", async t => {
   const options = [];
   const sites = createSites({ roots: { artifact: join(tmpdir(), "aa-artifacts-unused"), site: join(tmpdir(), "aa-sites-unused") }, env: { HOME: "/Users/someone" }, execute: async (file, args, given) => (options.push(given), { stdout: "", stderr: "" }) });
   const state = {};
   const status = sites.tools({ state, run: "goal", ask: async () => false }).find(tool => tool.name === "site_connect_status");
   const result = await status.run({ service: "github" });
   if (result.error) return t.skip("gh is not installed on this machine");
-  assert.equal(options[0].env.PATH, "/opt/homebrew/bin:/usr/local/bin:/Users/someone/.local/bin:/usr/bin:/bin");
+  assert.equal(options[0].env.PATH, "/opt/homebrew/bin:/usr/local/bin:/Users/someone/.local/bin:/Users/someone/.npm-global/bin:/Users/someone/.bun/bin:/Users/someone/.volta/bin:/Users/someone/.cargo/bin:/Users/someone/Library/pnpm:/usr/bin:/bin");
   assert.equal(options[0].cwd, "/Users/someone");
 });
 
@@ -399,7 +399,7 @@ test("a refused argument, a program that is not switched on and a program that i
   assert.match((await run("git", Array.from({ length: 41 }, () => "a"))).error, /at most 40/);
   assert.equal((await run("wrangler", ["whoami"])).error, "That program is not switched on. Alex can tell you to add it, or add it to EA_SITE_PROGRAMS in the settings file.");
   assert.equal((await run("/bin/sh", ["-c", "true"])).error, "That program is not switched on. Alex can tell you to add it, or add it to EA_SITE_PROGRAMS in the settings file.");
-  assert.equal((await run("vercel", ["whoami"])).error, "That program is not installed on this Mac.");
+  assert.match((await run("vercel", ["whoami"])).error, /not found in the folders the site tools look in: .*site_program_list.*brew/);
   assert.match((await run("git", ["status"], "missing-site")).error, /no site project/);
   assert.deepEqual(ran, []);
   assert.deepEqual(asks, [], "a refused command is never put to Alex's words");
@@ -431,8 +431,8 @@ test("tokens in a command's output are hidden, long output keeps its end, and a 
 
 test("in a background run the permission, program, folder and sign-in tools are not offered, the rest are, and none carries a write flag", async t => {
   const { tools } = await workspace(t);
-  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_connect_status"];
-  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 10), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_permission"]);
+  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list"];
+  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 10), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_permission"]);
   for (const run of ["goal", "sweep", "nightly", "scheduled"]) assert.deepEqual(tools(run).map(tool => tool.name), everywhere, run);
   for (const tool of tools("conversation")) {
     assert.deepEqual([tool.write, tool.outward], [undefined, undefined], `${tool.name} decides for itself and carries no flag`);
@@ -453,7 +453,7 @@ test("a program Alex added runs only after a grant, whatever its arguments, and 
   assert.deepEqual(await call("site_program_add", { name: "wrangler" }), { error: "Alex's own texts do not say that." });
   assert.deepEqual(asks, ["Let the site tools run the program wrangler"]);
   said.push(/^Let the site tools run the program /);
-  assert.deepEqual(await call("site_program_add", { name: "aws" }), { error: "That program is not installed on this Mac." });
+  assert.match((await call("site_program_add", { name: "aws" })).error, /not found in the folders the site tools look in/);
   for (const name of ["bin/sh", "../wrangler", "Wrangler", "-rf", ""]) assert.deepEqual(await call("site_program_add", { name }), { invalid: true }, name);
   assert.deepEqual(await call("site_program_add", { name: "wrangler" }), { added: "wrangler", programs: ["git", "gh", "vercel", "netlify", "wrangler"] });
   assert.deepEqual(state.autonomy.settings.sitePrograms, ["wrangler"]);
@@ -819,4 +819,28 @@ test("removing a named folder forgets its name and its permissions and deletes n
   assert.match((await call("site_permission", { provider: "github", scope: { project: "my-repo" }, allow: true })).error, /no site project/);
   assert.deepEqual((await call("site_project_list")).projects.map(item => item.name), ["acme-landing"]);
   assert.deepEqual(await call("site_folder_remove", { name: "my-repo" }), { error: "No folder was given that name." });
+});
+
+test("a program installed after the assistant started is found on the next call, and the list says where each program is", async t => {
+  const { bin, base, call } = await workspace(t, { installed: ["git", "gh"] });
+  const later = join(base, "later-bin");
+  await mkdir(later);
+  const listed = await call("site_program_list");
+  assert.deepEqual(listed.programs, [
+    { program: "git", installed: true, folder: bin }, { program: "gh", installed: true, folder: bin },
+    { program: "vercel", installed: false }, { program: "netlify", installed: false },
+  ]);
+  assert.deepEqual(listed.searched, [bin]);
+  await writeFile(join(bin, "vercel"), "", { mode: 0o755 });
+  assert.deepEqual((await call("site_program_list")).programs.find(row => row.program === "vercel"), { program: "vercel", installed: true, folder: bin });
+});
+
+test("the folders searched include where npm, bun, volta and nvm put programs", async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "aa-home-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, ".nvm/versions/node/v22.1.0/bin"), { recursive: true });
+  const { programFolders } = await import("./cloud/sites.mjs");
+  const folders = programFolders(home);
+  for (const place of [".npm-global/bin", ".bun/bin", ".volta/bin", ".local/bin", ".nvm/versions/node/v22.1.0/bin"]) assert.ok(folders.includes(join(home, place)), place);
+  assert.ok(folders.includes("/opt/homebrew/bin") && folders.includes("/usr/local/bin"));
 });
