@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-03
+
+### Added
+
+- `connections_overview`. It shows what is connected: GitHub, Vercel and Netlify, each with whether its program is installed and signed in, which account, which routes are open (the program on the Mac, a saved token, both or neither), what can be seen through each and the one next step. It also says the accounts are the ones the assistant runs as, so a program installed under the owner's own Mac account is not visible.
+- `github_repos_list` for the owner's repositories and organisations, and `github_work_list` for pull requests, issues and Actions runs in a repository, the pull requests the owner opened and the ones waiting for their review.
+- `vercel_read` for Vercel's projects, deployments with their status, domains, and one deployment's details or build log, through the Vercel program on the Mac.
+- `site_program_discover`, which lists programs already on the Mac for the account the assistant runs as that are not yet switched on, including Homebrew's list.
+- A `connections` skill that loads these tools when the owner asks what is connected, what is on their GitHub or Vercel, or whether a program is installed.
+- Every list says how many it holds and whether there may be more.
+
+### Changed
+
+- `vercel_search` says how many projects matched and whether there may be more, shows up to 50, and follows Vercel's paging for up to 300 projects. It used to ask for 20 and show 12 without saying so.
+- A Vercel draft says which route it will publish by, which plan the team is on, and that publishing needs the free Hobby plan and a personal or non-commercial site.
+
 ## [0.7.2] - 2026-12-03
 
 ### Fixed

@@ -31,7 +31,7 @@ The names in the last column are there so you can find the details further down.
 
 ## Skills
 
-A skill is a written way of doing one kind of job, and the assistant has 31 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
+A skill is a written way of doing one kind of job, and the assistant has 32 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
 
 Each line below is the first sentence of what the assistant itself reads about the skill, so “you” in this section means the assistant and “the owner” means you.
 
@@ -44,6 +44,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `ad-research` | Research the ads a business and its competitors are running: pull their live ads from the Facebook Ad Library and the Google Ads Transparency Center (and LinkedIn for business-to-business), read the copy, look at the images, transcribe and break down the video ads, and work out the offers, angles, hooks and formats in use. |
 | `buyer-research` | Research what the buyers of a product, service or local business say in their own words: what they want, what triggers the purchase, what they fear, what they praise and complain about, and what they compare. |
 | `cloud-site` | Build and operate unique, source-linked sites for a real local business across free or explicitly approved cloud hosts, including GitHub Pages, Cloudflare Pages, Tigris, Vercel, Neon Object Storage, Amazon S3, Azure Blob, Google Cloud Storage, Backblaze B2, and other object-storage hosts. |
+| `connections` | Show the owner what you can see and reach in the services the owner has connected, and get a command-line program working when it is missing. |
 | `dashboard-reporting-design` | Design, review, or build data dashboards, fixed reports, and configurable report editors. |
 | `data-research` | Execute a reproducible evidence-backed study whose conclusions fit its data and method. |
 | `data-viz` | Create verified interactive charts, maps, timelines and diagrams with the Claude Data Viz workflow and 35-type library. |
@@ -85,7 +86,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 116 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 121 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -279,7 +280,7 @@ When each one is offered differs, so the last column says.
 
 Building artifacts and sites in project folders, running command-line programs, signing in to services, and recording what you allowed.
 
-Each is offered only while a skill that uses it is in use. Where it is offered differs, so the last column says. Skills that use them: `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`. Removed by `EA_SITES=0`.
+Each is offered only while a skill that uses it is in use. Where it is offered differs, so the last column says. Skills that use them: `connections`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`. Removed by `EA_SITES=0`.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
@@ -293,13 +294,18 @@ Each is offered only while a skill that uses it is in use. Where it is offered d
 | `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | In a conversation and in every kind of background work. |
 | `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | In a conversation and in every kind of background work. |
 | `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | In a conversation and in every kind of background work. |
-| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | In a conversation only, never in background work. Only the `site-builder` skill brings it. |
+| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | In a conversation only, never in background work. |
 | `site_program_remove` | Switch off a program the owner had you add for the site tools. | In a conversation only, never in background work. Only the `site-builder` skill brings it. |
 | `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | In a conversation only, never in background work. |
 | `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | In a conversation only, never in background work. |
-| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | In a conversation only, never in background work. Only the `site-builder` skill brings it. |
+| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | In a conversation only, never in background work. |
 | `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | In a conversation and in every kind of background work. |
 | `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | In a conversation and in every kind of background work. |
+| `connections_overview` | Show what is connected for the owner: GitHub, Vercel and Netlify, each with whether its program is installed and signed in, which account, and what you can see through it. | In a conversation and in every kind of background work. |
+| `github_repos_list` | List the owner's own GitHub repositories, with whether each is private, when it last changed and the organisations the owner belongs to. | In a conversation and in every kind of background work. |
+| `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | In a conversation and in every kind of background work. |
+| `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | In a conversation and in every kind of background work. |
+| `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | In a conversation and in every kind of background work. |
 | `site_permission` | Record the owner's answer about a service the site tools may use. | In a conversation only, never in background work. |
 
 ### Your private Tailscale network
@@ -340,7 +346,7 @@ When each one is offered differs, so the last column says. Needs `EA_GITHUB_OWNE
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
 | `github_search` | Search GitHub repositories by keywords or qualifiers, or look up an exact repository. | In a conversation only, never in background work. |
-| `vercel_search` | Find projects in the connected Vercel team by keyword. | In a conversation only, never in background work. |
+| `vercel_search` | Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. | In a conversation only, never in background work. |
 | `stage_static_site` | Create a private static draft for GitHub Pages or Vercel. | Only while the `cloud-site` skill is in use, in a conversation only, never in background work. |
 
 ### Image tools

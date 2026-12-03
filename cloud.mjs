@@ -73,7 +73,7 @@ function decodeProjects(raw) {
     (!Object.hasOwn(project, "updatedAt") || Number.isFinite(project.updatedAt)) &&
     (!Object.hasOwn(project, "latestProductionUrl") || isNonemptyString(project.latestProductionUrl))
   )) throw new Error("Vercel returned an unrecognized project list.");
-  return projects;
+  return { projects, more: isObject(payload) && payload.more === true };
 }
 
 export function createCloud({ root, githubOwner = "example-owner", vercelScope, command, request = fetch, sleep = delay, signal }) {
@@ -110,10 +110,11 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
     ? `https://${githubOwner.toLowerCase()}.github.io/${data.slug}/`
     : `https://${data.slug}.vercel.app/`;
 
-  async function findProjects(query = "") {
+  async function listProjects(query = "") {
     await prepare();
     return decodeProjects(await run("vercel", ["projects", vercelScope, query]));
   }
+  const findProjects = async query => (await listProjects(query)).projects;
 
   async function verify(url, html) {
     const expected = html.replace(/\r\n/g, "\n");
@@ -189,11 +190,14 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
           return repository ? JSON.parse(await run("github", ["repo", "view", repository, "--json", fields]))
             : JSON.parse(await run("github", ["search", "repos", "--limit", "8", "--json", fields, "--", query]));
         } },
-      { name: "vercel_search", description: "Find projects in the connected Vercel team by keyword. Leave query empty to list projects.",
+      { name: "vercel_search", description: "Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. Leave query empty to list projects. For deployments, domains and build logs use vercel_read.",
         schema: z.strictObject({ query: z.string().trim().max(100) }),
-        run: async ({ query }) => (await findProjects(query)).filter(project =>
-          project.name.toLowerCase().includes(query.toLowerCase())).slice(0, 12)
-          .map(({ name, id, latestProductionUrl, updatedAt }) => ({ name, id, latestProductionUrl, updatedAt, scope: vercelScope })) },
+        run: async ({ query }) => {
+          const { projects, more } = await listProjects(query);
+          const matches = projects.filter(project => project.name.toLowerCase().includes(query.toLowerCase()));
+          return { scope: vercelScope, matched: matches.length, showing: Math.min(matches.length, 50), more: more || matches.length > 50,
+            projects: matches.slice(0, 50).map(({ name, id, latestProductionUrl, updatedAt }) => ({ name, id, latestProductionUrl, updatedAt })) };
+        } },
       { name: "stage_static_site", description: "Create a private static draft for GitHub Pages or Vercel. Require a real source property, sourced sections and an exact new slug. It never publishes.",
         schema: site,
         run: async data => {
@@ -204,7 +208,9 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
           const html = renderStaticSite(data, sitePath(data));
           await writeFile(join(folder, "draft.json"), JSON.stringify(data), { mode: 0o600 });
           await writeFile(join(folder, "index.html"), html, { mode: 0o600 });
-          return { status: "staged", slug: data.slug, intendedURL: sitePath(data),
+          const plan = data.provider === "vercel" ? await run("vercel", ["verified-team", vercelScope]).then(text => JSON.parse(text).plan, () => undefined) : undefined;
+          return { status: "staged", slug: data.slug, intendedURL: sitePath(data), route: "a one-page draft published with the saved token, not the Vercel program",
+            ...(data.provider === "vercel" ? { vercelPlan: plan ?? "not confirmed", publishRequires: "A team on the free Hobby plan and a site that is personal or non-commercial. Anything else stops at publish." } : {}),
             publishCommand: `Publish ${data.provider === "vercel" ? "Vercel" : "GitHub Pages"} ${data.slug}` };
         } },
     ],

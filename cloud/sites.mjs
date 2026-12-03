@@ -12,6 +12,7 @@ import { credentialNamePattern } from "../adapters/credentials.mjs";
 import { credentialFolders, placeOf, within, withRealPaths } from "../adapters/local-files.mjs";
 import { autonomyOf } from "../autonomy-state.mjs";
 import { skillFolder } from "../skills.mjs";
+import { connectionTools } from "../connections/connection-tools.mjs";
 import { checkArguments, classify, defaultPrograms, placesNamed, programName, providerOf, signIn } from "./site-command-rules.mjs";
 
 const projectPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -71,7 +72,7 @@ function pathProblem(given) {
 
 export function createSites({
   roots, programs = defaultPrograms, execute = promisify(execFile), start = spawn, download = fetch, env = process.env, maxFiles = 400, maxBytes = 100_000_000,
-  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys,
+  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [],
 }) {
   const home = env.HOME || homedir();
   const own = [programFolder, join(home, ".config/aa-personal-assistant"), ...Object.values(roots), workbench, ...protectedFolders];
@@ -90,6 +91,11 @@ export function createSites({
   const secrets = carriedTokens.map(name => env[name]).filter(value => value.length >= 8);
   const hide = text => secrets.reduce((shown, secret) => shown.replaceAll(secret, "hidden"), savedKeys ? savedKeys.scrub(text) : String(text ?? "")).replace(tokenShapes, (found, label) => (label ?? "") + "hidden");
   const pending = new Map();
+  const tokenServices = { GH_TOKEN: "github", VERCEL_TOKEN: "vercel", NETLIFY_AUTH_TOKEN: "netlify" };
+  const routes = [...new Set([...tokenRoutes, ...carriedTokens.map(name => tokenServices[name])])];
+  const isProgram = async (folder, name) => {
+    try { return (await stat(join(folder, name))).isFile() && (await access(join(folder, name), constants.X_OK), true); } catch { return false; }
+  };
 
   async function find(program) {
     for (const folder of searching()) {
@@ -588,6 +594,15 @@ export function createSites({
           return { programs: rows, searched: searching() };
         }) };
 
+      const readProgram = async (program, args, seconds) => {
+        const file = await find(program);
+        if (!file) return { missing: true, exitCode: null, stdout: "", stderr: "" };
+        const done = await launch(file, args, home, seconds);
+        return { exitCode: done.exitCode, stdout: hide(done.stdout), stderr: hide(done.stderr) };
+      };
+      const connections = connectionTools({ find, run: readProgram, enabled, tokenRoutes: routes,
+        userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram });
+
       const permission = { name: "site_permission",
         schema: z.strictObject({ provider: service.describe("github, vercel, netlify, or the name of another program that is switched on."),
           scope: z.union([z.literal("always"), z.strictObject({ project })]).describe("The word always, or the one project the answer covers. The project general covers commands run without a project."),
@@ -613,7 +628,7 @@ export function createSites({
           return { saved: true, permissions: allowed };
         }) };
 
-      return [...files, command, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...(talking ? [permission] : [])];
+      return [...files, command, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...connections, ...(talking ? [permission] : [])];
     },
   };
 }
