@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Added
 
 - `conversation_open`. After `conversation_search` finds an exchange, the assistant can read it with the exchanges around it, choosing just that one, three either side or ten either side, and read on earlier or later from the ends. The result is quoted history, held to a character budget.
