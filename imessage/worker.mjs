@@ -99,7 +99,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, transcript, checkpoint, judge, initialOwnerSettlement }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement }) {
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
@@ -394,11 +394,13 @@ ${link}`);
     const done = new Promise(resolve => { finish = () => resolve(null); });
     const steps = [];
     let gesture;
+    const noticed = presence ? track(Promise.resolve().then(() => presence.noticeOwnerText()).catch(() => false)) : undefined;
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
     const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
+        if (noticed) await noticed;
         const sent = await react(origin.chatId, reaction);
         tapbackFailures = sent ? 0 : tapbackFailures + 1;
         if (!sent) log("A tapback did not go through. Tapbacks are off for a day.");
@@ -470,6 +472,10 @@ ${link}`);
       clearTimeout(progress);
       clearTimeout(nudge);
       finish();
+      if (noticed) {
+        await noticed;
+        await Promise.resolve().then(() => presence.stopTyping()).catch(() => {});
+      }
     }
     if (typeof answer === "string" && bubbles(answer).length > 3 && assistant.shape) {
       const shaped = await assistant.shape(workerState, text, answer);
