@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-03
+
+### Added
+
+- A Vanilla Page Design skill for plain HTML sites and artifacts, with light, dark and system themes, accessible disclosure patterns and a working example.
+
 ## [0.8.2] - 2026-12-03
 
 ### Fixed

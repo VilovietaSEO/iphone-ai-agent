@@ -1,0 +1,21 @@
+# Reference lineage
+
+The five supplied workflows informed the guide. These notes preserve the relevant teaching in a public checkout.
+
+| Source workflow | Pattern carried into this guide |
+|---|---|
+| Blog Page | Use a shared shell and design tokens, preserve accepted content and keep the article's heading structure and anchors. Keep interactive content readable with scripts off. |
+| News Web Dev | Keep an article layout coherent across widths. Let the TOC stick independently of the lead image. Use exclusive FAQ rows only when the design calls for that behavior. Its Next.js and Tailwind implementation stays with its own templates. |
+| News Writer | Build the TOC from the same final semantic heading inventory and inspect the composed page. A visual should answer a reader question, and source-backed wording should survive presentation changes. |
+| Page Build | Plan with real content, make phone layout deliberate, keep one primary action visually dominant and test actual open states in WebKit as well as Chromium. Test whether exclusive accordion rows shift the tapped target. |
+| Page Portal | Use short reader questions and answer previews, keep the complete answer in HTML and reveal depth on demand. Let long labels or important visuals use the full row. |
+
+## Public implementation references
+
+- [HTML Living Standard — interactive elements](https://html.spec.whatwg.org/multipage/interactive-elements.html) for native disclosure groups and dialogs.
+- [WAI disclosure pattern](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) for a custom reveal button.
+- [WAI tabs pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) for keyboard and selection semantics.
+- [WAI modal dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) for focus placement, dismissal and focus return.
+- [WCAG 2.2](https://www.w3.org/TR/WCAG22/) for contrast, reflow, visible focus and target size.
+- [CSS Color Adjustment Level 1](https://www.w3.org/TR/css-color-adjust-1/) for `color-scheme` and browser-controlled surfaces.
+- [Media Queries Level 5](https://www.w3.org/TR/mediaqueries-5/) for system color and reduced-motion preferences.
