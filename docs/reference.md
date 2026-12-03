@@ -280,33 +280,33 @@ When each one is offered differs, so the last column says.
 
 Building artifacts and sites in project folders, running command-line programs, signing in to services, and recording what you allowed.
 
-Each is offered only while a skill that uses it is in use. Where it is offered differs, so the last column says. Skills that use them: `connections`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`. Removed by `EA_SITES=0`.
+When each one is offered differs, so the last column says. Skills that use them: `connections`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`. Removed by `EA_SITES=0`.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `site_project_create` | Start a new site project, for an artifact or a site: an empty folder of its own where you write its files. | In a conversation and in every kind of background work. |
-| `site_project_list` | List the site projects you have, artifacts and sites, with what each is, how many files it holds and when it last changed, and the folders the owner named for you to work in, with where each is. | In a conversation and in every kind of background work. |
-| `site_file_write` | Write one text file in a site project, replacing it if it exists. | In a conversation and in every kind of background work. |
-| `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | In a conversation and in every kind of background work. |
-| `site_file_read` | Read a text file in a site project, a page at a time. | In a conversation and in every kind of background work. |
-| `site_file_list` | List the files in a site project with their sizes. | In a conversation and in every kind of background work. |
-| `site_file_delete` | Delete one file from a site project. | In a conversation and in every kind of background work. |
-| `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | In a conversation and in every kind of background work. |
-| `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | In a conversation and in every kind of background work. |
-| `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | In a conversation and in every kind of background work. |
-| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | In a conversation only, never in background work. |
-| `site_program_remove` | Switch off a program the owner had you add for the site tools. | In a conversation only, never in background work. Only the `site-builder` skill brings it. |
-| `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | In a conversation only, never in background work. |
-| `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | In a conversation only, never in background work. |
-| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | In a conversation only, never in background work. |
-| `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | In a conversation and in every kind of background work. |
-| `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | In a conversation and in every kind of background work. |
-| `connections_overview` | Show what is connected for the owner: GitHub, Vercel and Netlify, each with its open routes (the program on this Mac, a saved token, a connected account), whether the program is installed and signed in, which account, what you can see through each route, and the one next step. | In a conversation and in every kind of background work. |
-| `github_repos_list` | List the owner's own GitHub repositories, with whether each is private, when it last changed and the organisations the owner belongs to. | In a conversation and in every kind of background work. |
-| `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | In a conversation and in every kind of background work. |
-| `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | In a conversation and in every kind of background work. |
-| `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | In a conversation and in every kind of background work. |
-| `site_permission` | Record the owner's answer about a service the site tools may use. | In a conversation only, never in background work. |
+| `site_project_create` | Start a new site project, for an artifact or a site: an empty folder of its own where you write its files. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_project_list` | List the site projects you have, artifacts and sites, with what each is, how many files it holds and when it last changed, and the folders the owner named for you to work in, with where each is. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_write` | Write one text file in a site project, replacing it if it exists. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_read` | Read a text file in a site project, a page at a time. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_list` | List the files in a site project with their sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_delete` | Delete one file from a site project. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_program_remove` | Switch off a program the owner had you add for the site tools. | Only while the `site-builder` skill is in use, in a conversation only, never in background work. |
+| `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `connections_overview` | Show what is connected for the owner: GitHub, Vercel and Netlify, each with its open routes (the program on this Mac, a saved token, a connected account), whether the program is installed and signed in, which account, what you can see through each route, and the one next step. | Always, in a conversation and in every kind of background work. |
+| `github_repos_list` | List the owner's own GitHub repositories, with whether each is private, when it last changed and the organisations the owner belongs to. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_permission` | Record the owner's answer about a service the site tools may use. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
 
 ### Your private Tailscale network
 

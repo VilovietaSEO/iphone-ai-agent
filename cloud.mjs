@@ -167,6 +167,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
   }
 
   return {
+    read: (service, args, timeout) => run(service, args, root, timeout),
     async settleChildren() {
       let timer;
       try {
@@ -181,7 +182,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
       }
     },
     tools: [
-      { name: "github_search", description: "Search GitHub repositories by keywords or qualifiers, or look up an exact repository.",
+      { name: "github_search", description: "Search GitHub repositories by keywords or qualifiers, or look up an exact repository. It does not list Alex's own repositories (use github_repos_list) and says nothing about whether a program is installed or signed in (use connections_overview).",
         schema: z.strictObject({ query: z.string().trim().max(120), repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/).max(130).optional() }),
         run: async ({ query, repository }) => {
           await prepare();
@@ -190,7 +191,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
           return repository ? JSON.parse(await run("github", ["repo", "view", repository, "--json", fields]))
             : JSON.parse(await run("github", ["search", "repos", "--limit", "8", "--json", fields, "--", query]));
         } },
-      { name: "vercel_search", description: "Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. Leave query empty to list projects. For deployments, domains and build logs use vercel_read.",
+      { name: "vercel_search", description: "Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. Leave query empty to list projects. It reads through a saved token and says nothing about whether the Vercel program is installed or signed in (use connections_overview). For deployments, domains and build logs use vercel_read.",
         schema: z.strictObject({ query: z.string().trim().max(100) }),
         run: async ({ query }) => {
           const { projects, more } = await listProjects(query);

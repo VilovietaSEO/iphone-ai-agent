@@ -13,7 +13,7 @@ const seenThroughProgram = {
 };
 
 const seenThroughToken = {
-  github: "repositories found by keyword (github_search)",
+  github: "your repositories, pull requests, issues and runs through the saved token (github_repos_list, github_work_list), and keyword search (github_search)",
   vercel: "project names, with how many there are (vercel_search)",
 };
 
@@ -29,7 +29,9 @@ function programStep(facts) {
 function nextStep(facts, routes) {
   const step = programStep(facts);
   if (!step) return "Nothing to do.";
-  return routes.includes(connectionRoute.account) ? `Reading works through the connected account. To run commands and deploy as well: ${step}` : step;
+  if (routes.includes(connectionRoute.account)) return `Reading works through the connected account. To run commands and deploy as well: ${step}`;
+  if (routes.includes(connectionRoute.token)) return `Reading works through the saved token. To run commands and deploy as well: ${step}`;
+  return step;
 }
 
 export function describeConnection(given) {

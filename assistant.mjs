@@ -496,6 +496,8 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : [])];
     const fileTool = agents?.enabled ? agents.sendSetupFile : null;
     for (const tool of local) outside.add(tool.name);
+    const doorway = local.find(tool => tool.name === "connections_overview");
+    if (doorway) tools.set(doorway.name, doorway);
     for (const tool of files) {
       outside.add(tool.name);
       tools.set(tool.name, tool);

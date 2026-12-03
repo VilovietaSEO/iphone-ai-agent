@@ -12,7 +12,7 @@ What the assistant can see in the services the owner has connected, and how it f
 | What is in my Vercel | `vercel_read` |
 | What programs do I have that you could use | `site_program_discover` |
 
-Every one of them reads and changes nothing, runs at once without asking, and works in a goal as well as in a conversation.
+Every one of them reads and changes nothing, runs at once without asking, and works in a goal as well as in a conversation. `connections_overview` is offered from the first round with no skill needed, and the guidance says to run it before saying a service is connected or a program is installed. GitHub's readers fall back to the saved token when the program is missing or not signed in.
 
 ## Three routes, named
 
@@ -45,4 +45,4 @@ The overview also says whose accounts the program route uses. A program the owne
 node --test connections/connections.test.mjs
 ```
 
-The decisions behind this are [009](../docs/decisions/009-the-assistant-reads-connected-services-through-fixed-reading-commands.md) and [010](../docs/decisions/010-a-connected-account-is-a-route-of-its-own.md).
+The decisions behind this are [009](../docs/decisions/009-the-assistant-reads-connected-services-through-fixed-reading-commands.md) and [010](../docs/decisions/010-a-connected-account-is-a-route-of-its-own.md) and [011](../docs/decisions/011-the-overview-comes-first-and-is-always-offered.md).
