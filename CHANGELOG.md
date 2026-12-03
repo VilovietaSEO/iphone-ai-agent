@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Added
 
 - A compaction note. When older conversation is compacted, the assistant is told when it happened, through which exchange, how many exchanges it covered, that nothing was deleted, how to search and read them with `conversation_search` and `conversation_open`, which compaction it is, and whether it has reduced detail.
