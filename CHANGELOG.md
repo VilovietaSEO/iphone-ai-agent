@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Added
 
 - Read receipts and typing dots, with System Integrity Protection left on. With `EA_PRESENCE=1` the assistant opens the owner's conversation in Messages when a text arrives, which marks it read, and types a placeholder into the message box to show the dots while it works, clearing it before the reply. `EA_PRESENCE=read` leaves the dots out. The Mac must stay unlocked on the assistant's login with Messages open.
