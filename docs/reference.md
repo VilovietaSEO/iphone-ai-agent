@@ -85,7 +85,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 114 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 115 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -136,7 +136,7 @@ Each is offered only while a skill that uses it is in use, in a conversation and
 
 ### Replies, documents, charts and spending
 
-How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation, and what the assistant has cost.
+How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation and a way to read the exchanges around a hit, and what the assistant has cost.
 
 When each one is offered differs, so the last column says.
 
@@ -145,6 +145,7 @@ When each one is offered differs, so the last column says.
 | `format_markdown_document` | Finish this reply by sending a formatted document with its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
+| `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `react_to_message` | Tap back on the owner's latest text the way a person would. | In a conversation only, never in background work. Needs `EA_TAPBACK=1`. |
 | `spending_report` | Report what you have cost the owner in model usage over any time frame: calls, tokens in and out, how much was read from cache, and the cost in dollars, broken down by kind of work, by day or by model. | In a conversation and the nightly tidy-up. |
 

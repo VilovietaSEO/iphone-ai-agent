@@ -3,6 +3,8 @@ import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { checkpointHeading } from "./history/checkpoint-contract.mjs";
 import { historyPair } from "./compaction.mjs";
+import { findExchanges } from "./history/find-exchanges.mjs";
+import { openExchanges } from "./history/open-exchanges.mjs";
 
 export { checkpointCap, recoverCheckpoint, validateCheckpoint } from "./history/checkpoint-contract.mjs";
 export { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
@@ -122,6 +124,14 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
     transcriptTurns = active.rows.filter(transcriptTurn => transcriptTurn.seq > through);
   }
 
+  async function allExchanges() {
+    await load();
+    const archived = await readTranscriptRows(files.archive);
+    rejectedArchiveRows = archived.rejected;
+    return [...new Map([...archived.rows, ...transcriptTurns].map(transcriptTurn => [transcriptTurn.seq, transcriptTurn])).values()]
+      .sort((a, b) => a.seq - b.seq);
+  }
+
   async function replace(path, content) {
     const temporary = `${path}.${process.pid}.tmp`;
     await writeFile(temporary, content, { mode: 0o600 });
@@ -218,25 +228,8 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       const found = [...archived.rows, ...transcriptTurns].findLast(transcriptTurn => flat(transcriptTurn.user).includes(wanted));
       return found ? { at: new Date(found.at).toISOString() } : null;
     },
-    async search(query, limit = 8) {
-      await load();
-      const words = [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 2))].slice(0, 8);
-      if (!words.length) return [];
-      const archived = await readTranscriptRows(files.archive);
-      rejectedArchiveRows = archived.rejected;
-      const excerpt = (value, word) => {
-        const at = Math.max(0, value.toLowerCase().indexOf(word) - 120);
-        return `${at ? "…" : ""}${value.slice(at, at + 320).replace(/\s+/g, " ")}${value.length > at + 320 ? "…" : ""}`;
-      };
-      return [...new Map([...archived.rows, ...transcriptTurns].map(transcriptTurn => [transcriptTurn.seq, transcriptTurn])).values()].map(transcriptTurn => {
-        const text = `${transcriptTurn.user}\n${transcriptTurn.assistant}`.toLowerCase();
-        const hits = words.filter(word => text.includes(word));
-        return { transcriptTurn, hits };
-      }).filter(item => item.hits.length >= Math.ceil(words.length / 2))
-        .sort((a, b) => b.hits.length - a.hits.length || b.transcriptTurn.seq - a.transcriptTurn.seq).slice(0, limit)
-        .map(({ transcriptTurn, hits }) => ({ id: `t${transcriptTurn.seq}`, at: new Date(transcriptTurn.at).toISOString(),
-          owner: excerpt(transcriptTurn.user, hits[0]), assistant: excerpt(transcriptTurn.assistant, hits[0]) }));
-    },
+    search: async (query, limit = 8) => findExchanges(await allExchanges(), query, limit),
+    open: async request => openExchanges(await allExchanges(), request),
     status: () => ({ turns: transcriptTurns?.length ?? 0, estimate: transcriptTurns ? estimate() : 0, observed, limit, keep,
       checkpointAt: checkpoint?.updatedAt ?? null, recovered: checkpoint?.recovered === true, rejectedActiveRows, rejectedArchiveRows }),
   };

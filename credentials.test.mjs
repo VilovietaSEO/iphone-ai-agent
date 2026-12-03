@@ -370,7 +370,7 @@ test("rewriting the transcript changes the turns in view, the archive and the ch
   assert.equal(await transcript.commit(planned, "## Decisions\n- A summary written from the turns as they were, holding " + falKey + ". [t2]\n"), false,
     "a checkpoint written from the old turns is not accepted");
   assert.deepEqual(await filesHolding(dir, falKey), []);
-  assert.deepEqual((await transcript.search("carried turn")).map(match => match.owner), ["Turn 4 carried [saved as FAL_KEY]", "Turn 3 carried [saved as FAL_KEY]", "Turn 2 carried [saved as FAL_KEY]", "Turn 1 carried [saved as FAL_KEY]"]);
+  assert.deepEqual((await transcript.search("carried turn")).map(match => match.title), ["Turn 4 carried [saved as FAL_KEY]", "Turn 3 carried [saved as FAL_KEY]", "Turn 2 carried [saved as FAL_KEY]", "Turn 1 carried [saved as FAL_KEY]"]);
 
   const reopened = createTranscript({ dir, now: () => evening, limit: 20_000 });
   assert.deepEqual(await reopened.view(), view, "what a restart reads back is the rewritten conversation");

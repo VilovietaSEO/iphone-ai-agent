@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `conversation_open`. After `conversation_search` finds an exchange, the assistant can read it with the exchanges around it, choosing just that one, three either side or ten either side, and read on earlier or later from the ends. The result is quoted history, held to a character budget.
+
+### Changed
+
+- `conversation_search` now returns each match as an id, a date, a short title from the owner's text and a one-line summary of the reply, with the tools used and, for a word found only deep in a long message, a short passage around it. It matches titles first, then summaries, then the full text, and ignores filler words. Before, it returned a raw excerpt of both sides.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added
