@@ -13,6 +13,7 @@ import { systemPrompt } from "./prompts.mjs";
 import { chartMarkdown, chartSchema } from "./chart.mjs";
 import { loadSkill, requestedSkills, skillCatalog } from "./skills.mjs";
 import { openPage, openSize } from "./history/open-exchanges.mjs";
+import { createLargeResultGate } from "./large-result-gate.mjs";
 import { settingsOf } from "./autonomy-state.mjs";
 import { chooseModel, refusedByProvider } from "./model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "./todos.mjs";
@@ -144,7 +145,9 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
   const transcripts = new Map();
   const artifactReads = new Set(["report_artifact_read", "artifact_read"]);
   const scopedReads = artifacts => scoped(artifacts, mcp.reads);
+  const gates = new WeakMap();
   const scoped = (artifacts, list, limit = 16_000, window = 10_000) => list.map(tool => ({ ...tool, run: async args => {
+    const gate = (gates.get(list) ?? gates.set(list, createLargeResultGate({ limit })).get(list));
     if (Buffer.byteLength(JSON.stringify(args)) > 6000) return { error: "Use a narrower read." };
     if (tool.name === "memory_get" && typeof args.path === "string" &&
         reservedPaths.includes(args.path.toLowerCase().replace(/\.md$/, ""))) {
@@ -175,10 +178,10 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     }
     const encoded = JSON.stringify(result);
     for (const match of (encoded ?? "").matchAll(/"artifactId":"([^"\\]{8,600})"/g)) artifacts.add(match[1]);
-    if (!encoded || reservedPaths.some(path => encoded.toLowerCase().includes(path)) || Buffer.byteLength(encoded) > limit) {
+    if (!encoded || reservedPaths.some(path => encoded.toLowerCase().includes(path))) {
       return { error: "Result withheld or too large. Narrow the request." };
     }
-    return result;
+    return gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded) ?? result;
   } }));
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));

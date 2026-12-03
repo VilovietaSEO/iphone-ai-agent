@@ -53,7 +53,7 @@ test("the transcript keeps every turn on disk, plans a tail to keep, and archive
   assert.equal(await reopened.commit(plan, good.replaceAll("[t3]", "[t7]")), true);
   const after = await reopened.view();
   assert.deepEqual(after.messages.map(item => item.content.slice(0, 10)), ["Question 8", "Answer 8 w", "[Credentia", "Noted.", "One more w", "Sure."]);
-  assert.match(after.checkpoint, /^## Earlier in this conversation\n\n_A checkpoint of older turns[^\n]+\n\n### Decisions\n- Alex chose the annual plan/);
+  assert.match(after.checkpoint, /^## Earlier in this conversation\n\n_A checkpoint of older turns[^\n]+\n\n_Compaction note: older conversation was compacted (?:on [^,]+ UTC|earlier), through t\d+ \(\d+ exchanges\)\. Nothing was deleted: the full text is kept\. Search it with conversation_search and read it with conversation_open, for example t\d+\. This is compaction number 1\._\n\n### Decisions\n- Alex chose the annual plan/);
   assert.equal(reopened.due(), false);
   assert.equal((await readFile(join(dir, "archive.jsonl"), "utf8")).trim().split("\n").length, 7);
   assert.equal(await reopened.commit(plan, good), false, "a stale plan is refused");

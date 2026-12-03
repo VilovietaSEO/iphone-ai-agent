@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- A compaction note. When older conversation is compacted, the assistant is told when it happened, through which exchange, how many exchanges it covered, that nothing was deleted, how to search and read them with `conversation_search` and `conversation_open`, which compaction it is, and whether it has reduced detail.
+- A large read is described before it is loaded. The first time a tool result is over the usual size, the assistant gets its size, its approximate tokens and the first 500 characters, and can narrow the request or repeat the same call to load all of it, up to four times the usual size.
+
+### Changed
+
+- A tool result over the usual size is no longer refused outright. It is refused only above four times that size.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added
