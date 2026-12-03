@@ -15,8 +15,8 @@ import { during } from "../ledger.mjs";
 import { openTodos } from "../todos.mjs";
 import { recentTalk } from "../jev.mjs";
 import { wallTime } from "../schedules.mjs";
-import { createGoalDelivery } from "./goals/deliver-goal-results.mjs";
-import { goalOrigin, goalReady, goalStatus, runningGoals } from "./goals/goal.mjs";
+import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
+import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
@@ -30,7 +30,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let learnRetryAt = 0;
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
-  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, log, now, limits: selfLimits });
+  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, log, now, zone, limits: selfLimits });
   const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;
@@ -621,7 +621,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         const night = nightlyDue(cached, at);
         const due = sweepSlot(at, zone, settingsOf(cached));
         const sweepDue = due !== null && at >= due + selfLimits.upkeepDelayMs && attempted.upkeep !== due && (a.upkeep?.lastSlot ?? -1) < due;
-        const running = runningGoals(cached).filter(goal => !goalSteps.waiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
+        const running = goalSteps.dayIsSpent(cached, at) ? undefined
+          : runningGoals(cached).filter(goal => !goalSteps.waiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
         if (night && attempted.nightly !== night) {
           attempted.nightly = night;
           await nightly(night).catch(() => log("Nightly consolidation did not finish."));
@@ -635,10 +636,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         } else if (running) {
           await goalSteps.runStep(running.id).catch(() => log("A goal step did not finish."));
         }
-        const active = runningGoals(cached);
+        const active = goalSteps.dayIsSpent(cached, now()) ? [] : runningGoals(cached);
         if (active.some(goal => !goalSteps.waiting(goal, now()))) return now() + 500;
-        if (active.length) return Math.min(...active.map(goalSteps.retryAt));
-        if (cached.autonomy?.goals?.some(goalReady)) return now() + selfLimits.goalDeliveryRetryMs;
+        if (cached.autonomy?.goals?.some(goalResults.pending)) return now() + selfLimits.goalDeliveryRetryMs;
+        if (active.length) return Math.min(...active.map(goalSteps.nextAt));
       } finally {
         busy = false;
       }

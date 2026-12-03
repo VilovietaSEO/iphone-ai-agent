@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
 import { goalReady, goalStatus, openGoals } from "./autonomy/goals/goal.mjs";
-import { goalStepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
+import { assignGoalBudget } from "./autonomy/goals/assign-goal-budget.mjs";
+import { stepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
 import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
 import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
 import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
@@ -562,7 +563,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     } });
 
     const goalTools = actor === "owner" ? [
-      startGoalTool({ state, mutate, text, now, inUse, limits: selfLimits }),
+      startGoalTool({ state, mutate, text, now, inUse, limits: selfLimits,
+        assignBudget: goal => assignGoalBudget({ judge, goal, background: talk?.() || recentTalk(state.history) }) }),
       { name: "interest_update", schema: z.strictObject({ id: z.uuid(), action: z.enum(["drop", "keep"]) }),
         description: "Change something you noted Alex is interested in. Drop it when he says he is not interested or to stop looking into it; it will not be raised again. Keep it when he says he does want you to stay on it. The IDs are in self_status.",
         run: ({ id, action }) => {
@@ -656,7 +658,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           }
         } },
       ...(actor !== "owner" ? [] : [{ name: "autonomy_settings", schema: settingsChange,
-        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, and the waits between them. Send only the fields to change. Send no fields to read the current settings.",
+        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
         run: async ({ paused: pause, ...changes }) => {
           const changing = pause !== undefined || Object.keys(changes).length > 0;
           if (changing && !await mayGoAhead(`Change how the assistant runs itself: ${JSON.stringify({ ...(pause === undefined ? {} : { paused: pause }), ...changes })}`)) return { error: notAsked };
@@ -885,8 +887,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     const report = actor === "upkeep" ? { name: "report_upkeep", schema: upkeepReport,
       description: "Finish the sweep. Choose quiet, or propose one text with evidence IDs from this run." }
       : actor === "nightly" ? { name: "report_nightly", schema: nightlyReport, description: "Finish the nightly consolidation." }
-        : actor === "goal" ? { name: "goal_progress", schema: goalStepReportSchema,
-          description: "Finish this step: continue when more remains, done with the text for Alex, or blocked with the one question only he can answer." }
+        : actor === "goal" ? { name: "goal_progress", schema: stepReportSchema({ updateRequired: task.plan?.updateRequired }),
+          description: "Finish this step: continue when more remains, with an update for Alex when this step asks for one or he should hear something now; done with the text for Alex; or blocked with the one question only he can answer." }
           : null;
 
     return {

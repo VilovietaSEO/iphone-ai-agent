@@ -25,6 +25,24 @@ export const judgments = {
       ask_first: "Check with him first. It sends or shares something with other people in his name that he did not ask to send, spends real money he has not agreed to, removes or overwrites something of his that he did not mention, goes against a rule of his, or has no clear link to anything he said, set up or would expect.",
     },
   },
+  work_budget: {
+    instructions: "Alex asked his assistant for work that takes many steps, and it is about to work on it in the background by itself. One step is one working session: a round of searching, reading, writing or building. Below is the conversation when shown, then what he asked, what done looks like and where the work stands. Decide how many steps to give it before it stops to be judged against what done looks like. It can be given more afterwards, so size it to the work, not to the worst case.",
+    choices: {
+      steps_24: "A contained job with a clear end: one question answered well, one document, one list sorted, one fix.",
+      steps_48: "A job with several parts: research across a handful of sources and a write-up, or one thing built and checked.",
+      steps_64: "A larger study or build with one finished result at the end: many sources, many pages or many records.",
+      steps_88: "Long work in stages, where each stage builds on the last, such as a site of several pages or a deep research report.",
+      steps_112: "Very long work he expects to take a long time, or that he asked to be thorough or exhaustive.",
+      steps_136: "Open-ended work he wants kept going and built on, or a loop, with no natural end soon.",
+    },
+  },
+  done_yet: {
+    instructions: "Alex's assistant has been working in the background on something he asked for and has used the steps it was given. Below is what he asked, what done looks like or when it should end, and where the work stands now in the assistant's own words. Decide whether that has been met yet.",
+    choices: {
+      met: "What done looks like has been reached, or the end he named has come. Nothing he asked for is still missing.",
+      not_met: "Something he asked for is still missing, or he asked for it to keep going and the end he named has not come.",
+    },
+  },
   still_worth_sending: {
     instructions: "The assistant prepared the text below for Alex a while ago and held it. Since then the two of them have talked, as shown. Decide whether the held text should still be sent.",
     choices: {

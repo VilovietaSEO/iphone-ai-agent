@@ -7,6 +7,8 @@ export const goalStatus = Object.freeze({ active: "active", blocked: "blocked", 
 export const goalOutcome = Object.freeze({ completed: "completed", needsInput: "needs_input", exhausted: "exhausted", failed: "failed" });
 export const goalDelivery = Object.freeze({ pending: "pending", attempted: "attempted", accepted: "accepted", unknown: "unknown" });
 export const goalOrigin = Object.freeze({ inferred: "inferred" });
+export const goalKind = Object.freeze({ goal: "goal", loop: "loop" });
+export const goalBudgets = Object.freeze([24, 48, 64, 88, 112, 136]);
 
 export const goalAttachmentSchema = z.strictObject({
   title: z.string().min(1).max(100),
@@ -27,10 +29,19 @@ export const goalSchema = z.strictObject({
   deliveryOutcome: z.enum(Object.values(goalDelivery)).optional(),
   skills: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)).max(4).optional(),
   origin: z.enum(Object.values(goalOrigin)).optional(),
+  kind: z.enum(Object.values(goalKind)).optional(),
+  everyMinutes: z.number().int().min(5).max(10_080).optional(),
+  budget: z.number().int().refine(steps => goalBudgets.includes(steps)).optional(),
+  budgetFrom: z.number().int().nonnegative().optional(),
+  checkInEvery: z.number().int().min(4).max(96).optional(),
+  toldAtStep: z.number().int().nonnegative().optional(),
+  update: text(900).optional(),
+  resumeAt: at.optional(),
 });
 
 export const goalReady = goal => goal.status === goalStatus.ready
   && (goal.deliveryOutcome === undefined || goal.deliveryOutcome === goalDelivery.pending);
 export const openGoals = state => (state.autonomy?.goals ?? [])
   .filter(goal => goal.status === goalStatus.active || goal.status === goalStatus.blocked || goal.status === goalStatus.ready);
+export const askedFor = goal => goal.origin !== goalOrigin.inferred;
 export const runningGoals = state => (state.autonomy?.goals ?? []).filter(goal => goal.status === goalStatus.active);

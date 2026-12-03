@@ -45,6 +45,8 @@ export const settingsSchema = z.strictObject({
   meetingDebrief: z.boolean().optional().describe("Whether to follow up after each meeting: record what was promised, update the CRM and draft the follow-up."),
   interestFollowUps: z.boolean().optional().describe("Whether to look into something he says he is interested in, once, without being asked."),
   interestsPerDay: z.number().int().min(0).max(5).optional().describe("How many such follow-ups you may start in a day."),
+  goalCheckInEvery: z.number().int().min(4).max(96).optional().describe("How many steps of background work pass between the short updates you text him about it. 24 when he has not said."),
+  goalStepsPerDay: z.number().int().min(4).max(1000).optional().describe("The most steps of background work you may run in one day, across all goals. This is the guard on what long work costs. Raise it when he says to go harder, lower it when he says to slow down."),
   models: modelsSchema.optional(),
   sitePermissions: z.strictObject({
     always: z.array(z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,39}$/)).max(24).optional(),
@@ -63,7 +65,7 @@ export const defaultSettings = {
   sweeps: true, learning: true, dailyTexts: 3, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
   sweepEveryHours: 1, sweepStartHour: 8, sweepEndHour: 17, sweepWeekends: true, deliverFrom: "08:00", deliverUntil: "21:00",
   meetingReminderMinutes: [30, 10], replyReminders: true, meetingPrep: true, meetingDebrief: true,
-  interestFollowUps: true, interestsPerDay: 2,
+  interestFollowUps: true, interestsPerDay: 2, goalCheckInEvery: 24, goalStepsPerDay: 144,
 };
 export const settingsOf = state => ({ ...defaultSettings, ...(state.autonomy?.settings ?? {}) });
 
@@ -109,6 +111,7 @@ export const autonomySchema = z.strictObject({
     day: z.iso.date(), edits: z.number().int().nonnegative(), crm: z.number().int().nonnegative(),
   }).optional(),
   upkeep: z.strictObject({ lastSlot: at.optional(), lastSummary: text(300).optional() }).optional(),
+  goalDay: z.strictObject({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), steps: z.number().int().nonnegative() }).optional(),
   nightly: z.strictObject({
     lastDate: z.iso.date().optional(), slot: z.number().int().min(0).max(13).optional(),
     summary: text(400).optional(),

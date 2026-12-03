@@ -3,7 +3,22 @@ import { goalDelivery, goalOutcome, goalReady, goalStatus } from "./goal.mjs";
 
 export function createGoalDelivery({ store, serial, work, gate, zone, now, log, limits, saveCached, dispatchText, saveDeliverySettlement }) {
   const attachmentRetryAt = new Map();
-  const due = (goal, at) => goalReady(goal) && at >= (attachmentRetryAt.get(goal.id) ?? 0);
+  const updateWaiting = goal => goal.status === goalStatus.active && Boolean(goal.update);
+  const resultDue = (goal, at) => goalReady(goal) && at >= (attachmentRetryAt.get(goal.id) ?? 0);
+  const due = (goal, at) => resultDue(goal, at) || updateWaiting(goal);
+
+  async function deliverUpdates() {
+    await serial(async () => {
+      const { state, revision } = await store.load();
+      if (state.autonomy?.paused) return;
+      const waiting = (state.autonomy?.goals ?? []).filter(updateWaiting);
+      if (!waiting.length) return;
+      const updates = waiting.map(goal => goal.update);
+      for (const goal of waiting) delete goal.update;
+      await saveCached(state, revision);
+      for (const update of updates) await dispatchText("Goal update", update);
+    });
+  }
 
 async function deliver() {
   const context = gate();
@@ -12,6 +27,7 @@ async function deliver() {
   const open = context.window.start < context.window.end ? minutes >= context.window.start && minutes < context.window.end
     : minutes >= context.window.start || minutes < context.window.end;
   if (!open) return;
+  await deliverUpdates().catch(() => log("A goal update could not be delivered."));
   await serial(async () => {
     const { state, revision } = await store.load();
     if (state.autonomy?.paused) return;
@@ -22,7 +38,7 @@ async function deliver() {
     const attachments = new Map();
     const at = now();
     for (const goal of ready) {
-      if (!due(goal, at)) continue;
+      if (!resultDue(goal, at)) continue;
       const attachment = goal.attach ? await work.attachment(goal.id, goal.attach) : undefined;
       if (goal.attach && !attachment) {
         attachmentRetryAt.set(goal.id, now() + limits.goalDeliveryRetryMs);
@@ -52,5 +68,5 @@ async function deliver() {
   });
 }
 
-  return { due, deliver };
+  return { due, deliver, pending: goal => goalReady(goal) || updateWaiting(goal) };
 }

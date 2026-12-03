@@ -41,6 +41,7 @@ export const describeSettings = (settings, paused) => [
   `reminders about open replies and promises ${settings.replyReminders ? "on" : "off"}`,
   `a brief before each meeting ${settings.meetingPrep ? "on" : "off"}, follow-up after each meeting ${settings.meetingDebrief ? "on" : "off"}`,
   `${settings.cooldownMinutes} minutes after Alex texts and ${settings.spacingMinutes} minutes between texts`,
+  `an update on background work every ${settings.goalCheckInEvery} steps, up to ${settings.goalStepsPerDay} steps of it a day`,
 ].join("; ") + ".";
 
 export function runHeader(runRequest, state) {
