@@ -10,9 +10,13 @@ Start with the supplied title and orientation. Let a strong title, quiet lede, v
 
 Put the outcome and the main action where the reader will find them quickly. Give one large visual or real result room to stand out and keep secondary controls quiet. Vary rhythm with a ruled list, a reading band, a composed feature or one elevated panel. Give light and dark variants the same hierarchy through differences in tone and surface depth. Keep repeated cards for comparable items. At phone widths check actual long words, code, tables, media and form controls with the real labels. Give intrinsically wide data its own labeled scroll region where necessary.
 
-## Question-led portal
+## Portal-style chapter packaging
 
-Use the reader's words for each title. Give the answer a visible first line or small useful preview. Put urgent or central questions first, then order the rest by the reader's decision. Expand in place by default. Keep long content deep-linkable and leave an ordinary reading path for people who want the whole document. Use wide cards for important questions, long labels and figures. Avoid empty grid holes where cards change span.
+Keep the chapter titles and the order of the argument. Give each chapter a small summary and one or more useful notes. Let readers preview, continue in order, or jump into deeper evidence. Use whole-width rows for significant material and reserve grids for collections that genuinely read side by side. Borrow the reference's layering, compact pacing, navigation and full reading path. Keep Q&A cards for a Q&A assignment. Use [editorial accordions and connected reading](editorial-accordions.md) for archives and onward links.
+
+## Give comparable ideas their own surfaces
+
+When one bordered box contains several standalone headings and paragraphs, check whether the reader is meant to compare or choose among those ideas. If so, give each idea its own card with a title, one emphasized takeaway and a short visible preview. Give supporting cards related white or muted surfaces and feature the most useful item with a stronger tint and a slightly deeper shadow. Keep dividers for prose that reads in sequence. Place longer evidence under a descriptive disclosure, and preserve the original headings and reading order when the cards stack on a phone.
 
 ## Review the two compositions
 

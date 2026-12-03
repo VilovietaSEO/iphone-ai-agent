@@ -1,0 +1,4 @@
+.reading-room .reading-copy { max-inline-size: 45rem; }
+.reading-room .hero h1 { text-wrap: balance; }
+.reading-room .standfirst { max-inline-size: 53ch; }
+.reading-room .chapter { border-block-start-color: var(--control); }

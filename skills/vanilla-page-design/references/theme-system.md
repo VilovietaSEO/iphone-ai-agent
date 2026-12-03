@@ -21,3 +21,7 @@ When the site exposes an address-bar color, check it on the target browser as we
 ## Review color in actual use
 
 Check resting, hovered, focused, open, selected, visited, validation and disabled states where used. Check text over gradients and photos at the weakest point and keep focus rings clear of clipping. Allow text resize, preserve forced-color defaults where possible, and turn off ornamental animation for reduced motion. Test cold navigation under an opposite OS preference with a stored override as well as the settled view.
+
+## When the brief favors white
+
+Choose one dominant white and use it for the canvas, chapter body and closed reading rows. Use warmer or cooler whites for one alternate surface when the change helps the reader orient. Establish sequence with ink, type, rules and space. Assign sky or mint to small meaningful cues or to a selected editorial module. A set of comparable ideas can use visibly different white, cool and mint surfaces under one featured blue card. Give the cards a shared soft shadow and let the featured card lift slightly more. Keep the surrounding reading canvas white so the surfaces have room to work. Avoid alternating chapter grounds and filled badges that compete with the typography. Review actual area coverage as well as contrast.

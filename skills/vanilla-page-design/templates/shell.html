@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="{{LANG}}" data-theme-key="{{THEME_KEY}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {{ROBOTS}}
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="{{DECK}}">
+  <title>{{TITLE_TEXT}}</title>
+  <script src="{{ASSETS}}theme.js"></script>
+  <link rel="stylesheet" href="{{ASSETS}}guide.css">
+  <link rel="stylesheet" href="{{ASSETS}}{{LAYOUT}}.css">
+  {{PALETTE}}
+  <script defer src="{{ASSETS}}reader.js"></script>
+</head>
+<body class="{{LAYOUT}}">
+  <a class="skip" href="#guide-title">Skip to the guide</a>
+  <header class="masthead frame">
+    <a class="wordmark" href="#guide-title">{{NAME}}</a>
+    <div class="appearance" hidden>
+      <label for="theme">Appearance</label>
+      <span class="picker"><select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></span>
+    </div>
+  </header>
+  {{MAIN}}
+  <div class="reading-dock" hidden>
+    <section class="search-results" aria-labelledby="results-title" hidden>
+      <div class="panel-head"><h2 id="results-title" tabindex="-1">Search results</h2><button type="button" data-close-results>Close</button></div>
+      <p data-search-status></p>
+      <ol data-results></ol>
+    </section>
+    <div class="dock-row">
+      <form role="search" class="guide-search">
+        <label class="visually-hidden" for="guide-query">Search this guide</label>
+        <input id="guide-query" name="q" type="search" placeholder="Search this guide" maxlength="256" autocomplete="off" enterkeyhint="search">
+        <button type="submit" aria-label="Find sections">→</button>
+      </form>
+      <button class="contents-button" type="button" aria-haspopup="dialog"><span aria-hidden="true" class="contents-icon"></span>Contents</button>
+    </div>
+  </div>
+  <dialog class="contents-sheet" aria-labelledby="contents-title">
+    <div class="panel-head"><h2 id="contents-title">On this page</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></div>
+    <nav aria-label="On this page">{{TOC}}</nav>
+  </dialog>
+  <script type="application/json" id="guide-index">{{INDEX}}</script>
+</body>
+</html>
