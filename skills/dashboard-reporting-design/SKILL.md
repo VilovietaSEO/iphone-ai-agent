@@ -1,7 +1,7 @@
 ---
 name: dashboard-reporting-design
 description: Design, review, or build data dashboards, fixed reports, and configurable report editors. Use for KPI cards, chart and table selection, shared date and comparison controls, report layout, metric pickers, and editable narrative. Owns the reporting experience and its data requirements alongside Database Design and Systems Design.
-tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect_status, view_image, extract_url, extract_url_status]
+tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status]
 ---
 
 # Dashboard Reporting Design

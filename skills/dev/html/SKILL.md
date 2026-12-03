@@ -1,7 +1,7 @@
 ---
 name: html
 description: "Repair or extend an existing HTML/CSS/JavaScript page in its current source and prove the behaviour on a deployed preview. Use when the owner asks to fix, change or add to a page that already exists in one of your projects: 'fix the menu on the page', 'the layout breaks on my phone', 'add a section to that page', 'the button does nothing', 'change the form'. New pages and new sites belong to site-builder; a Next.js app belongs to nextjs."
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove]
 ---
 
 # Html

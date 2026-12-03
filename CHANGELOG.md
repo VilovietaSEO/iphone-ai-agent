@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-03
+
+### Added
+
+- A `site_program_list` tool. It lists every program the site tools can run, whether each is installed right now and in which folder, and the folders searched. It looks again on every call, and the site-builder instructions tell the assistant to run it after an install and before saying a program is missing.
+
+### Fixed
+
+- A program installed with npm, bun, volta, cargo, pnpm or nvm is found. The site tools used to look only in Homebrew's folder, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`, so a program installed anywhere else read as not installed and the assistant asked for it to be installed again. Those folders are searched too, and again on every call, so an install made after startup is seen at once.
+- A "not installed" answer names the folders searched and points to Homebrew, which always lands in a folder that is searched.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

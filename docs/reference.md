@@ -85,7 +85,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 115 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 116 of its own in 19 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -299,6 +299,7 @@ Each is offered only while a skill that uses it is in use. Where it is offered d
 | `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | In a conversation only, never in background work. |
 | `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | In a conversation only, never in background work. Only the `site-builder` skill brings it. |
 | `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | In a conversation and in every kind of background work. |
+| `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | In a conversation and in every kind of background work. |
 | `site_permission` | Record the owner's answer about a service the site tools may use. | In a conversation only, never in background work. |
 
 ### Your private Tailscale network
@@ -464,7 +465,7 @@ The assistant builds and ships things by running command-line programs on the Ma
 
 ### Programs that work from the start
 
-`git`, `gh`, `vercel` and `netlify` are switched on from the start. The assistant looks for a program in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `/usr/bin`, so one installed anywhere else is not found.
+`git`, `gh`, `vercel` and `netlify` are switched on from the start. The assistant looks for a program in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/Library/pnpm` and `/usr/bin`, so one installed anywhere else is not found.
 
 ### Adding another program
 

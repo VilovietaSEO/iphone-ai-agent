@@ -1,7 +1,7 @@
 ---
 name: research-system-architecture-diagram
 description: "Research and fact-check a software system architecture, then create an evidence-labeled diagram and deliver it as a page the owner can open. Use for system design visuals, architecture reviews, and translating an existing or proposed implementation into a defensible diagram: 'diagram how this system works', 'draw the architecture', 'show me the data flow', 'map what talks to what', 'is this design sound, show me'. The diagram comes as an artifact page, or as Mermaid text in a file when the owner asks for that."
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, view_image, extract_url, extract_url_status]
+tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status]
 ---
 
 # Research System Architecture Diagram
