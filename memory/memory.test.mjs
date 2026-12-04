@@ -294,6 +294,13 @@ test("flush outbox: an empty outbox makes no replica call", async () => {
   assert.equal(fixture.calls.length, 0);
 });
 
+test("flush outbox: a replica result with extra fields is accepted", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: true, conflict: false, extra: 1, note: { path: "n/extra.md", revision: 3, title: "t" } }));
+  await fixture.write("n/extra", "text");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 0 });
+  assert.equal(fixture.ledger.replicaRevisionOf("n/extra"), 3);
+});
+
 const createReconcileFixture = () => {
   const database = openMemoryDatabase({ file: temporaryDatabase().file });
   const localMemory = createSqliteMemory({ database });
@@ -362,6 +369,18 @@ test("reconcile: a local-only edit with no recorded replica revision stays local
   assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault version");
   assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 1);
   assert.deepEqual(fixture.ledger.pending().map(row => row.path), ["n/one"]);
+});
+
+test("reconcile: a replica result with extra fields is accepted", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  const original = fixture.replicaMemory.call.bind(fixture.replicaMemory);
+  fixture.replicaMemory.call = async (name, args) => {
+    const result = await original(name, args);
+    return result.ok ? { ...result, conflict: false, extra: 1, note: { ...result.note, title: "t" } } : result;
+  };
+  assert.deepEqual(await fixture.reconcile(), { reachable: true });
+  assert.equal(await localText(fixture, "n/one"), "first");
 });
 
 test("reconcile: an unreachable replica returns reachable false and changes nothing", async () => {

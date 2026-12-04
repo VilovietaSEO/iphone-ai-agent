@@ -1,11 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
-import { memoryGetResultSchema, memoryNoteNotFound, memoryPutResultSchema, memoryTool } from "./memory-port.mjs";
+import { memoryGetResultSchema, memoryNoteNotFound, memoryPutResultSchema, memoryTool, vaultGetResultSchema } from "./memory-port.mjs";
 import { writeFileAtomically } from "./write-file-atomically.mjs";
 
 async function readReplica(replicaMemory, vault, path) {
-  const result = memoryGetResultSchema.parse(await replicaMemory.call(memoryTool.get, { vault, path }));
+  const result = vaultGetResultSchema.parse(await replicaMemory.call(memoryTool.get, { vault, path }));
   if (result.ok) return result.note;
   if (result.error === memoryNoteNotFound) return undefined;
   throw new Error("The replica could not read a note.");

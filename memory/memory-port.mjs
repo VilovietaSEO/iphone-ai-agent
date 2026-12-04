@@ -21,6 +21,17 @@ export const memoryPutResultSchema = z.union([
   z.strictObject({ ok: z.literal(false), error: z.string() }),
 ]);
 
+export const vaultGetResultSchema = z.union([
+  z.object({ ok: z.literal(true), note: z.object({ path: z.string(), content: z.string(), revision }) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
+export const vaultPutResultSchema = z.union([
+  z.object({ ok: z.literal(true), note: z.object({ path: z.string(), revision }) }),
+  z.object({ ok: z.literal(false), conflict: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+]);
+
 export const memoryPutArgumentsSchema = z.strictObject({
   path: z.string().min(1),
   content: z.string(),

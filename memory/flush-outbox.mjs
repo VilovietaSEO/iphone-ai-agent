@@ -1,4 +1,4 @@
-import { memoryGetResultSchema, memoryPutResultSchema, memoryTool } from "./memory-port.mjs";
+import { memoryGetResultSchema, memoryTool, vaultPutResultSchema } from "./memory-port.mjs";
 
 export async function flushOutbox({ localMemory, ledger, replicaMemory, vault, log = () => {}, most = 20, allowed = () => true }) {
   let pushed = 0;
@@ -8,7 +8,7 @@ export async function flushOutbox({ localMemory, ledger, replicaMemory, vault, l
     const baseRevision = ledger.replicaRevisionOf(path);
     let result;
     try {
-      result = memoryPutResultSchema.parse(await replicaMemory.call(memoryTool.put, {
+      result = vaultPutResultSchema.parse(await replicaMemory.call(memoryTool.put, {
         vault, path, content: local.note.content, ...(baseRevision === undefined ? {} : { baseRevision }),
       }));
       if (!result.ok && !result.conflict) throw new Error("The replica refused the note.");
