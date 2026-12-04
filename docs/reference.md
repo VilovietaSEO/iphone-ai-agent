@@ -539,6 +539,51 @@ This is the list the `site-builder` skill carries of the programs people most of
 | ffmpeg, magick, cwebp | Converting video and images | brew install ffmpeg imagemagick webp | None | ffmpeg -version |
 | jq, curl, rsync, zip | Reading JSON, fetching, copying, packing | Already on the Mac, or brew install jq | None | jq --version |
 
+## Context packets
+
+A context packet is one short text the assistant reads at the start of every request: 8 of them, each about one thing. You can ask the assistant to read or change any of them. It changes them itself only from what you said, and each change must quote your own words.
+
+The second column is the first sentence of what the assistant reads about the packet, so “the owner” means you.
+
+| Packet | What it holds | Who may change it | Its skill |
+| --- | --- | --- | --- |
+| SOUL | The owner's standing rules for voice and character, and the owner's two lists, Go ahead without asking and Always ask first. | you (by asking) | `packet-soul` |
+| PROACTIVE PREFERENCES | What the owner wants to hear about unprompted, what never, when and how, and what the owner's responses show. | you (by asking), the assistant's learning after conversations and the nightly tidy-up | `packet-preferences` |
+| TOOL PREFERENCES | How the owner wants tools, accounts and programs used, which route or program for which job, what to avoid, and what each connected tool can and cannot do on this setup. | you (by asking), the assistant's learning after conversations and the nightly tidy-up | `packet-tools` |
+| USER | Who the owner is, how the owner works and decides, how the owner writes, what the owner is focused on, the people and companies that matter, and the interests the owner has voiced. | you (by asking), the assistant's learning after conversations and the nightly tidy-up | `packet-user` |
+| AGENTS | Working conventions, lessons about how to do the work, and the go-aheads you learned. | you (by asking) and the nightly tidy-up | `packet-agents` |
+| HEARTBEAT | The checklist read at each sweep. | you (by asking) and the nightly tidy-up | `packet-heartbeat` |
+| MEMORY | Durable facts, preferences, commitments and decisions about the owner's world. | you (by asking), the assistant's learning after conversations, the hourly check and the nightly tidy-up | `packet-memory` |
+| CURRENT PICTURE | Who is who, this week, open loops and active work, rebuilt as a whole. | the hourly check and the nightly tidy-up | `packet-picture` |
+
+Each packet has its own skill, `packet-<name>`, that holds what belongs in it and what does not.
+
+A request is built in this order: the system text, the packets, the earlier conversation, and your newest message. The system text holds only fixed instructions and never changes, so the start of every request stays the same and the provider can cache it. The packets come after it, from the least often changed to the most, so a change to one disturbs as little as possible.
+
+## Memory
+
+The assistant keeps its notes, its state and its context packets on this Mac first, in a local database at `memory/memory.db` inside the data folder. Nothing in a text waits on the network for them, and the assistant runs with no MCP Scraper at all.
+
+A readable Markdown copy of the packets and the owner context is kept under `memory/export/`. It is read-only: open it to see what the assistant knows, but change it by asking the assistant, because the copy is never read back.
+
+When MCP Scraper and a vault are set, the vault is a background replica. Each change is written locally first and sent to the vault in the background, so a vault outage never stops a text. If the local database is ever empty, the assistant restores it from the vault on start. If the vault and this Mac both changed a note, this Mac's version wins and the vault's version is kept under `memory/conflicts/`. Until the first copy reaches the vault, the local database is the only copy.
+
+### What stays in MCP Scraper
+
+Mail, calendar, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save stay in MCP Scraper. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.
+
+### Looking back through the conversation
+
+When older conversation is compacted, the summary says when, through which exchange, that nothing was deleted, and how to read the rest. `conversation_search` finds exchanges by a few words and `conversation_open` reads one with the exchanges around it. The file tools cannot read the data folder, so the assistant goes through these two.
+
+### Choosing where notes are kept
+
+`EA_MEMORY=auto` keeps them locally and copies them to the vault when one is set. `EA_MEMORY=local` never copies them. `EA_MEMORY=scraper` keeps them only in the vault.
+
+### Other tools
+
+Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with `mcp_server_add` and either an address or a command that runs on this Mac, or name its command-line program in `EA_SITE_PROGRAMS`. A command that runs on this Mac asks for your approval each time it is connected, and `EA_STDIO_SERVERS=0` turns that off.
+
 ## Settings
 
 Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one to a line. Change a line, save the file and restart the assistant for it to take effect.
@@ -550,8 +595,6 @@ Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one
 | `EA_OWNER_NUMBER` | Your own mobile number in international format, such as +15555550100. The assistant answers texts from this number and nobody else. | Empty |
 | `EA_OWNER_NAME` | Your first name. The assistant uses it when it talks about you and to you. | Empty |
 | `OPENROUTER_API_KEY` | OpenRouter key. The model, Meta Muse Ember, is called through OpenRouter. Get one at https://openrouter.ai/keys | Empty |
-| `MCP_SCRAPER_API_KEY` | MCP Scraper key. Mail, calendar, Slack, CRM, web research and the assistant's own saved state all go through MCP Scraper. Get one at https://mcpscraper.dev | Empty |
-| `EA_STATE_VAULT` | The exact name of a private, unshared Memory vault in your MCP Scraper account. The assistant keeps its state and its notes about you there. Create the vault in MCP Scraper first. | Empty |
 
 ### Recommended settings
 
@@ -568,9 +611,13 @@ Remove the leading "# " to use one.
 
 | Setting | What it does | In the example file |
 | --- | --- | --- |
+| `MCP_SCRAPER_API_KEY` | MCP Scraper key. Recommended, not required. It adds mail, calendar, Slack, CRM, web research and memory search, and its vault keeps a background copy of the assistant's notes. Get one at https://mcpscraper.dev | Empty |
+| `EA_STATE_VAULT` | The exact name of a private, unshared Memory vault in your MCP Scraper account. Optional. With it the assistant keeps a background copy of its notes there, which restores them if the local database is ever empty. Create the vault in MCP Scraper first. | Empty |
+| `EA_MEMORY` | Where the assistant keeps its notes: auto keeps them in the local database and copies them to the vault when MCP Scraper and a vault are set, local never copies them, scraper keeps them only in the vault. The default is auto. | `auto` |
+| `EA_STDIO_SERVERS` | 0 stops the assistant from connecting MCP servers that run as a program on this Mac. Connecting one still needs your approval each time. | `0` |
 | `EA_OWNER_ABOUT` | One or two sentences about you, used once when the assistant is first set up. | Empty |
 | `IMSG_BIN` | Where the imsg program lives, when it is not at /opt/homebrew/bin/imsg. | `/opt/homebrew/bin/imsg` |
-| `EA_DATA_DIR` | Folder for the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
+| `EA_DATA_DIR` | Folder for the assistant's notes database, the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
 | `EA_STATE_PATH` | The note inside the vault that holds the assistant's state. | `executive-text/worker-state-v1` |
 | `IMESSAGE_OPENROUTER_KEY` | A separate OpenRouter key for the assistant, used in place of OPENROUTER_API_KEY. | Empty |
 | `EA_MODEL` | The assistant's usual model. Any OpenRouter model that supports tool calling. A skill can name a different one for its own work. | Empty |
@@ -602,7 +649,7 @@ The assistant keeps its working files in one data folder on the Mac, `~/Library/
 | What | Where |
 | --- | --- |
 | Your settings and keys | `~/.config/aa-personal-assistant/env` |
-| The assistant's saved state and its notes about you | The vault named in `EA_STATE_VAULT`, in your MCP Scraper account |
+| A background copy of the assistant's notes and state | The vault named in `EA_STATE_VAULT`, in your MCP Scraper account, when you set one |
 | The log | `~/Library/Logs/aa-personal-assistant.log` |
 
 ### Inside the data folder
@@ -631,5 +678,6 @@ Each of these appears the first time the assistant needs it, so a new install ha
 | `computers/<computer-name>.key.pub` | The public half of that key: the one line the other computer keeps. |
 | `computers/connect-<computer-name>.command` | The setup file made for one computer, which you run once on that computer. It holds the public half of the key and no secret. For a Linux computer the name ends in .sh. |
 | `computers/known_hosts` | The identity each connected computer showed the first time, so a different computer at the same address is refused. |
+| `memory/memory.db` | The assistant's notes, state and context packets, in one local database. This is the working copy. Two small files named memory.db-wal and memory.db-shm sit beside it while it is open. |
 | `memory/export/context-packets.md` | A readable copy of the context packets, rewritten each time they are loaded. Read it, but change them by asking the assistant: this copy is never read back. |
 | `agent-runs.json` | The Codex and Claude Code runs it started: where, at which level, how each ended and the session to continue. The agents' own messages stay on the computer they ran on. |

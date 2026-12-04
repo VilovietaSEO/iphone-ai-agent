@@ -13,14 +13,23 @@ Once it is running, [the reference](reference.md) lists everything you can ask i
 - **Node 24 or newer.** `brew install node` installs it.
 - **Google Chrome**, if you want the assistant to send PDF files. Everything else works without it.
 - **An OpenRouter account and key.** The model is called through OpenRouter and you pay OpenRouter for what it uses. Create a key at https://openrouter.ai/keys
-- **An MCP Scraper account and key.** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and where it keeps its own notes. Create a key at https://mcpscraper.dev
+- **An MCP Scraper account and key (recommended, not required).** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and it holds a background copy of the assistant's notes. Without it the assistant still runs, keeps its notes on the Mac, and works with the other tools you connect. Create a key at https://mcpscraper.dev
 
 ## Before you install
 
-Do these two things in MCP Scraper. The installer cannot do them for you.
+MCP Scraper is recommended, not required. It adds:
+
+- mail, calendar, Slack, Zoom and CRM, for whichever accounts you connect;
+- web research and search results;
+- semantic search across the notes you save, and saved transcripts and research;
+- a background copy of the assistant's notes, which restores them if the Mac's copy is ever lost.
+
+If you want it, do these two things in MCP Scraper first. The installer cannot do them for you.
 
 1. **Create a private Memory vault** for the assistant, for example `Assistant`. Do not share it with anyone. Write its exact name down.
 2. **Connect your accounts**: Gmail, Google Calendar, Slack, Zoom, whichever you use. The assistant only sees what you connect, and you can connect more later.
+
+Without MCP Scraper, press return at the installer's MCP Scraper question. The assistant keeps its notes in a local database in its data folder, and `EA_MEMORY` (`auto`, `local` or `scraper`) says where they live: see [Memory](reference.md#memory).
 
 ## Install
 
@@ -30,7 +39,7 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for five things: your mobile number, your first name, your OpenRouter key, your MCP Scraper key and the name of the vault. It also offers to take a FAL key for generating images, which you can skip. It saves them in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks both keys, creates the assistant's saved state in your vault, and offers to start the assistant every time you log in.
+The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for your mobile number, your first name and your OpenRouter key, and, if you have one, your MCP Scraper key and the name of the vault. It also offers to take a FAL key for generating images, which you can skip. It saves them in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up the assistant's saved state, and offers to start the assistant every time you log in.
 
 Running it again is safe. It keeps the settings you already have.
 
@@ -121,7 +130,7 @@ You can change any of this by texting it, for example "stop the morning rundown"
 | What | Where |
 | --- | --- |
 | Your settings and keys | `~/.config/aa-personal-assistant/env` |
-| The assistant's state and its notes about you | The vault you named, in your MCP Scraper account |
+| The assistant's state and its notes about you | A local database in the data folder, `memory/memory.db`, with a readable copy in `memory/export/`. If you set a vault, a background copy is kept there. |
 | Conversation history, usage log, added servers, keys you text it, skills it writes | `~/Library/Application Support/Executive Text Data` |
 | Artifacts and sites it builds | `artifacts` and `sites` inside `~/Library/Application Support/Executive Text Data` |
 | The log | `~/Library/Logs/aa-personal-assistant.log` |
@@ -139,6 +148,14 @@ The assistant can build two kinds of thing and put them online. An **artifact** 
 **Other programs.** GitHub, Vercel and Netlify work from the start. To use anything else installed on your Mac, such as Cloudflare's `wrangler` or Amazon's `aws`, text "add wrangler", or list it in `EA_SITE_PROGRAMS` in your settings file. A program you add can do whatever that program can do, so add the ones you trust it with. The first time it uses one in a project, it asks.
 
 Set `EA_SITES=0` in your settings file to remove all of this.
+
+## Using other tools
+
+MCP Scraper is not the only way to give the assistant more to work with. Ask it to connect an MCP server by text, and give it either an address or a command that runs on this Mac, for example "connect the notes server by running npx with these arguments". A connected command runs as this Mac's user, with everything that user can reach, so connect only programs you trust. Each connection needs your approval, and `EA_STDIO_SERVERS=0` in your settings file turns commands off.
+
+Command-line programs work another way. List them in `EA_SITE_PROGRAMS`, for example `git,gh,vercel,netlify,neonctl,supabase`, and the assistant runs them the way it runs `git`, asking before anything that changes something outside the Mac.
+
+Neon, Supabase and similar tools are reached this way, as servers or programs. They are not where the assistant keeps its own notes.
 
 ## Files and commands on your Mac
 

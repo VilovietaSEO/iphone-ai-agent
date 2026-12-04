@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- A TOOL PREFERENCES note and an update skill for each of the assistant's notes.
+- The assistant's notes, state and owner context now live in a fast local database. The MCP Scraper vault is a background backup that restores the local database when it is empty, and the assistant runs with no MCP Scraper at all. A readable Markdown copy of the notes is kept next to the database.
+- `mcp_server_add` accepts a command, so MCP servers that run on this Mac can be connected.
+
+### Changed
+
+- The system text never changes. The notes, skills and tool guides arrive in a separate context message, so the start of every request stays the same and is cached.
+- MCP Scraper is recommended and no longer required.
+
 ## [0.13.0] - 2026-12-03
 
 ### Added
