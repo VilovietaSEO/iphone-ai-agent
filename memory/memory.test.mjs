@@ -225,6 +225,11 @@ test("replica action: a note that is not pending and changed in the replica is p
   assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 4, recordedReplicaRevision: 4 }), replicaAction.nothing);
 });
 
+test("replica action: a local note with no recorded replica revision is never overwritten by the replica", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 3, recordedReplicaRevision: undefined }), replicaAction.localWins);
+  assert.equal(decideReplicaAction({ localExists: true, pending: true, replicaRevision: 3, recordedReplicaRevision: undefined }), replicaAction.localWins);
+});
+
 test("replica action: a note missing locally that the replica has is pulled", () => {
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: 2, recordedReplicaRevision: undefined }), replicaAction.pull);
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: undefined, recordedReplicaRevision: undefined }), replicaAction.nothing);
@@ -345,6 +350,18 @@ test("reconcile: both changed keeps the local version and saves the replica's te
   assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault edit");
   assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 2);
   assert.equal(fixture.ledger.pending().length, 1);
+});
+
+test("reconcile: a local-only edit with no recorded replica revision stays local and the vault text goes to conflicts", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "vault version" });
+  await fixture.localMemory.call("memory_put", { path: "n/one", content: "LOCAL-ONLY EDIT" });
+  await fixture.reconcile();
+  assert.equal(await localText(fixture, "n/one"), "LOCAL-ONLY EDIT");
+  const [kept] = readdirSync(fixture.conflictsDir);
+  assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault version");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 1);
+  assert.deepEqual(fixture.ledger.pending().map(row => row.path), ["n/one"]);
 });
 
 test("reconcile: an unreachable replica returns reachable false and changes nothing", async () => {
