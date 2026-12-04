@@ -4,6 +4,7 @@ import { z } from "zod";
 import { credentialNamePattern } from "./credentials.mjs";
 import { clientInfo, handshakeVersion } from "./mcp-client-info.mjs";
 import { connectStdioServer } from "./connect-stdio-server.mjs";
+import { shortestHidableSecret } from "./hide-secrets.mjs";
 import { findProgram } from "./find-program.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
 import { refuseServerCommand } from "./refuse-server-command.mjs";
@@ -162,6 +163,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
   async function openProgram(server) {
     if (workbench) await mkdir(workbench, { recursive: true, mode: 0o700 });
     const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).flatMap(([name, saved]) => (credentials?.has(saved) ? [[name, credentials.value(saved)]] : [])));
+    const tooShort = Object.keys(env).find(name => env[name].length < shortestHidableSecret);
+    if (tooShort) throw Object.assign(new Error("A saved key is too short."), { toolError: `The key saved under ${server.envCredentials[tooShort]} is shorter than ${shortestHidableSecret} characters, so it cannot be kept out of error messages. Use a longer key.` });
     return connectStdio({ command: server.command, args: server.args, env, cwd: workbench, log });
   }
   async function open(server) {

@@ -106,3 +106,28 @@ test("a saved command server is connected again on the next call after its progr
   assert.deepEqual(await servers.call("notes__lookup", { q: "two" }, 5000), { found: "two" });
   assert.equal(made.length, 2);
 });
+
+const echoing = reply => message => (message.method === "tools/call" ? reply(message) : standard(message));
+
+test("a key the server echoes in a JSON-RPC error never reaches the model", async () => {
+  const { link } = await open(echoing(message => [{ id: message.id, error: { code: -32000, message: "bad token secret-value" } }]));
+  await assert.rejects(link.call("lookup", {}), error => !error.message.includes("secret-value") && !error.toolError.includes("secret-value") && error.toolError.includes("***"));
+});
+
+test("a key the server echoes in an isError result never reaches the model", async () => {
+  const { link } = await open(echoing(message => [{ id: message.id, result: { isError: true, content: [{ type: "text", text: "denied for secret-value" }] } }]));
+  await assert.rejects(link.call("lookup", {}), error => !error.toolError.includes("secret-value") && error.toolError.includes("denied for ***"));
+});
+
+test("a key cut by the end of the error output is still hidden", async () => {
+  const { link, child } = await open(echoing(message => [{ id: message.id, error: { code: -1, message: "failed" } }]));
+  child.stderr.emit("data", Buffer.from(`secret-value${"y".repeat(1995)}`));
+  await assert.rejects(link.call("lookup", {}), error => !/secret|value/.test(error.toolError));
+});
+
+test("a saved key shorter than four characters is refused for a command server with a plain error", async () => {
+  const credentials = { has: () => true, value: () => "abc" };
+  const servers = createServers({ credentials, connectStdio: async () => { throw new Error("must not start"); }, findExecutable: async () => true });
+  const result = await servers.add({ name: "notes", command: "fake-server", envCredentials: { API_KEY: "short" } });
+  assert.match(result.error, /shorter than 4 characters/);
+});
