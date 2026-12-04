@@ -514,7 +514,7 @@ test("places reviewed owner context in the separate runtime packet", async () =>
     complete: async messages => {
       assert.equal(messages[0].role, "system");
       assert.doesNotMatch(messages[0].content, /Alex prefers primary sources/);
-      assert.equal(JSON.parse(messages[1].content).reviewedOwnerContext, "Alex prefers primary sources.");
+      assert.equal(JSON.parse(messages[2].content.split("\n\n").at(-1)).reviewedOwnerContext, "Alex prefers primary sources.");
       return { content: "Ready." };
     },
   });

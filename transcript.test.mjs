@@ -140,8 +140,8 @@ test("the model sees the whole conversation until a call reaches the limit, then
   for (let row = 6; row < 15; row++) await worker.receive(row, `Question ${row - 5}?`);
   const ninth = seen.at(-1).messages;
   assert.equal(ninth.filter(item => item.role === "user" && /^Question \d\?$/.test(item.content)).length, 9, "nothing is dropped after six exchanges");
-  assert.equal(ninth[1].content, "Question 1?");
-  assert.doesNotMatch(ninth[0].content, /Earlier in this conversation/);
+  assert.equal(ninth[2].content, "Question 1?");
+  assert.doesNotMatch(ninth[1].content, /Earlier in this conversation/);
   assert.deepEqual(summaries, [], "no compaction below the limit");
 
   promptTokens = 171_000;
@@ -154,7 +154,7 @@ test("the model sees the whole conversation until a call reaches the limit, then
   promptTokens = 30_000;
   await worker.receive(16, "And now?");
   const after = seen.at(-1).messages;
-  assert.match(after[0].content, /## Earlier in this conversation[\s\S]*### Decisions\n- Alex asked nine questions/);
+  assert.match(after[1].content, /## Earlier in this conversation[\s\S]*### Decisions\n- Alex asked nine questions/);
   assert.ok(after.length < ninth.length, "the prompt is shorter after compaction");
   assert.equal(after.at(-1).content, "And now?");
   assert.equal(sent.length, 11);

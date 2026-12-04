@@ -9,7 +9,9 @@ import { connectionIsReady } from "./adapters/mcp-client.mjs";
 import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { scheduleTools } from "./schedules.mjs";
 import { ageLimit, rewriteOwnerWords } from "./compaction.mjs";
-import { systemPrompt } from "./prompts.mjs";
+import { describeRunMode, plainSystemText, playbooks } from "./prompts.mjs";
+import { buildContextMessages } from "./packets/build-context-messages.mjs";
+import { renderPackets } from "./packets/render-packets.mjs";
 import { chartMarkdown, chartSchema } from "./chart.mjs";
 import { loadSkill, requestedSkills, skillCatalog } from "./skills.mjs";
 import { openPage, openSize } from "./history/open-exchanges.mjs";
@@ -185,6 +187,10 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     return gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded) ?? result;
   } }));
 
+  const runtimeContext = () => buildContextMessages(autonomy
+    ? { systemText: autonomy.context.systemText, packetsText: autonomy.context.packetsText() }
+    : { systemText: plainSystemText, packetsText: renderPackets({ playbooks }) });
+
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
   async function sayNow(state, { asked, facts = [], guide = "" }, fallback) {
     try {
@@ -198,7 +204,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
         ...(guide ? [guide] : []),
       ].join("\n\n");
       const reply = await complete([
-        { role: "system", content: autonomy ? `${autonomy.context.systemText}\n\n${autonomy.context.packetsText()}` : systemPrompt("", undefined, new Set()) },
+        ...runtimeContext(),
         ...recent, { role: "user", content: brief }], [], { signal: AbortSignal.timeout(15_000) });
       const written = typeof reply?.content === "string" ? reply.content.trim() : "";
       return written && written.length <= 900 ? written : fallback;
@@ -211,7 +217,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const tool = { name: "choose_delivery", schema: deliveryChoice, description: "Choose how this reply reaches Alex." };
     try {
       const reply = await complete([
-        { role: "system", content: autonomy ? `${autonomy.context.systemText}\n\n${autonomy.context.packetsText()}` : systemPrompt("", undefined, new Set()) },
+        ...runtimeContext(),
         { role: "user", content: [
           "This note is from the runtime, not from Alex. Your draft reply below is too long to send as texts. Decide how it should reach him, the way an assistant who knows him would, and call choose_delivery.",
           "Choose file when he will keep it, forward it, work from it or read it properly later: a plan with many steps, a brief, a list of records, a long draft, research with sources, anything that needs a table or headings. The draft becomes the file as it is, so give it a title, pdf to read or docx to edit, and a caption with the headline.",
@@ -610,7 +616,6 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     };
     const transcriptView = !runRequest && transcript ? await transcript.view() : null;
     let transcriptCheckpoint = transcriptView?.checkpoint;
-    const earlier = text => transcriptCheckpoint ? `${text}\n\n${transcriptCheckpoint}` : text;
     const previous = runRequest ? [] : transcriptView ? transcriptView.messages : state.history.filter(pair => pair.at === undefined || pair.at >= ageLimit(now()))
       .slice(-6).flatMap(pair => [
         { role: "user", content: pair.user }, { role: "assistant", content: pair.assistant },
@@ -618,7 +623,6 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const request = { role: "user", content: text };
     const terminalTools = () => [documentTool, ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
     const exchange = [];
-    const toolUses = new Set();
 
     const supported = new Set();
     const verifiedPages = new Set();
@@ -653,6 +657,9 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = session?.report ?? report;
     let standingMessage = session ? await session.message({ compacted: !transcriptCheckpoint }) : null;
+    const turnContext = () => buildContextMessages(session
+      ? { systemText: session.system, packetsText: session.packetsText(transcriptCheckpoint) }
+      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks, skills: availableSkills, checkpoint: transcriptCheckpoint }) });
     const rounds = runRequest?.rounds ?? (runRequest?.category === "briefing" ? 30 : runRequest ? 20 : 40);
     const scheduleEffect =name => name.startsWith("scheduled_task_") && name !== "scheduled_task_list";
     const todoEffect = name => name.startsWith("todo_") && name !== "todo_list";
@@ -712,11 +719,11 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
             /\b(?:make|create|build|draft|stage|prepare|publish)\b/i.test(text)))));
       if (runRequest) offered.push(finish);
       else if (!finalRound) offered.push(...terminalTools());
-      const packet = { role: "user", content: JSON.stringify(context()) };
+      const packet = { role: "user", content: `${describeRunMode(runRequest)}\n\n${JSON.stringify(context())}` };
       const messages = session
-        ? [{ role: "system", content: `${session.system}\n\n${session.packetsText(transcriptCheckpoint)}` }, ...previous,
+        ? [...turnContext(), ...previous,
           { role: "user", content: standingMessage + runtimeExtras(context(), availableSkills.filter(skill => !session.knownSkills.has(skill.name))) }, ...exchange]
-        : [{ role: "system", content: earlier(systemPrompt(text, runRequest, toolUses, availableSkills)) }, ...previous,
+        : [...turnContext(), ...previous,
           ...(exchange.length ? [request, ...exchange, packet] : [packet, request])];
       if (runRequest && finalRound) messages.push({ role: "user", content: `Finish now with ${finish.name}.` });
       const reply = await think(messages, offered.map(modelTool), { signal }).catch(error => {
@@ -807,7 +814,6 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
             if (outside.has(name) || tool.outsideContent) usedConnectedData = true;
             if (!tool.schema && !tool.write) {
               usedConnectedData = true;
-              toolUses.add(name);
               session?.lookup(name, parsed);
             }
             if (!tool.schema && deferred) box.touch([name]);
@@ -902,7 +908,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     }
     if (runRequest) return { disposition: "unavailable" };
     const carryOn = tools.get("goal_start");
-    const wrap = await think([{ role: "system", content: session ? `${session.system}\n\n${session.packetsText(transcriptCheckpoint)}` : earlier(systemPrompt(text, runRequest, toolUses, availableSkills)) },
+    const wrap = await think([...turnContext(),
       ...previous, session ? { role: "user", content: standingMessage } : request, ...exchange,
       { role: "user", content: carryOn
         ? "You are out of steps for this text. If the work is not finished, call goal_start so it carries on by itself: say what done looks like, note exactly where you are, and give the one line to text Alex now. If it is finished, just answer."
