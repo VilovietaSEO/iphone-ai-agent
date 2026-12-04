@@ -1,7 +1,7 @@
 ---
 name: site-builder
 description: "Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. Use for 'build me a site', 'make a landing page', 'make me a dashboard I can share', 'turn this into a page', 'put this online', 'deploy it to Vercel', 'make a Next.js app for', 'push it to GitHub', 'update the page you built'. For charts use data-viz, and for a dashboard or report load dashboard-reporting-design as well."
-tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_delete, site_file_fetch, site_file_copy, site_command, site_permission, site_connect, site_connect_status, site_program_list, connections_overview, vercel_read, github_repos_list, github_work_list, site_program_discover, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status, page_preview_check]
+tools: [site_project_create, site_project_list, site_file_write, site_file_edit, site_file_read, site_file_list, site_file_grep, site_file_delete, site_file_fetch, site_file_copy, site_command, site_repo_sync, site_project_task, site_local_preview, site_permission, site_connect, site_connect_status, site_program_list, connections_overview, vercel_read, github_repos_list, github_work_list, site_program_discover, site_program_add, site_program_remove, site_folder_add, site_folder_remove, view_image, extract_url, extract_url_status, page_preview_check]
 ---
 
 # Site Builder
@@ -31,12 +31,12 @@ Both are built and hosted the same way with the same tools. The difference is wh
 
 ### Your project folder
 
-Every artifact and every site lives in its own project, made with `site_project_create`. All your files go there with `site_file_write`, and you change them with `site_file_edit`. You cannot write anywhere else. Check `site_project_list` before starting, because the owner may be asking you to change a site you already built.
+Start new builds in their own project with `site_project_create`. For an existing site, check `site_project_list` and use its project or the folder the owner approved. Use `site_file_grep` to find source text by file and line, read the matches with `site_file_read`, and make focused changes with `site_file_edit`. Use `site_file_write` for a new file or a full replacement.
 
 ### What you can build
 
 - **Plain HTML, CSS and JavaScript.** The default. One folder, an index page, a stylesheet, scripts only where they earn their place. It works on every host.
-- **Next.js.** Use it when the owner asks for it or the site needs what it gives. You write the source. Vercel builds it on its side when you deploy, so you never build it on this Mac.
+- **Next.js.** Use it when the owner asks for it or the site needs what it gives. Use the approved project scripts to build and test locally, then run a local browser preview before publishing.
 
 ### Where it can go
 
@@ -52,7 +52,13 @@ The owner can have you use any command-line program installed on their Mac: `wra
 
 The reference file references/cli-map.md lists the common programs with what each is for and how it signs in. Load it when the owner asks what you can use, or before adding a program.
 
-A preview comes first. On Vercel a plain deploy gives a preview address, and production is a separate step. Go to production when the owner asked for the site to be live, or says so after seeing the preview.
+A preview comes first. On Vercel a plain deploy gives a preview address. When the owner approves future previews for the same project, record `vercel-preview` or `netlify-preview` with `site_permission`. Git pushes, production deployment and promotion, and merging a pull request need the owner's instruction in the conversation where they happen.
+
+### Work from an existing repository
+
+Use `github_search` to find the repo and `vercel_search` to match the hosting project when needed. Start a fresh checkout in a project of its own, or use the approved existing folder from `site_project_list`. Use `site_repo_sync` with the exact GitHub owner and repo. Clone into an empty project, fetch without changing working files, or fast-forward a clean branch. Stop if the origin differs or the branch diverged, and keep local edits.
+
+Use `site_project_task` for the lockfile install and existing build, test, lint, or typecheck scripts. A one-time `project-build` grant for that project lets later runs repeat these checks. Use `site_local_preview` for static HTML or Next.js, and exercise important interactions with sample inputs, clicks, key presses and checks for text or focus. Local browser checks use read-only page requests. Use an authorized test environment when a form needs an end-to-end submission. Verify the hosted preview separately before any production publish.
 
 ### Commands that belong to no project
 

@@ -33,17 +33,20 @@ const api = (...paths) => paths.map(path => encodeURIComponent(path)).join("/");
 export const cloudCredentialsPath = () => join(homedir(), "Library/Application Support/iPhone-AI-Agent/env_credentials.py");
 const credentials = key => ({
   root: cloudCredentialsPath(),
-  key: key === "github" ? "GH_TOKEN" : "VERCEL_TOKEN",
+  key: key === "vercel" ? "VERCEL_TOKEN" : "GH_TOKEN",
 });
 
 export async function cloudCommand(service, args, cwd, timeout = 25_000, { signal, trackChild } = {}) {
   signal?.throwIfAborted();
   const { root, key } = credentials(service);
-  const command = service === "github" ? [gh, ...args] : [node, vercelCli, ...args];
+  const gitConnection = ["/usr/bin/git", "-c", "credential.helper=", "-c", `credential.https://github.com.helper=!${gh} auth git-credential`,
+    "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"];
+  const command = service === "github-git" ? [...gitConnection, ...args]
+    : service === "github" ? [gh, ...args] : [node, vercelCli, ...args];
   const result = execute("/usr/bin/python3", [root, "run", "--profile", "AA_CLOUD", "--key", key, "--", ...command], {
     cwd, timeout, signal, maxBuffer: 900_000,
     env: { HOME: homedir(), PATH: "/opt/homebrew/bin:/usr/bin:/bin", GH_PROMPT_DISABLED: "1",
-      NO_COLOR: "1", CI: "1", VERCEL_TELEMETRY_DISABLED: "1" },
+      NO_COLOR: "1", CI: "1", VERCEL_TELEMETRY_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
   });
   trackChild?.(result.child);
   return (await result).stdout;
@@ -168,6 +171,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
 
   return {
     read: (service, args, timeout) => run(service, args, root, timeout),
+    repositoryGit: (args, directory) => run("github-git", args, directory, 120_000),
     async settleChildren() {
       let timer;
       try {
@@ -191,13 +195,20 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
           return repository ? JSON.parse(await run("github", ["repo", "view", repository, "--json", fields]))
             : JSON.parse(await run("github", ["search", "repos", "--limit", "8", "--json", fields, "--", query]));
         } },
-      { name: "vercel_search", description: "Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. Leave query empty to list projects. It reads through a saved token and says nothing about whether the Vercel program is installed or signed in (use connections_overview). For deployments, domains and build logs use vercel_read.",
-        schema: z.strictObject({ query: z.string().trim().max(100) }),
-        run: async ({ query }) => {
-          const { projects, more } = await listProjects(query);
-          const matches = projects.filter(project => project.name.toLowerCase().includes(query.toLowerCase()));
+      { name: "vercel_search", description: "Find a project in the connected Vercel team by name or deployed HTTPS URL. Reports its linked GitHub repository and production branch when Vercel provides them. The search reads through the saved connection.",
+        schema: z.strictObject({ query: z.string().trim().max(100).default(""), url: https.optional() }),
+        run: async ({ query = "", url }) => {
+          const host = url ? new URL(url).hostname.toLowerCase() : null;
+          const { projects, more } = await listProjects(host ? "" : query);
+          const matches = projects.filter(project => {
+            if (!project.name.toLowerCase().includes(query.toLowerCase())) return false;
+            if (!host) return true;
+            const deployed = URL.canParse(project.latestProductionUrl) ? new URL(project.latestProductionUrl).hostname.toLowerCase() : null;
+            return deployed === host || Array.isArray(project.domains) && project.domains.includes(host);
+          });
           return { scope: vercelScope, matched: matches.length, showing: Math.min(matches.length, 50), more: more || matches.length > 50,
-            projects: matches.slice(0, 50).map(({ name, id, latestProductionUrl, updatedAt }) => ({ name, id, latestProductionUrl, updatedAt })) };
+            projects: matches.slice(0, 50).map(({ name, id, latestProductionUrl, updatedAt, repository, productionBranch }) =>
+              ({ name, id, latestProductionUrl, updatedAt, ...(repository ? { repository } : {}), ...(productionBranch ? { productionBranch } : {}) })) };
         } },
       { name: "stage_static_site", description: "Create a private static draft for GitHub Pages or Vercel. Require a real source property, sourced sections and an exact new slug. It never publishes.",
         schema: site,

@@ -9,10 +9,14 @@ export async function findChrome(executable = macChrome) {
   try { await access(executable, constants.X_OK); return executable; } catch { return null; }
 }
 
-export function launchChrome({ executable, profile }) {
+export function launchChrome({ executable, profile, previewNetwork }) {
+  const browserNetwork = previewNetwork ? [
+    `--proxy-server=${previewNetwork.proxy}`, `--proxy-bypass-list=<-loopback>;${previewNetwork.origin}`,
+    "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  ] : [];
   const chrome = spawn(executable, [
     "--headless", "--remote-debugging-pipe", "--disable-background-networking", "--disable-component-update",
-    "--disable-sync", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+    "--disable-sync", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", ...browserNetwork,
     `--user-data-dir=${profile}`, "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const [, , , input, output] = chrome.stdio;

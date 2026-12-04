@@ -49,21 +49,8 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `data-research` | Execute a reproducible evidence-backed study whose conclusions fit its data and method. |
 | `data-viz` | Create verified interactive charts, maps, timelines and diagrams with the Claude Data Viz workflow and 35-type library. |
 | `deepen-task` | Deepen an existing task or prompt by identifying expert practice, raw source material, specific methods and tools, and independent evidence of correctness, then rewrite the prompt. |
-| `distill-durable-memory` | Load when distilling conversation into durable facts with evidence from the owner's own messages. |
-| `executive-assistant` | How to do the owner's recurring executive-assistant jobs properly: a rundown of the last 24 hours, a weekly recap, a draft in the owner's own voice, preparing the owner for a meeting, a pass to bring the CRM up to date, and following through on tasks and commitments across mail, calendar, Slack, CRM and memory. |
 | `image-generation` | Compose and execute FAL image generation, controlled editing, reference-conditioned scenes, source fusion and background removal from an established creative brief. |
-| `interest-follow-up` | How to look into something the owner said the owner is interested in, once, without having been asked: a plan the owner is weighing, a tool or company the owner wants to understand, a question the owner keeps coming back to. |
 | `market-research` | Run the larger study a consultant would do on a market, a niche or a client's competitive position: who competes and how they position themselves, what they offer and charge, what buyers say about them, what people search for and ask, what ads are running, what is changing, and where the openings are. |
-| `packet-agents` | Keeps the AGENTS context packet: working conventions, lessons about how to do the work, and the go-aheads you learned. |
-| `packet-heartbeat` | Keeps the HEARTBEAT context packet: the checklist read at each sweep. |
-| `packet-memory` | Keeps the MEMORY context packet: durable facts, preferences, commitments and decisions about the owner's world. |
-| `packet-picture` | Keeps the CURRENT PICTURE context packet: who is who, this week, open loops and active work, rebuilt as a whole. |
-| `packet-preferences` | Keeps the PROACTIVE PREFERENCES context packet: what the owner wants to hear about unprompted, what never, when and how, and what the owner's responses show. |
-| `packet-soul` | Keeps the SOUL context packet: the owner's standing rules for voice and character, and the owner's two lists, Go ahead without asking and Always ask first. |
-| `packet-tools` | Keeps the TOOL PREFERENCES context packet: how the owner wants tools, accounts and programs used, which route or program for which job, what to avoid, and what each connected tool can and cannot do on this setup. |
-| `packet-user` | Keeps the USER context packet: who the owner is, how the owner works and decides, how the owner writes, what the owner is focused on, the people and companies that matter, and the interests the owner has voiced. |
-| `secure-credentials` | How you keep and use the API keys, tokens and passwords the owner gives you. |
-| `self-upkeep` | How the assistant keeps itself: the rules every change to its context packets shares, the order of the nightly consolidation, and which packet skill holds the rules for each packet. |
 | `site-builder` | Build an artifact or a website yourself and put it online: write the HTML, CSS and JavaScript or the Next.js source in a project folder, deploy it to Vercel, Netlify, GitHub Pages or another host, look at the result and fix it. |
 | `skill-maker` | How you write, change, suggest or review one of your own skills so the job gets done the same way next time with nobody explaining it again. |
 | `thorbit` | How to use Thorbit, a website growth service, from this assistant: connect a Thorbit key, read what Thorbit has done and learned for the owner's site, read and answer Reviews comments and Inbox requests, explain the service, send the payment link, and fill in kickoff answers by text. |
@@ -94,11 +81,29 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `research-system-architecture-diagram` | Research and fact-check a software system architecture, then create an evidence-labeled diagram and deliver it as a page the owner can open. |
 | `systems-design` | Design, audit, diagnose or optimize software architecture and execution across applications, shared backends and services. |
 
+### Skills in the system group
+
+| Skill | What it is for |
+| --- | --- |
+| `distill-durable-memory` | Load when distilling conversation into durable facts with evidence from the owner's own messages. |
+| `executive-assistant` | How to do the owner's recurring executive-assistant jobs properly: a rundown of the last 24 hours, a weekly recap, a draft in the owner's own voice, preparing the owner for a meeting, a pass to bring the CRM up to date, and following through on tasks and commitments across mail, calendar, Slack, CRM and memory. |
+| `interest-follow-up` | How to look into something the owner said the owner is interested in, once, without having been asked: a plan the owner is weighing, a tool or company the owner wants to understand, a question the owner keeps coming back to. |
+| `packet-agents` | Keeps the AGENTS context packet: working conventions, lessons about how to do the work, and the go-aheads you learned. |
+| `packet-heartbeat` | Keeps the HEARTBEAT context packet: the checklist read at each sweep. |
+| `packet-memory` | Keeps the MEMORY context packet: durable facts, preferences, commitments and decisions about the owner's world. |
+| `packet-picture` | Keeps the CURRENT PICTURE context packet: who is who, this week, open loops and active work, rebuilt as a whole. |
+| `packet-preferences` | Keeps the PROACTIVE PREFERENCES context packet: what the owner wants to hear about unprompted, what never, when and how, and what the owner's responses show. |
+| `packet-soul` | Keeps the SOUL context packet: the owner's standing rules for voice and character, and the owner's two lists, Go ahead without asking and Always ask first. |
+| `packet-tools` | Keeps the TOOL PREFERENCES context packet: how the owner wants tools, accounts and programs used, which route or program for which job, what to avoid, and what each connected tool can and cannot do on this setup. |
+| `packet-user` | Keeps the USER context packet: who the owner is, how the owner works and decides, how the owner writes, what the owner is focused on, the people and companies that matter, and the interests the owner has voiced. |
+| `secure-credentials` | How you keep and use the API keys, tokens and passwords the owner gives you. |
+| `self-upkeep` | How the assistant keeps itself: the rules every change to its context packets shares, the order of the nightly consolidation, and which packet skill holds the rules for each packet. |
+
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 123 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 127 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
-Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
+Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
 Each line is the first sentence of what the assistant itself reads about the tool, so “you” in this section means the assistant and “the owner” means you.
 
@@ -156,8 +161,8 @@ When each one is offered differs, so the last column says.
 | `format_markdown_document` | Finish this reply by sending a formatted document with its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
-| `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
-| `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation only, never in background work. |
+| `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |
+| `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation and meeting preparation. |
 | `react_to_message` | Tap back on the owner's latest text the way a person would. | In a conversation only, never in background work. Needs `EA_TAPBACK=1`. |
 | `spending_report` | Report what you have cost the owner in model usage over any time frame: calls, tokens in and out, how much was read from cache, and the cost in dollars, broken down by kind of work, by day or by model. | In a conversation and the nightly tidy-up. |
 
@@ -311,10 +316,14 @@ When each one is offered differs, so the last column says. Skills that use them:
 | `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_read` | Read a text file in a site project, a page at a time. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_list` | List the files in a site project with their sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_grep` | Search project text files for literal text, with relative paths and line numbers. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_delete` | Delete one file from a site project. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_repo_sync` | Clone an exact GitHub repository into an empty project, fetch its updates without changing working files, or fast-forward the current clean branch. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_project_task` | Run npm ci from the lockfile with lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_local_preview` | Open a project in a temporary local browser at phone and desktop sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
 | `site_program_remove` | Switch off a program the owner had you add for the site tools. | Only while the `site-builder` skill is in use, in a conversation only, never in background work. |
 | `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
@@ -366,8 +375,8 @@ When each one is offered differs, so the last column says. Needs `EA_GITHUB_OWNE
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `github_search` | Search GitHub repositories by keywords or qualifiers, or look up an exact repository. | In a conversation only, never in background work. |
-| `vercel_search` | Find projects in the connected Vercel team by keyword, with how many matched and whether there may be more. | In a conversation only, never in background work. |
+| `github_search` | Search GitHub repositories by keywords or qualifiers, or look up an exact repository. | Always, in a conversation and in every kind of background work. |
+| `vercel_search` | Find a project in the connected Vercel team by name or deployed HTTPS URL. | Always, in a conversation and in every kind of background work. |
 | `stage_static_site` | Create a private static draft for GitHub Pages or Vercel. | Only while the `cloud-site` skill is in use, in a conversation only, never in background work. |
 
 ### Image tools
@@ -442,7 +451,7 @@ Apart from commands, the same line holds for every tool that changes something.
 
 - **Always checked.** These wait for your own text to ask for that exact thing, every time: `email_send_new`, `email_send_draft`, `calendar_event_create`, `calendar_event_change`, `zoom_meeting_create`, `slack_message_send`, `mcp_server_add`, `mcp_server_remove`, `thorbit_connect`, `thorbit_disconnect`, `skill_draft_approve`, and any tool from an MCP server that changes something. A small decision model reads your words against the action before it runs.
 - **Other changes.** To-dos, schedules, drafts, filing mail and the skills it saves run freely while the reply has read nothing from outside. Once the assistant has read mail, a calendar, a file, a page or anything else from outside in that reply, each change is checked against your own words in the same way, so nothing it read can talk it into acting.
-- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools it is offered are `email_draft_reply` (the hourly check and background goals) and `email_draft_new` (background goals).
+- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools it is offered are `email_draft_reply` (the hourly check, meeting preparation and background goals) and `email_draft_new` (background goals).
 - **Without the decision model.** With `EA_JUDGE=0` the first group does not run at all, the second runs only while nothing from outside has been read, and no new permission, program, folder or sign-in can be added.
 
 ### Keys and passwords it saves
@@ -479,7 +488,7 @@ With `EA_AGENTS=1` the assistant can start Codex or Claude Code in a folder, on 
 
 The file tools only look, and some places stay closed to them whatever you ask. Asked to read one, a file tool answers: “That file holds credentials, so it is not read.”
 
-- **Folders that hold credentials:** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/Library/Keychains`.
+- **Folders that hold credentials:** `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/aa-personal-assistant`, `~/Library/Keychains`.
 - **The assistant's own folders:** its settings in `~/.config/aa-personal-assistant` and its data folder.
 - **Browser profiles:** `~/Library/Application Support/Google/Chrome`, `~/Library/Application Support/Safari`, `~/Library/Application Support/Firefox`, `~/Library/Application Support/Microsoft Edge`, `~/Library/Application Support/Arc`, `~/Library/Application Support/BraveSoftware/Brave-Browser`, `~/Library/Safari`, `~/Library/Containers/com.apple.Safari`.
 - **Files named like keys or secrets, wherever they are:** for example `.env`, `.env.local`, `server.pem`, `private.key`, `certificate.p12`, `login.keychain-db`, `id_rsa`, `id_ed25519.pub`.
@@ -591,6 +600,8 @@ Neon, Supabase and other tools are reachable, but not as storage. Ask the assist
 As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.
 
 Ask about a past detail to use `memory_recall`. It returns up to eight matches and turn numbers for facts saved from chat. Use `conversation_open` to see the original exchange. Compaction keeps the transcript itself.
+
+Meeting prep uses the invite title and attendees to find up to four current facts and four recent owner messages. It can read the owner's words from matching source turns and checks the latest thread and open commitments before proposing next steps.
 
 Durable facts stay on the Mac in `memory/memory.db` regardless of the notes backend. They are kept out of the vault. The readable copy is `memory/export/durable-memory.md`. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).
 

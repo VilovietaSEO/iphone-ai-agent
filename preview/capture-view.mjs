@@ -1,11 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { measureScript } from "./measure-page.mjs";
 import { measuresSchema } from "./preview-views.mjs";
+import { runPreviewActions } from "./preview-actions.mjs";
 
 const blocked = ["http://*", "*://localhost*", "*://*.localhost*", "*://127.*", "*://10.*", "*://192.168.*", "*://169.254.*", "*://172.16.*", "*://172.17.*",
   "*://172.18.*", "*://172.19.*", "*://172.2*", "*://172.30.*", "*://172.31.*", "*://0.0.0.0*", "*://[::1]*", "*://*.local*", "file://*"];
 
-export async function captureView(browser, view, address, { allowLocal = false, settleMs = 700 } = {}) {
+export async function captureView(browser, view, address, { allowLocal = false, previewOrigin, actions = [], settleMs = 700 } = {}) {
   const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
   const send = (method, params, limit) => browser.send(method, params, sessionId, limit);
@@ -27,7 +28,16 @@ export async function captureView(browser, view, address, { allowLocal = false, 
     await send("Page.enable");
     await send("Runtime.enable");
     await send("Network.enable");
-    if (!allowLocal) await send("Network.setBlockedURLs", { urls: blocked });
+    if (previewOrigin) {
+      browser.on("Fetch.requestPaused", mine(({ requestId, request }) => {
+        const permitted = URL.canParse(request.url) && new URL(request.url).origin === previewOrigin && ["GET", "HEAD"].includes(request.method);
+        const action = permitted ? { requestId } : { requestId, errorReason: "BlockedByClient" };
+        void send(permitted ? "Fetch.continueRequest" : "Fetch.failRequest", action).catch(() => {});
+      }));
+      await send("Network.setBlockedURLs", { urls: ["file://*", "ws://*", "wss://*"] });
+      await send("Network.setBypassServiceWorker", { bypass: true });
+      await send("Fetch.enable", { patterns: [{ urlPattern: "http*" }] });
+    } else if (!allowLocal) await send("Network.setBlockedURLs", { urls: blocked });
     await send("Emulation.setDeviceMetricsOverride", { width: view.width, height: view.height, deviceScaleFactor: 1, mobile: view.mobile });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: view.scheme }] });
     const navigation = await send("Page.navigate", { url: address }, 30_000);
@@ -35,6 +45,7 @@ export async function captureView(browser, view, address, { allowLocal = false, 
     await Promise.race([finished, delay(25_000)]);
     await send("Runtime.evaluate", { expression: "document.fonts ? document.fonts.ready.then(() => true) : true", awaitPromise: true, returnByValue: true }, 8000).catch(() => {});
     await delay(settleMs);
+    const interactionChecks = actions.length ? await runPreviewActions(send, actions) : [];
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: measureScript, returnByValue: true });
     if (exceptionDetails) throw new Error("The page could not be measured.");
     const shownHeight = Math.min(Math.ceil(result.value.pageHeight), view.tallest);
@@ -43,7 +54,7 @@ export async function captureView(browser, view, address, { allowLocal = false, 
       format: "jpeg", quality: 70, captureBeyondViewport: true,
       clip: { x: 0, y: 0, width: view.width, height: Math.max(shownHeight, view.height), scale: 1 },
     }, 30_000);
-    return { view, measures, jpeg: Buffer.from(shot.data, "base64") };
+    return { view, measures, jpeg: Buffer.from(shot.data, "base64"), interactionChecks };
   } finally {
     await send("Page.close", {}, 3000).catch(() => {});
   }

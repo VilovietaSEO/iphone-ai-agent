@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-04
+
+### Added
+
+- Meeting briefs recall relevant earlier decisions and newer texts, cite the source turns, and check current threads and commitments before suggesting next steps.
+- Find GitHub repositories and Vercel projects in background work. Clone or update a site project, search its files by line, and run its npm checks with a project build grant.
+- Check static and Next.js pages locally in Chrome at phone and desktop widths, with support for clicks, sample inputs, and keyboard checks.
+
+### Changed
+
+- The bundled assistant and memory skills live under `skills/system/`. Their names still work as before.
+- A preview-only hosting grant covers preview deployments. Production publishing requires your instruction in the current conversation.
+
 ## [0.17.0] - 2026-12-04
 
 ### Added

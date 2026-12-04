@@ -99,7 +99,7 @@ test("the durable memory section comes after playbooks and before the checkpoint
     ["## Tool playbooks", "## Durable memory", "## Earlier in this conversation"]);
 });
 
-const skillsDir = new URL("../skills/", import.meta.url);
+const skillsDir = new URL("../skills/system/", import.meta.url);
 const nineHeadings = ["Purpose", "What belongs here", "What does not belong", "Evidence", "When Alex asks for a change", "When reviewing automatically", "Output", "Limits"];
 
 test("the skill catalog lists a skill for every packet", async () => {

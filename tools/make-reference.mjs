@@ -32,8 +32,8 @@ const settingsFile = "~/.config/aa-personal-assistant/env";
 const settingsFolder = "~/.config/aa-personal-assistant";
 const dataFolder = "~/Library/Application Support/Executive Text Data";
 const logFile = "~/Library/Logs/aa-personal-assistant.log";
-const runKinds = ["conversation", "briefing", "watch", "upkeep", "goal", "nightly"];
-const backgroundNames = { briefing: "scheduled briefings", watch: "scheduled watches", upkeep: "the hourly check", goal: "background goals", nightly: "the nightly tidy-up" };
+const runKinds = ["conversation", "briefing", "watch", "upkeep", "meetingPrep", "goal", "nightly"];
+const backgroundNames = { briefing: "scheduled briefings", watch: "scheduled watches", upkeep: "the hourly check", meetingPrep: "meeting preparation", goal: "background goals", nightly: "the nightly tidy-up" };
 const commandClasses = ["read", "local", "outward", "destructive"];
 const everywhere = "in a conversation and in every kind of background work";
 
@@ -125,8 +125,9 @@ async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tai
   };
   const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
+  const focus = kind === "meetingPrep" ? { kind: "prep", event: { title: "Acme renewal", start: 0, end: 1, who: ["Sample Attendee"] } } : undefined;
   const work = kind === "conversation" ? assistant.reply(freshState(), ["Build this.", ...inUse.map(name => `/${name}`)].join(" "), hooks)
-    : assistant.run(freshState(), { title: "Reference", category: kind, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
+    : assistant.run(freshState(), { title: "Reference", category: focus ? "upkeep" : kind, focus, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
       goal: { id: "reference", title: "Reference", asked: "", objective: "", notes: "", steps: 0 } });
   await work.then(() => must(false, `a ${kind} run ended without showing its tools`), error => must(error instanceof Captured, `a ${kind} run failed with ${error.message}`));
   return offered;
@@ -194,7 +195,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
 
 function placed(when) {
   const kinds = runKinds.filter(kind => when[kind]);
-  const background = kinds.filter(kind => kind !== "conversation").map(kind => backgroundNames[kind]);
+  const background = kinds.filter(kind => kind !== "conversation" && (kind !== "meetingPrep" || !when.upkeep)).map(kind => backgroundNames[kind]);
   return kinds.length === runKinds.length ? everywhere
     : !background.length ? "in a conversation only, never in background work"
       : when.conversation ? `in ${listed(["a conversation", ...background])}` : `in ${listed(background)} only, never in a conversation`;
@@ -766,6 +767,7 @@ function durableMemorySection() {
   return [heading(2, "Durable memory"),
     `As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.`,
     `Ask about a past detail to use ${code("memory_recall")}. It returns up to eight matches and turn numbers for facts saved from chat. Use ${code("conversation_open")} to see the original exchange. Compaction keeps the transcript itself.`,
+    `Meeting prep uses the invite title and attendees to find up to four current facts and four recent owner messages. It can read the owner's words from matching source turns and checks the latest thread and open commitments before proposing next steps.`,
     `Durable facts stay on the Mac in ${code("memory/memory.db")} regardless of the notes backend. They are kept out of the vault. The readable copy is ${code("memory/export/durable-memory.md")}. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).`];
 }
 

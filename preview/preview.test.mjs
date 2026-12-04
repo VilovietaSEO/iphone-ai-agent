@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { findChrome, launchChrome, macChrome } from "./launch-chrome.mjs";
 import { problemsFrom } from "./measure-page.mjs";
 import { chooseViews, views } from "./preview-views.mjs";
 import { previewTools } from "./preview-tool.mjs";
+import { startStaticPreview, startPreviewDenyProxy } from "./project-preview-server.mjs";
 
 const clean = { status: 200, title: "Page", schemeApplied: "light", sideScroll: 0, wideElements: [], pictures: 2, brokenPictures: 0, smallTargets: 0,
   hasViewportTag: true, pageHeight: 1200, shownHeight: 1200, failedRequests: [], consoleErrors: [] };
@@ -104,6 +105,34 @@ test("the tool refuses a private address and says so when no browser is availabl
   assert.equal(tool.name, "page_preview_check");
   assert.match((await tool.run({ url: "http://example.com" })).error, /public https address/);
   assert.match((await tool.run({ url: "https://example.com/" })).error, /not looked at/);
+});
+
+test("a local project preview drives a browser and reports the checks at both widths", { timeout: 60_000 }, async t => {
+  const executable = await findChrome(process.env.AA_TEST_CHROME ?? macChrome);
+  if (!executable) { t.skip("Infrastructure: Chrome unavailable."); return; }
+  const root = await realpath(await mkdtemp(join(tmpdir(), "aa-local-site-preview-")));
+  try {
+    await writeFile(join(root, "index.html"), `<meta name="viewport" content="width=device-width"><title>Test preview</title>
+      <input id="name" aria-label="Name"><button id="run" type="button">Show</button><output id="result"></output>
+      <script>document.querySelector('#run').onclick = () => {
+        document.querySelector('#result').textContent = 'Hello ' + document.querySelector('#name').value;
+      };</script>`);
+    const server = await startStaticPreview(root);
+    const proxy = await startPreviewDenyProxy();
+    try {
+      const result = await checkPreview({ address: server.origin + "/", previewOrigin: server.origin,
+        schemes: ["light"], settleMs: 0, complete: async () => ({ content: JSON.stringify(answer) }),
+        launch: options => launchChrome({ executable, ...options, previewNetwork: { origin: server.origin, proxy: proxy.address } }), actions: [
+          { type: "fill", selector: "#name", text: "sample" },
+          { type: "key", key: "Tab" },
+          { type: "expect-focus", selector: "#run" },
+          { type: "click", selector: "#run" },
+          { type: "expect-text", selector: "#result", text: "Hello sample" },
+        ] });
+      assert.deepEqual(result.checkedViews, ["phone-light", "desktop-light"]);
+      for (const checks of Object.values(result.interactionChecks)) assert.deepEqual(checks.map(check => check.passed), [true, true, true, true, true]);
+    } finally { await Promise.all([server.close(), proxy.close()]); }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("in a real browser the example page renders in both schemes and a wide page is caught", { timeout: 90_000 }, async t => {

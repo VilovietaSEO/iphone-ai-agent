@@ -9,11 +9,17 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { credentialNamePattern } from "../adapters/credentials.mjs";
-import { credentialFolders, placeOf, within, withRealPaths } from "../adapters/local-files.mjs";
+import { browserFolders, credentialFolders, isCredentialFilename, placeOf, within, withRealPaths } from "../adapters/local-files.mjs";
 import { autonomyOf } from "../autonomy/autonomy-state.mjs";
 import { skillFolder } from "../skill-system/skills.mjs";
 import { connectionTools } from "../connections/connection-tools.mjs";
-import { checkArguments, classify, defaultPrograms, placesNamed, programName, providerOf, signIn } from "./site-command-rules.mjs";
+import { canPublishProduction, checkArguments, classify, defaultPrograms, placesNamed, previewGrantFor, programName, providerOf, signIn } from "./site-command-rules.mjs";
+import { searchProjectFiles } from "./search-project-files.mjs";
+import { githubRepositoryPattern, syncGitHubProject } from "./sync-github-project.mjs";
+import { startStaticPreview, startNextPreview, startPreviewDenyProxy } from "../preview/project-preview-server.mjs";
+import { previewActions } from "../preview/preview-actions.mjs";
+import { checkPreview } from "../preview/check-preview.mjs";
+import { findChrome, launchChrome } from "../preview/launch-chrome.mjs";
 
 const projectPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const project = z.string().regex(projectPattern).max(48).describe("The site project's name: lower-case words joined by hyphens.");
@@ -25,7 +31,10 @@ const reserved = [general, "workbench"];
 const programFolder = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const purposes = ["artifact", "site"];
 const unlisted = new Set([".git", "node_modules"]);
-const titles = { github: "GitHub", vercel: "Vercel", netlify: "Netlify" };
+const buildPermission = "project-build";
+const titles = { github: "GitHub", vercel: "Vercel", netlify: "Netlify", [buildPermission]: "local project builds",
+  "vercel-preview": "Vercel previews", "netlify-preview": "Netlify previews" };
+const projectOnlyPermissions = new Set([buildPermission, "vercel-preview", "netlify-preview"]);
 const titled = provider => titles[provider] ?? provider;
 const notSaid = "Alex's own texts do not say that.";
 const noProject = "There is no site project by that name. See site_project_list.";
@@ -67,16 +76,17 @@ function pathProblem(given) {
     return "Give a path inside the project, such as index.html or css/site.css, made of letters, digits and . _ - @ ( ) [ ].";
   }
   if (segments.some(segment => segment.toLowerCase() === ".git")) return "The .git folder belongs to git and is changed only by git commands.";
+  if (segments.some(isCredentialFilename)) return "That path is in a place the site tools do not work in.";
   return null;
 }
 
 export function createSites({
   roots, programs = defaultPrograms, execute = promisify(execFile), start = spawn, download = fetch, env = process.env, maxFiles = 400, maxBytes = 100_000_000,
-  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [], tokenRun,
+  folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [], tokenRun, repositoryGit, chrome,
 }) {
   const home = env.HOME || homedir();
   const own = [programFolder, join(home, ".config/aa-personal-assistant"), ...Object.values(roots), workbench, ...protectedFolders];
-  const credentials = credentialFolders(home);
+  const credentials = [...credentialFolders(home), ...browserFolders.map(name => join(home, name))];
   const inside = async (targets, places) => {
     const all = await withRealPaths(places);
     return targets.some(target => all.some(place => within(target, place)));
@@ -88,9 +98,11 @@ export function createSites({
     HOME: home, PATH: [...searching(), "/bin"].join(":"), CI: "1", NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", VERCEL_TELEMETRY_DISABLED: "1", NPM_CONFIG_PREFIX: join(home, ".npm-global"),
     ...Object.fromEntries(carriedTokens.map(name => [name, env[name]])),
   });
+  const buildEnv = () => Object.fromEntries(Object.entries(childEnv()).filter(([name]) => !carriedTokens.includes(name)));
   const secrets = carriedTokens.map(name => env[name]).filter(value => value.length >= 8);
   const hide = text => secrets.reduce((shown, secret) => shown.replaceAll(secret, "hidden"), savedKeys ? savedKeys.scrub(text) : String(text ?? "")).replace(tokenShapes, (found, label) => (label ?? "") + "hidden");
   const pending = new Map();
+  const syncing = new Set();
   const tokenServices = { GH_TOKEN: "github", VERCEL_TOKEN: "vercel", NETLIFY_AUTH_TOKEN: "netlify" };
   const routes = [...new Set([...tokenRoutes, ...carriedTokens.map(name => tokenServices[name])])];
   const isProgram = async (folder, name) => {
@@ -112,14 +124,14 @@ export function createSites({
     if (typeof name !== "string" || name.length > 48 || !projectPattern.test(name)) return null;
     for (const purpose of purposes) {
       try {
-        const dir = await realpath(join(roots[purpose], name));
-        if ((await stat(dir)).isDirectory()) return { dir };
+        const dir = join(await realpath(roots[purpose]), name);
+        if ((await lstat(dir)).isDirectory()) return { dir };
       } catch { continue; }
     }
     if (!Object.hasOwn(named, name)) return null;
     try {
       const dir = await realpath(named[name]);
-      if (dir === sep || !(await stat(dir)).isDirectory()) return null;
+      if (dir !== named[name] || dir === sep || !(await stat(dir)).isDirectory()) return null;
       const places = await withRealPaths([...own, ...credentials]);
       const closed = target => places.some(place => within(target, place));
       return closed(dir) ? null : { dir, closed };
@@ -128,11 +140,11 @@ export function createSites({
 
   const recordOf = (purpose, name) => join(roots[purpose], records, `${name}.json`);
 
-  async function locate(name, given, named) {
+  async function locate(name, given, named, { followLeaf = true } = {}) {
     const place = await folder(name, named);
     if (!place) return { error: noProject };
     const { dir, closed } = place;
-    const settle = file => (closed?.(file) ? { error: notWorkedIn } : { dir, file, closed });
+    const settle = file => (closed?.(file) || isCredentialFilename(file.split(sep).at(-1)) ? { error: notWorkedIn } : { dir, file, closed });
     const problem = pathProblem(given);
     if (problem) return { error: problem };
     const segments = given.split("/");
@@ -141,6 +153,7 @@ export function createSites({
       const next = join(at, segments[index]);
       let info;
       try { info = await lstat(next); } catch { return settle(join(at, ...segments.slice(index))); }
+      if (!followLeaf && index === segments.length - 1) return settle(next);
       at = info.isSymbolicLink() ? await realpath(next).catch(() => null) : next;
       if (!at || (at !== dir && !at.startsWith(dir + sep)) || at.slice(dir.length).split(sep).some(segment => segment.toLowerCase() === ".git")) {
         return { error: "That path leaves the project folder." };
@@ -155,7 +168,7 @@ export function createSites({
       const inside = under ? `${under}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (!unlisted.has(entry.name.toLowerCase()) && !closed?.(join(dir, inside))) await walk(dir, inside, found, closed);
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && !closed?.(join(dir, inside))) {
         const info = await stat(join(dir, inside));
         found.push({ path: inside, bytes: info.size, changed: info.mtimeMs });
       }
@@ -183,9 +196,10 @@ export function createSites({
     }
   }
 
-  async function launch(file, args, cwd, seconds, given = {}) {
+  async function launch(file, args, cwd, seconds, given = {}, inheritConnections = true) {
     try {
-      const running = execute(file, args, { cwd, env: { ...childEnv(), ...given }, timeout: seconds * 1000, maxBuffer: 2_000_000, shell: false, windowsHide: true });
+      const child = inheritConnections ? childEnv() : buildEnv();
+      const running = execute(file, args, { cwd, env: { ...child, ...given }, timeout: seconds * 1000, maxBuffer: 2_000_000, shell: false, windowsHide: true });
       running?.child?.stdin?.end();
       const { stdout, stderr } = await running;
       return { exitCode: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
@@ -221,7 +235,7 @@ export function createSites({
       await put(place.file, data);
       return { saved: given, bytes: data.length };
     })(),
-    tools({ state, run, ask, mutate = change => change(state), accounts }) {
+    tools({ state, run, ask, mutate = change => change(state), accounts, complete }) {
       const talking = run === "conversation";
       const settings = () => state.autonomy?.settings ?? {};
       const keep = change => mutate(target => {
@@ -331,16 +345,31 @@ export function createSites({
           run: safely(async ({ project: name }) => {
             const place = await folder(name, named());
             if (!place) return { error: noProject };
-            const held = await walk(place.dir, "", [], place.closed);
+            const held = await walk(place.dir, "", [], file => place.closed?.(file) || isCredentialFilename(file.split(sep).at(-1)));
             return { project: name, files: held.slice(0, 1000).map(item => ({ path: item.path, bytes: item.bytes })), ...(held.length > 1000 ? { more: held.length - 1000 } : {}) };
+          }) },
+        { name: "site_file_grep",
+          schema: z.strictObject({ project, directory: path.optional().describe("Search only this directory inside the project."),
+            query: z.string().min(1).max(120).regex(/^[^\r\n\0]+$/).describe("Literal text to find."),
+            caseSensitive: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
+          description: "Search project text files for literal text, with relative paths and line numbers. Works in existing approved project folders. Set directory to narrow the search. Reports incomplete scans and skips binary, large and credential files.",
+          run: safely(async ({ project: name, directory, query, caseSensitive = true, limit = 30 }) => {
+            const place = await folder(name, named());
+            if (!place) return { error: noProject };
+            const target = directory ? await locate(name, directory, named()) : { file: place.dir };
+            if (target.error) return target;
+            if (!(await stat(target.file).catch(() => null))?.isDirectory()) return { error: "That path is not a directory." };
+            return searchProjectFiles({ projectRoot: place.dir, directory: target.file, closed: place.closed,
+              query, caseSensitive, limit, redact: hide });
           }) },
         { name: "site_file_delete", schema: z.strictObject({ project, path }),
           description: "Delete one file from a site project.",
           run: safely(async ({ project: name, path: given }) => {
-            const place = await locate(name, given, named());
+            const place = await locate(name, given, named(), { followLeaf: false });
             if (place.error) return place;
             try {
-              if (!(await stat(place.file)).isFile()) return { error: "That is a folder. Delete the files in it one at a time." };
+              const entry = await lstat(place.file);
+              if (!entry.isFile() && !entry.isSymbolicLink()) return { error: "That is a folder or special entry. Delete regular files one at a time." };
               await unlink(place.file);
             } catch { return { error: "There is no file at that path." }; }
             return { deleted: given };
@@ -422,10 +451,16 @@ export function createSites({
           const kind = classify(program, args);
           const scope = loose ? general : name;
           const wanted = `${loose ? "Run on this Mac, in no project" : `Run in the site project ${name}`}: ${program} ${args.join(" ")}${keys.length ? `, given the saved ${keys.join(", ")}` : ""}`;
-          if (kind === "outward") {
+          const production = kind !== "destructive" && canPublishProduction(program, args);
+          if (production && (!talking || !await asked(`This command can publish to production. Alex must explicitly request this exact action in this conversation. Publish to production: ${wanted}`))) {
+            return { error: "Publishing to production needs Alex's instruction in this conversation." };
+          }
+          if (!production && kind === "outward") {
             const provider = providerOf(program);
             const allowed = permissions();
-            if (!allowed.always.includes(provider) && !allowed.projects[scope]?.includes(provider) && !await asked(wanted)) {
+            const previewGrant = !loose && previewGrantFor(program, args);
+            const allowedPreview = previewGrant && allowed.projects[scope]?.includes(previewGrant);
+            if (!allowedPreview && !allowed.always.includes(provider) && !allowed.projects[scope]?.includes(provider) && !await asked(wanted)) {
               return { needsPermission: { provider, project: scope,
                 question: loose ? `May I use ${titled(provider)} for general commands on this Mac, such as installing a program? You can say yes, yes always, or no.`
                   : `May I use ${titled(provider)} for the project ${name}? You can say yes for this project, yes always, or no.` } };
@@ -436,6 +471,106 @@ export function createSites({
           }
           const done = await launch(file, args, dir, timeoutSeconds, Object.fromEntries(keys.map(key => [key, savedKeys.value(key)])));
           return { exitCode: done.exitCode, class: kind, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000), ...(done.note ? { note: done.note } : {}) };
+        }) };
+
+      const repoSync = { name: "site_repo_sync",
+        schema: z.strictObject({ project, repository: z.string().regex(githubRepositoryPattern),
+          operation: z.enum(["clone", "fetch", "fast-forward"]) }),
+        description: "Clone an exact GitHub repository into an empty project, fetch its updates without changing working files, or fast-forward the current clean branch. Uses the GitHub connection and never pushes. For an existing folder the repository must match its origin.",
+        run: safely(async ({ project: name, repository, operation }) => {
+          const place = await folder(name, named());
+          if (!place) return { error: noProject };
+          const executable = await find("git");
+          if (!executable || !enabled().includes("git")) return { error: "Git is not available for site projects." };
+          if (syncing.has(place.dir)) return { error: "GitHub sync is already running for this project." };
+          const git = async args => {
+            const done = await launch(executable, ["-c", "core.hooksPath=/dev/null", ...args], place.dir, 120, { GIT_TERMINAL_PROMPT: "0" }, false);
+            if (done.exitCode !== 0) throw new Error("Git did not complete.");
+            return done.stdout;
+          };
+          syncing.add(place.dir);
+          try {
+            return await syncGitHubProject({ directory: place.dir, repository, operation, git,
+              download: repositoryGit ? args => repositoryGit(args, place.dir) : args => git([
+                "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false", ...args,
+              ]) });
+          } finally {
+            syncing.delete(place.dir);
+          }
+        }) };
+
+      const buildAllowed = name => permissions().projects[name]?.includes(buildPermission);
+      const buildNeedsPermission = name => ({ needsPermission: { provider: buildPermission, project: name,
+        question: `May I run ${name}'s build and test scripts on this Mac? Those scripts run as the assistant's Mac account.` } });
+      const projectTask = { name: "site_project_task",
+        schema: z.strictObject({ project, task: z.enum(["install", "build", "test", "lint", "typecheck"]),
+          timeoutSeconds: z.number().int().min(10).max(600).optional() }),
+        description: "Run npm ci from the lockfile with lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. Requires a standing local-project-build permission recorded for this project. Keeps service tokens out of the build environment.",
+        run: safely(async ({ project: name, task, timeoutSeconds = 120 }) => {
+          const place = await folder(name, named());
+          if (!place) return { error: noProject };
+          if (!buildAllowed(name)) return buildNeedsPermission(name);
+          const npm = await find("npm");
+          if (!npm) return { error: "npm is not installed on this Mac." };
+          const manifest = await locate(name, "package.json", named());
+          if (manifest.error || !(await lstat(manifest.file).catch(() => null))?.isFile()) {
+            return { error: "Choose a project folder with a package.json." };
+          }
+          const pkg = JSON.parse(await readFile(manifest.file, "utf8"));
+          if (task !== "install" && typeof pkg.scripts?.[task] !== "string") return { error: `The project has no ${task} script.` };
+          if (task === "install" && !(await lstat(join(place.dir, "package-lock.json")).catch(() => null))?.isFile()) {
+            return { error: "A package-lock.json is needed for a reproducible npm install." };
+          }
+          if (syncing.has(place.dir)) return { error: "A build or GitHub sync is already running in this project." };
+          syncing.add(place.dir);
+          try {
+            const args = task === "install" ? ["ci", "--ignore-scripts", "--no-audit", "--no-fund"] : ["run", task];
+            const done = await launch(npm, args, place.dir, timeoutSeconds, {}, false);
+            return { ...done, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000) };
+          } finally {
+            syncing.delete(place.dir);
+          }
+        }) };
+
+      const localPreview = { name: "site_local_preview",
+        schema: z.strictObject({ project, kind: z.enum(["static", "nextjs"]), directory: path.optional().describe("Static output directory inside the project, if different from the project root."),
+          route: z.string().max(300).regex(/^\/(?!\/)[^\s\\]*$/).optional(), request: z.string().max(1500).optional(), actions: previewActions.optional() }),
+        description: "Open a project in a temporary local browser at phone and desktop sizes. Check screenshots, click, fill sample inputs, use keys and check text or focus. Choose static HTML or Next.js. Next.js requires project build permission. Browser requests stay on the preview origin and are read-only.",
+        run: safely(async ({ project: name, kind, directory, route = "/", request, actions }) => {
+          const place = await folder(name, named());
+          if (!place) return { error: noProject };
+          if (kind === "nextjs" && directory) return { error: "A Next.js preview starts at the project root." };
+          if (kind === "nextjs" && !buildAllowed(name)) return buildNeedsPermission(name);
+          const target = directory ? await locate(name, directory, named()) : { file: place.dir };
+          if (target.error) return target;
+          if (!(await stat(target.file).catch(() => null))?.isDirectory()) return { error: "That path is not a directory." };
+          const executable = await findChrome(chrome);
+          if (!executable) return { error: "Chrome is not available for a local preview." };
+          const npm = kind === "nextjs" ? await find("npm") : undefined;
+          if (kind === "nextjs" && !npm) return { error: "npm is not installed on this Mac." };
+          if (syncing.has(place.dir)) return { error: "A build, preview or GitHub sync is already running in this project." };
+          if (kind === "static" && route === "/" && !await access(join(target.file, "index.html"), constants.R_OK).then(() => true, () => false)) {
+            return { error: "This folder has no index.html. Choose the static output directory or a specific page route." };
+          }
+          syncing.add(place.dir);
+          let server;
+          let proxy;
+          try {
+            const requestUrl = new URL(route, "http://127.0.0.1");
+            const localRoute = requestUrl.pathname + requestUrl.search;
+            server = kind === "static" ? await startStaticPreview(target.file, place.closed)
+              : await startNextPreview({ root: target.file, npm, env: buildEnv(), route: localRoute });
+            proxy = await startPreviewDenyProxy();
+            const { address, ...result } = await checkPreview({ address: server.origin + localRoute, previewOrigin: server.origin,
+              request, schemes: ["light"], actions, complete, launch: options => launchChrome({
+                executable, ...options, previewNetwork: { origin: server.origin, proxy: proxy.address },
+              }) });
+            return { project: name, route: localRoute, ...result };
+          } catch {
+            return { error: "The local preview could not run. Check the project's build and the selected page route." };
+          } finally {
+            try { await Promise.all([server?.close(), proxy?.close()]); } finally { syncing.delete(place.dir); }
+          }
         }) };
 
       const programTools = [
@@ -607,12 +742,13 @@ export function createSites({
         schema: z.strictObject({ provider: service.describe("github, vercel, netlify, or the name of another program that is switched on."),
           scope: z.union([z.literal("always"), z.strictObject({ project })]).describe("The word always, or the one project the answer covers. The project general covers commands run without a project."),
           allow: z.boolean() }),
-        description: "Record Alex's answer about a service the site tools may use. allow true for one project lets push and deploy commands for that service run in that project without asking again. allow true with always covers every project. allow false removes it. Use it only when he gave that answer.",
+        description: "Record Alex's answer about a service the site tools may use. A service grant covers preview deployments and ordinary commands in its scope. Production publishing needs his instruction in this conversation. Use project-build for the build and test scripts of one project. Only record a grant he gave.",
         run: safely(async ({ provider: given, scope, allow }) => {
           const provider = providerOf(given);
           if (!titles[provider] && !enabled().includes(given)) return { error: notOn };
           const everywhere = scope === "always";
           const loose = !everywhere && scope.project === general;
+          if (projectOnlyPermissions.has(provider) && (everywhere || loose)) return { error: "Grant this permission to one project at a time." };
           if (!everywhere && !loose && !await folder(scope.project, named())) return { error: noProject };
           const where = everywhere ? "always, for every project" : loose ? "for general commands on this Mac" : `for the project ${scope.project}`;
           if (!await asked(`Set site permission: ${titled(provider)}, ${where}, ${allow ? "allow" : "do not allow"}`)) return { error: notSaid };
@@ -628,7 +764,7 @@ export function createSites({
           return { saved: true, permissions: allowed };
         }) };
 
-      return [...files, command, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...connections, ...(talking ? [permission] : [])];
+      return [...files, command, repoSync, projectTask, localPreview, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...connections, ...(talking ? [permission] : [])];
     },
   };
 }
