@@ -7,7 +7,8 @@ import { createLedger, during, periodRange } from "./ledger.mjs";
 import { calendarAccountKey, calendarEvents, calendarRows, decodeCalendarRead, dueReminders, mergeCalendar, taskListPath } from "./ontime.mjs";
 import { createAssistant, createWorker } from "./assistant.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
-import { createAutonomy, learnPass, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
+import { createAutonomy, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
+import { learnPackets } from "./packets/learn-packets.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
 import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
 import { conversationSoFar } from "./go-ahead.mjs";
@@ -36,6 +37,8 @@ const playbooks = { mail: "Read mail carefully.", crm: "Resolve the record first
 const fresh = () => ({ version: 1, owner, zone, cursor: 5, tasks: [], history: [] });
 const md = (...lines) => lines.join("\n") + "\n";
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+const emptyLearning = count => Array.from({ length: count }, (_, at) => call("save_learned", { items: [] }, `empty-${at}`));
+const learningAnswers = byPacket => async messages => call("save_learned", { items: byPacket[JSON.parse(messages.at(-1).content).packet] ?? [] });
 const lifecycleInstant = Date.parse("2026-12-01T17:15:00Z");
 
 function fakeVault(seed = {}) {
@@ -786,17 +789,17 @@ test("a meeting run does not complete when its watch no longer fits the latest s
 });
 
 test("the learning pass keeps only items backed by Alex's exact words", async () => {
-  const pairs = [{ at: morning, user: "For the record, Sam Lee is my main contact at Acme now.", assistant: "Noted." }];
-  const complete = async () => call("save_learned", { items: [
-    { note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme.", quote: "Sam Lee is my main contact at Acme" },
-    { note: "memory", action: "add", section: "Facts", line: "Alex dislikes Acme.", quote: "I have never liked Acme at all" }] });
-  const { items } = await learnPass({ complete, pairs, notes: { user: "", memory: "" } });
+  const exchanges = [{ at: morning, user: "For the record, Sam Lee is my main contact at Acme now.", assistant: "Noted." }];
+  const complete = learningAnswers({ memory: [
+    { action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme.", quote: "Sam Lee is my main contact at Acme" },
+    { action: "add", section: "Facts", line: "Alex dislikes Acme.", quote: "I have never liked Acme at all" }] });
+  const { items } = await learnPackets({ complete, exchanges, packetTexts: { user: "", memory: "" } });
   assert.deepEqual(items, [{ note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme." }]);
 });
 
 test("a sweep proposes through the gate, batches routine work, and the nightly run snapshots and can be undone", async () => {
-  const complete = async () => call("save_learned", { items: [
-    { note: "memory", action: "add", section: "Preferences", line: "Alex wants meeting briefs the evening before.", quote: "send briefs the evening before" }] });
+  const complete = learningAnswers({ memory: [
+    { action: "add", section: "Preferences", line: "Alex wants meeting briefs the evening before.", quote: "send briefs the evening before" }] });
   const { autonomy, mcp, set } = await started({ complete, at: Date.parse("2026-11-30T17:15:00Z"), judge: trusting });
   const store = stateStore({ ...fresh(), history: [{ at: morning, user: "Going forward send briefs the evening before.", assistant: "Will do." }] });
   const sent = [];
@@ -3045,11 +3048,11 @@ test("it keeps his preferences itself: what he says is saved when he says it, wh
   assert.throws(() => chat.tools.find(item => item.name === "proactive_preference_save").schema.parse({ about: "observed", action: "add", line: "x y z" }),
     "in conversation there is no way to file a guess as something he said");
 
-  const pairs = [{ at: morning, user: "Keep the unprompted stuff to mornings, please.", assistant: "Mornings it is." }];
-  const complete = async () => call("save_learned", { items: [
-    { note: "preferences", action: "add", section: "When", line: "Mornings only.", quote: "Keep the unprompted stuff to mornings" },
-    { note: "preferences", action: "add", section: "Learned from how he responds", line: "He ignores invoices.", quote: "Keep the unprompted stuff to mornings" }] });
-  assert.deepEqual((await learnPass({ complete, pairs, notes: { user: "", memory: "", preferences: "" } })).items,
+  const exchanges = [{ at: morning, user: "Keep the unprompted stuff to mornings, please.", assistant: "Mornings it is." }];
+  const complete = learningAnswers({ preferences: [
+    { action: "add", section: "When", line: "Mornings only.", quote: "Keep the unprompted stuff to mornings" },
+    { action: "add", section: "Learned from how he responds", line: "He ignores invoices.", quote: "Keep the unprompted stuff to mornings" }] });
+  assert.deepEqual((await learnPackets({ complete, exchanges, packetTexts: { user: "", memory: "", preferences: "" } })).items,
     [{ note: "preferences", action: "add", section: "When", line: "Mornings only." }], "the learning pass may save a stated wish, only under the parts for what he said");
 
   state.autonomy = { gate: { rollup: [] } };
@@ -3648,10 +3651,14 @@ test("it notices something he is interested in, looks into it once on its own, t
   const home = await household({ learns: true, seed: next => {
     next.history = [{ at: morning - 30 * minute, user: said, assistant: "Noted." }];
   }, replies: [
+    ...emptyLearning(2),
     call("save_learned", { items: [], interests: [{ title: "Moving hosting to Cloudflare", quote: said }, { title: "Made up", quote: "words he never said" }] }, "learn"),
+    ...emptyLearning(1),
     call("search_serp", { query: "Cloudflare Pages agency hosting pricing" }, "read-1"),
     call("goal_progress", { status: "done", notes: "Looked once.", text: "You mentioned moving hosting to Cloudflare. Pages is free for most agency sites; Workers bill by request. Nothing further is scheduled." }, "g1"),
+    ...emptyLearning(2),
     call("save_learned", { items: [], interests: [{ title: "Moving hosting to Cloudflare", quote: said }], motions: [] }, "learn-2"),
+    ...emptyLearning(1),
   ] });
   const { mcp, store, time, autonomy, sent, seen, worker } = home;
   mcp.reads.push({ name: "search_serp", description: "Search Google", inputSchema: { type: "object", properties: {} } });

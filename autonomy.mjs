@@ -10,6 +10,7 @@ import { stepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
 import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
 import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
 import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
+import { learnPackets } from "./packets/learn-packets.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { systemText } from "./packets/system-text.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
@@ -139,64 +140,11 @@ const statusRequest = z.strictObject({
     .describe("overview: cadence, next and last runs, today's budget, and goal results and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
 });
 const nightlyReport = z.strictObject({ summary: z.string().trim().min(1).max(400) });
-const learned = z.strictObject({
-  items: z.array(z.strictObject({
-    note: z.enum(["user", "memory", "preferences"]), action: z.enum(["add", "replace"]),
-    section: z.string().trim().min(1).max(60), line: z.string().trim().min(3).max(240),
-    match: z.string().trim().min(4).max(280).optional(),
-    quote: z.string().trim().min(8).max(400),
-  })).max(8),
-  interests: z.array(z.strictObject({
-    title: z.string().trim().min(3).max(80).describe("A short name for what he wants or is curious about."),
-    quote: z.string().trim().min(8).max(400).describe("His exact words that show it."),
-  })).max(2).optional(),
-  motions: z.array(z.strictObject({
-    id: z.uuid().describe("The ID of an interest already noted."),
-    kind: z.enum(["followed_up", "not_interested"]),
-    quote: z.string().trim().min(4).max(400).describe("His exact words that show it."),
-  })).max(4).optional(),
-});
-
 export const seedUser = ownerContext => ownerContext
   ? ["# USER", "## Reviewed context", ownerContext.trim()].join("\n\n") + "\n" : undefined;
 
 export function pruneSelfSchedules(state, now) {
   state.tasks = state.tasks.filter(task => !(task.origin === "self" && task.expiresAt && task.expiresAt <= now));
-}
-
-export async function learnPass({ complete, pairs, notes, interests = [] }) {
-  const tool = { type: "function", function: { name: "save_learned",
-    description: "Return the durable items worth knowing in every future conversation. An empty list is normal.",
-    parameters: z.toJSONSchema(learned, { io: "input" }) } };
-  const reply = await complete([
-    { role: "system", content: `You maintain iPhone AI Agent's standing notes about Alex. Read the completed exchanges and call save_learned.
-Keep at most eight durable facts, preferences, commitments, decisions or people notes that should shape future conversations.
-Each item needs quote: Alex's exact words from one of his messages that support it. Write the line as one plain sentence with names and dates.
-Use note user for who Alex is and how he works, and note memory for facts, commitments and decisions.
-Use note preferences only for a standing wish about the texts you send him unprompted: what he wants to hear about, what he never wants to hear about, when, and how. Its section must be exactly one of: Tell me about, Never tell me about, When, How. A reaction to one text is not a standing wish.
-Prefer action replace, with match set to the existing line, over adding a competing line.
-Skip one-off tasks, transient questions, anything only the assistant said, quoted third parties, pasted documents, hypotheticals, credentials and inferred traits.
-
-Separately, notice what he is interested in. Under interests, return at most two things Alex himself said he wants, is thinking about doing, or is curious about, where one short, bounded look into it would help him: a plan he is weighing, a tool or company he wants to understand, a question about his business he keeps coming back to. A hedged statement counts. Judge from the context of what he said, not from any particular word. Leave out anything he asked you to do in that same conversation, because that was already handled; a hypothetical; someone else's plan; something he pasted or quoted; a passing remark; anything private or sensitive he would not want looked up; and anything already in the interests list you are given. An empty list is normal and most conversations have none.
-Under motions, mark an interest already in that list as followed_up when he came back to it with a real question, a decision or new detail, and as not_interested when he said to drop it. Thanks and acknowledgements are neither.` },
-    { role: "user", content: JSON.stringify({
-      existing: { user: notes.user, memory: notes.memory, preferences: notes.preferences },
-      interests: interests.map(({ id, title, quote, status }) => ({ id, title, quote, status })),
-      exchanges: pairs.map(pair => ({ at: new Date(pair.at ?? 0).toISOString(), owner: pair.user, assistant: pair.assistant.slice(0, 600) })),
-    }) },
-  ], [tool], { signal: AbortSignal.timeout(40_000) });
-  const call = reply.tool_calls?.find(item => item.function.name === tool.function.name);
-  if (!call) throw new Error("Learning pass returned nothing.");
-  const said = pairs.map(pair => norm(pair.user));
-  const found = learned.parse(JSON.parse(call.function.arguments));
-  const hisWords = quote => said.some(text => text.includes(norm(quote)));
-  return {
-    items: found.items.filter(item => hisWords(item.quote))
-      .filter(item => item.note !== "preferences" || Object.values(saidSections).includes(item.section))
-      .map(({ quote, ...op }) => op),
-    interests: (found.interests ?? []).filter(item => hisWords(item.quote)),
-    motions: (found.motions ?? []).filter(item => hisWords(item.quote) && interests.some(entry => entry.id === item.id)),
-  };
 }
 
 export const interestObjective = quote => `Alex did not ask for this. He said: “${quote}”. You noticed, and you are looking into it once on his behalf. Load the interest-follow-up skill and follow it. Bring back what is true, what his real options are, what it would take, and what is still unknown, with where each came from. Change nothing, contact no one and set up nothing recurring. Finish with done and the text for him.`;
@@ -956,7 +904,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     return attachBackgroundLoop(options, {
       now, zone, log, mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
-      minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
+      minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });
   }
