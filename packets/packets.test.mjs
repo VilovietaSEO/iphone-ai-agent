@@ -232,3 +232,8 @@ test("playbooks: cloud and the other playbooks with no requirement are always ke
   const kept = filterAvailablePlaybooks(everyPlaybook, () => false);
   assert.deepEqual(Object.keys(kept), ["documents", "cloud", "chart", "tasks"]);
 });
+
+test("systemText tells the assistant to explain earlier work from the original exchange, once", () => {
+  const sentence = "When you explain earlier work, use the original exchange, and do not present an inference as what happened.";
+  assert.equal(systemText.split(sentence).length - 1, 1);
+});

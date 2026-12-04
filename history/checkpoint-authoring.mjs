@@ -8,7 +8,7 @@ Write Markdown with exactly these four sections, in this order: ${checkpointSect
 
 End every bullet with the id of the turn or turns it comes from, like [t41] or [t41][t57]. Use only ids you were given. To keep a bullet from the prior checkpoint, keep its ids.
 
-Keep what was decided and why, the corrections Alex made and the standing constraints he set, unfinished work with its exact state, and commitments either of you made, with their dates. Keep exact names, numbers, dates and any uncertainty.
+Keep what was decided and why, the corrections Alex made and the standing constraints he set, unfinished work with its exact state, and commitments either of you made, with their dates. Keep exact names, numbers, dates and any uncertainty. Write every date as an absolute date, as the turns give it. Never write yesterday, last night or any other relative time, because this is read later than it is written. State each constraint and correction in Alex's own words, quoted, so it keeps its strength. Do not record which tools are loaded or available; that changes between turns.
 
 A proposal, a draft or a promise is not proof that something happened, so say which it was. Later turns override earlier ones: when something was reversed or finished, record where it stands now. Never drop a commitment from the prior checkpoint; if it is done, record how it ended and keep its id.
 
