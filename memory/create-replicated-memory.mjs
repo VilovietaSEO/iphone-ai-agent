@@ -1,6 +1,7 @@
 import { flushOutbox } from "./flush-outbox.mjs";
 import { memoryTool } from "./memory-port.mjs";
 import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
+import { hasSavedNotes, restoreFailedMessage } from "./saved-notes.mjs";
 
 const shutdownWaitMs = 5000;
 
@@ -53,10 +54,20 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
       .then(async reachable => {
         const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, conflictsDir, log, allowed: path => reconciled.has(path), now, nextTry });
         if (remaining > 0 || !reachable) schedule(retryMs, { replace: false });
+        return reachable;
       })
-      .catch(() => log("The vault push stopped on an unexpected result; notes stay queued."))
+      .catch(() => {
+        log("The vault push stopped on an unexpected result; notes stay queued.");
+        return false;
+      })
       .finally(() => { running = undefined; });
     return running;
+  };
+
+  const stop = () => {
+    stopped = true;
+    clearTimer();
+    clearMaxTimer();
   };
 
   async function call(name, args) {
@@ -75,9 +86,13 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     has: name => localMemory.has(name),
     async start() {
       stopped = false;
-      const hasNotes = (await Promise.all(paths.map(path => localMemory.call(memoryTool.get, { path })))).some(result => result.ok === true);
+      const hasNotes = await hasSavedNotes(localMemory, paths);
       const first = flush();
-      if (!hasNotes) await first;
+      if (hasNotes) return;
+      if (!(await first)) {
+        stop();
+        throw new Error(restoreFailedMessage);
+      }
     },
     async flushNow() {
       clearTimer();
@@ -88,10 +103,6 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
       await Promise.race([flush(), limit]);
       clearTimeout(waiting);
     },
-    stop() {
-      stopped = true;
-      clearTimer();
-      clearMaxTimer();
-    },
+    stop,
   };
 }

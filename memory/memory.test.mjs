@@ -11,6 +11,7 @@ import { chooseMemoryBackend } from "./choose-memory-backend.mjs";
 import { createNullMcpClient } from "../adapters/create-null-mcp-client.mjs";
 import { createReplicatedMemory } from "./create-replicated-memory.mjs";
 import { listKnownMemoryPaths } from "./list-known-memory-paths.mjs";
+import { restoreFailedMessage } from "./saved-notes.mjs";
 import { readMemorySetting } from "./read-memory-setting.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
@@ -549,8 +550,8 @@ test("replicated memory: nothing is pushed until a reconcile has read the path, 
       return outage.down ? Promise.reject(new Error("offline")) : vaultPort.call(name, args);
     },
   });
-  await memory.start();
   await memory.call("memory_put", { path: "n/one", content: "LOCAL-ONLY EDIT" });
+  await memory.start();
   t.mock.timers.tick(2000);
   await drain();
   assert.deepEqual(puts, []);
@@ -593,6 +594,20 @@ test("replicated memory: start returns at once when the local database has notes
   await empty.memory.start();
   assert.equal((await empty.memory.call("memory_get", { path: "n/one" })).note.content, "from the vault");
   empty.memory.stop();
+});
+
+test("replicated memory: start rejects with the restore message when the vault is unreachable and the local database is empty", async () => {
+  const { memory } = createReplicatedFixture({ call: () => Promise.reject(new Error("offline")) });
+  await assert.rejects(memory.start(), { message: restoreFailedMessage });
+  memory.stop();
+});
+
+test("replicated memory: start resolves when the vault is unreachable but the local database has notes", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory } = createReplicatedFixture({ call: () => Promise.reject(new Error("offline")) });
+  await memory.call("memory_put", { path: "n/one", content: "local" });
+  await memory.start();
+  memory.stop();
 });
 
 const packetNameList = ["soul", "preferences", "tools", "user", "agents", "heartbeat", "memory", "picture"];
