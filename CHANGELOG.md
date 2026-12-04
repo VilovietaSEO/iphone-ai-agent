@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A troubleshooting checklist in [getting-started.md](docs/getting-started.md) explaining what to check in order when the assistant does not reply after install.
+
 ## [0.13.0] - 2026-12-03
 
 ### Added

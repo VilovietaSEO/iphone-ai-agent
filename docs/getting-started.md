@@ -233,6 +233,15 @@ Thorbit is a paid website growth service from the people who built this assistan
 - **Stop it starting at login:** `launchctl bootout gui/$(id -u)/com.aa-personal-assistant` and delete `~/Library/LaunchAgents/com.aa-personal-assistant.plist`.
 - **Remove everything:** do the step above, then delete the folder, `~/.config/aa-personal-assistant` and `~/Library/Application Support/Executive Text Data`. Its notes stay in your MCP Scraper vault until you delete the vault.
 
+## Troubleshooting: the assistant does not reply
+
+If you texted the assistant and nothing came back, check `~/Library/Logs/aa-personal-assistant.log` and work through these four steps in order:
+
+1. **Confirm the worker is running.** Look for `iPhone AI Agent is watching for owner iMessages.` in the Terminal window or log. If it is missing, or the log shows `stopped` / repeated restarts, start it again with `open tools/start.command` and read the error line just above the restart message.
+2. **Confirm Messages permissions are granted.** Terminal needs **Full Disk Access** to read incoming texts from `chat.db` and **Automation → Messages** to send replies. If Full Disk Access is missing (or broke after a macOS/Terminal update), `imsg` fails with an authorization or `Operation not permitted` error when opening the Messages database; if Automation is missing, incoming texts are logged as received but sending the reply fails with a Messages permission (`-1743` / not authorized) error.
+3. **Confirm the sending number is configured.** The assistant only answers texts from `EA_OWNER_NUMBER` in `~/.config/aa-personal-assistant/env`. If `EA_OWNER_NUMBER` is missing or malformed, startup fails with `EA_OWNER_NUMBER must be a valid international phone number.` If you texted from a different number or Apple Account address than `EA_OWNER_NUMBER`, the log shows no reply because messages from other senders are ignored. Also verify Messages on the Mac is signed in to the assistant's own Apple Account.
+4. **Confirm the model key is valid.** Run `node --env-file="$HOME/.config/aa-personal-assistant/env" main.mjs check` in the repo folder. Missing keys fail startup with `Configure IMESSAGE_OPENROUTER_KEY or OPENROUTER_API_KEY.`; an invalid key or empty OpenRouter balance logs a `401` or `402` API error (for example, `account is out of credit` or `model rejected that request`). Fix `OPENROUTER_API_KEY` in `~/.config/aa-personal-assistant/env` and restart the worker.
+
 ## When something goes wrong
 
 | What you see | What to do |
