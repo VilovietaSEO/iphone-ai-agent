@@ -23,12 +23,16 @@ import { packetSkillName } from "../packets/packet-registry.mjs";
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
   now, zone, log, mcp, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
+  captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
 }) {
   let cached;
   let busy = false;
   let learnRetryAt = 0;
+  let recentMemoryWork;
+  let recentMemoryRetryAt = 0;
+  let recentMemoryPending = false;
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
   const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, now, zone, limits: selfLimits });
@@ -578,6 +582,31 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     return settingsOf(state).learning && pending.length > 0 && (pending.length >= selfLimits.learnBacklog || at - pending.at(-1).at >= selfLimits.learnIdleMs);
   }
 
+  function startRecentMemory(at) {
+    if (!captureRecentMemory || !readRecentMemoryPending || recentMemoryWork || at < recentMemoryRetryAt) return;
+    const enabled = () => !recentMemorySignal?.aborted && !cached.autonomy?.paused && settingsOf(cached).learning;
+    if (!enabled()) return;
+
+    const defer = () => {
+      if (recentMemorySignal?.aborted) return;
+      recentMemoryRetryAt = now() + 10 * minute;
+      log("Recent durable memory synthesis deferred.");
+    };
+    // The durable-memory owner tracks active capture and fences it on close.
+    recentMemoryWork = Promise.resolve().then(async () => {
+      if (!enabled()) return;
+      if (!recentMemoryPending) {
+        const pending = await readRecentMemoryPending(selfLimits.learnBacklog);
+        if (!pending.length || (pending.length < selfLimits.learnBacklog && at - pending.at(-1).at < selfLimits.learnIdleMs)) return;
+      }
+      if (!enabled()) return;
+      recentMemoryPending = true;
+      const { status } = await captureRecentMemory();
+      if (status === "failed") defer();
+      else recentMemoryPending = status === "more";
+    }).catch(defer).finally(() => { recentMemoryWork = undefined; });
+  }
+
   function nightlyDue(state, at) {
     const hour = new Date(wallTime(at, zone)).getUTCHours();
     const today = localDay(at, zone);
@@ -604,6 +633,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         const at = now();
         const a = cached.autonomy ?? {};
         if (a.paused) return null;
+        startRecentMemory(at);
         const rundownDue = fallbackDue(cached, at);
         if (a.gate?.outbox?.length) {
           await serial(async () => {

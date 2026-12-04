@@ -98,10 +98,11 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
+  const captureShutdown = new AbortController();
   let closing = false;
   let shutdownPromise;
   let shutdownFailed = false;
@@ -134,6 +135,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       throw new RangeError("Worker shutdown requires a finite timeout.");
     }
     closing = true;
+    captureShutdown.abort();
     let timer;
     const expired = new Promise(resolve => {
       timer = setTimeout(() => {
@@ -421,7 +423,26 @@ ${link}`);
       })());
     }, acknowledgeAfterMs);
     const onProgress = names => { steps.push(...names); };
-    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], text, steps, talk: recentTalk(workerState.history) };
+    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
+      text, steps, talk: recentTalk(workerState.history) };
+    turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
+    const originalGoals = workerState.autonomy?.goals ?? [];
+    const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
+    let continuation;
+    const canContinue = () => !closing && !deadline.signal.aborted && !turn.controller.signal.aborted &&
+      turn.inbox.length === 0 && turn.taken.length === 0 && turn.pendingSteering.size === 0;
+    const discardStagedContinuation = () => {
+      const proposedGoals = proposedWorkerState.autonomy?.goals;
+      if (!proposedGoals) return;
+      const kept = proposedGoals.filter(goal => goal.handoff?.sourceRow !== rowid || originalGoalIds.has(goal.id));
+      if (kept.length === proposedGoals.length) return;
+      // Admission may have aged out the oldest goal. Restore it when admission is cancelled.
+      const retained = new Map(kept.map(goal => [goal.id, goal]));
+      proposedWorkerState.autonomy.goals = [
+        ...originalGoals.map(goal => retained.get(goal.id) ?? goal),
+        ...kept.filter(goal => !originalGoalIds.has(goal.id)),
+      ].slice(-8);
+    };
     const steer = () => {
       const items = turn.inbox.splice(0);
       turn.taken.push(...items);
@@ -435,10 +456,12 @@ ${link}`);
     };
     try {
       answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, onUsage: tokens => transcript?.observe(tokens),
-        steer, forget, signal: turn.controller.signal });
+        sourceRow: rowid, canContinue, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
+      if (answer?.continuation) continuation = answer;
     } catch (error) {
       deadline.signal.throwIfAborted();
+      discardStagedContinuation();
       if (proposedWorkerState.autonomy) workerState.autonomy = proposedWorkerState.autonomy;
       proposedWorkerState = workerState;
       if (turn.stops.length) {
@@ -466,7 +489,7 @@ ${link}`);
           `${checked ? ` after checking ${checked}` : ""}, on: ${text.replace(/\s+/g, " ").slice(0, 70)}`);
       }
     } finally {
-      running = undefined;
+      if (!continuation) running = undefined;
       answered = true;
       clearTimeout(progress);
       clearTimeout(nudge);
@@ -480,6 +503,14 @@ ${link}`);
       const shaped = await assistant.shape(workerState, text, answer);
       if (typeof shaped === "string" ? bubbles(shaped).length <= 3 : shaped?.markdown) answer = shaped;
     }
+    if (continuation && !canContinue()) {
+      discardStagedContinuation();
+      continuation = undefined;
+      answer = turn.stops.length ? "Stopped." : "I couldn’t save this as a background goal.";
+      if (turn.stops.length) recordActivity(proposedWorkerState, now(), "Stopped by Alex before saving a background goal.");
+    }
+    // Once we submit this revision, later messages are independent of this turn.
+    running = undefined;
     const absorbed = [...turn.taken, ...turn.stops];
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
     const tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
@@ -495,6 +526,14 @@ ${link}`);
     // Commit schedule edits and claim the text together before touching Messages.
     const committed = await commitOwnerState(proposedWorkerState, revision, [rowid, ...absorbed.map(item => item.rowid)]);
     deadline.signal.throwIfAborted();
+    if (continuation) {
+      if (!ownerRowSettled(committed.state, rowid)) throw new Error("Owner turn settlement was unconfirmed.");
+      const { id, sourceRow } = continuation.continuation;
+      const confirmed = sourceRow === rowid && committed.state.autonomy?.goals?.some(goal =>
+        goal.id === id && goal.handoff?.sourceRow === rowid);
+      answer = confirmed ? continuation.text : "I couldn’t confirm that the background goal was saved.";
+      if (!confirmed) log("Background goal settlement was unconfirmed.");
+    }
     let observed = committed.state;
     await acknowledgement;
     let receipt = null;
@@ -525,8 +564,14 @@ ${link}`);
       }
     }
     loop?.observe(observed);
-    await transcript?.append({ user: said, tools: steps, assistant: transcriptText })
-      .catch(() => log("The conversation transcript could not be written."));
+    const persistedTurn = await transcript?.append({ user: said, tools: steps, assistant: transcriptText })
+      .catch(() => { log("The conversation transcript could not be written."); });
+    const { seq, at, user } = persistedTurn ?? {};
+    if (captureOwnerTurn && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
+      void track(Promise.resolve().then(() => {
+        if (!captureShutdown.signal.aborted) return captureOwnerTurn({ seq, at, user }, captureShutdown.signal);
+      }).catch(() => log("Explicit durable memory capture did not finish.")));
+    }
     if (checkpointPlan(observed, receivedAt)) void compactHistory();
     void compactTranscript();
     return {
@@ -589,7 +634,13 @@ ${link}`);
       return;
     }
     const item = { rowid, text };
-    const decision = allowSteering && running ? steerArrival(running, item) : null;
+    const activeTurn = allowSteering ? running : undefined;
+    let decision;
+    if (activeTurn) {
+      // A newer row can still stop or amend a staged goal while its judge is running.
+      if (!activeTurn.controller.signal.aborted) activeTurn.pendingSteering.add(item);
+      decision = steerArrival(activeTurn, item).finally(() => activeTurn.pendingSteering.delete(item));
+    }
 
     // Reserve the fallback's position in arrival order while decisions may finish
     // in a different order. Classification and cancellation run outside this queue.

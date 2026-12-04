@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 127 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 128 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -152,7 +152,7 @@ Each is offered only while a skill that uses it is in use, in a conversation and
 
 ### Replies, documents, charts and spending
 
-How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation, durable memory recall and a way to read the exchanges around a hit, and what the assistant has cost.
+How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request.
 
 When each one is offered differs, so the last column says.
 
@@ -160,6 +160,7 @@ When each one is offered differs, so the last column says.
 | --- | --- | --- |
 | `format_markdown_document` | Finish this reply by sending a formatted document with its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
+| `recall_search` | Look up current durable memory, saved chats and ongoing or recently completed work. | In a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |
 | `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation and meeting preparation. |
@@ -451,7 +452,7 @@ Apart from commands, the same line holds for every tool that changes something.
 
 - **Always checked.** These wait for your own text to ask for that exact thing, every time: `email_send_new`, `email_send_draft`, `calendar_event_create`, `calendar_event_change`, `zoom_meeting_create`, `slack_message_send`, `mcp_server_add`, `mcp_server_remove`, `thorbit_connect`, `thorbit_disconnect`, `skill_draft_approve`, and any tool from an MCP server that changes something. A small decision model reads your words against the action before it runs.
 - **Other changes.** To-dos, schedules, drafts, filing mail and the skills it saves run freely while the reply has read nothing from outside. Once the assistant has read mail, a calendar, a file, a page or anything else from outside in that reply, each change is checked against your own words in the same way, so nothing it read can talk it into acting.
-- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools it is offered are `email_draft_reply` (the hourly check, meeting preparation and background goals) and `email_draft_new` (background goals).
+- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools available to ordinary background runs are `email_draft_reply` (the hourly check, meeting preparation and background goals) and `email_draft_new` (background goals). Automatically continued goals have a narrower scope: selected reads and their own work file.
 - **Without the decision model.** With `EA_JUDGE=0` the first group does not run at all, the second runs only while nothing from outside has been read, and no new permission, program, folder or sign-in can be added.
 
 ### Keys and passwords it saves
@@ -597,13 +598,29 @@ Neon, Supabase and other tools are reachable, but not as storage. Ask the assist
 
 ## Durable memory
 
-As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.
+When you ask the assistant to remember something or state an explicit decision, correction or commitment, it tries to capture the fact as soon as your message is saved. With background learning on, other recent exchanges become eligible for review after about ten quiet minutes or five pending exchanges. Archive and nightly review continue to catch older material, and the nightly run keeps a durable copy of lines before removing them from the MEMORY context packet. Each fact from chat needs supporting words from you in the cited exchange.
+
+In a conversation, `recall_search` looks across current durable facts, saved chats, and open or retained completed work by default. You can narrow the lookup to one source or ask for older versions of saved facts. To include a connected source, name it and the topic in the same text, such as “Search Gmail for project kickoff.” Search can include Google Calendar events near today, CRM people and organizations, Gmail, or Slack when the service and its search are available.
+
+Recall returns up to four matches per source and reports partial or unavailable coverage. A partial result can leave out an account, a page of results or items beyond the result limit. Use `conversation_open` to revisit cited chat exchanges. Connected results identify the service and original record for follow-up.
 
 Ask about a past detail to use `memory_recall`. It returns up to eight matches and turn numbers for facts saved from chat. Use `conversation_open` to see the original exchange. Compaction keeps the transcript itself.
 
 Meeting prep uses the invite title and attendees to find up to four current facts and four recent owner messages. It can read the owner's words from matching source turns and checks the latest thread and open commitments before proposing next steps.
 
 Durable facts stay on the Mac in `memory/memory.db` regardless of the notes backend. They are kept out of the vault. The readable copy is `memory/export/durable-memory.md`. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).
+
+## Continuing a long request
+
+With `EA_AUTONOMY=1`, try “Research laptop stands in the background.” Eligible read-only requests can start as a background goal immediately. A slow foreground turn can continue as a goal after a verified read when the remaining work fits that scope. The assistant confirms the handoff only after it saves the goal. Short requests can still be answered in the same reply.
+
+Automatically continued goals use selected reads for public research or local to-dos, plus their own saved work file. A continued goal can carry a bounded snapshot of to-dos it already read. Other reads may need to run again. Drafts, provider changes and commands are outside this automatic route. Paused background work or a full goal list can prevent a handoff.
+
+Ask “How is the laptop stand research going?” The tasks source in `recall_search` finds active and retained completed goals by title, objective, request, or exact goal ID. Execution and delivery are separate. A result can be complete while Messages acceptance is still unknown.
+
+A finished reply longer than 24,000 characters is sent as Markdown. A goal result beyond the PDF or Word rendering limit is also sent in full as Markdown, within the existing 400,000-character goal work-file limit.
+
+Before upgrading, back up the saved assistant state and goal work files. If you roll back to a version from before automatic continuation, stop the assistant and restore the pre-upgrade state in its configured storage. An older version may reject new goal records.
 
 ## Model providers
 

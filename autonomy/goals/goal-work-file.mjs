@@ -31,8 +31,8 @@ export function createGoalWorkFile({ dataDir, limits }) {
         const from = startAt === undefined ? 0 : source.lastIndexOf(startAt);
         if (from < 0) return;
         const markdown = source.slice(from);
-        if (markdown.length > limits.goalDocumentCharacters || !markdown.trim()) return;
-        return { title, format, markdown };
+        if (!markdown.trim()) return;
+        return { title, format: markdown.length > limits.goalDocumentCharacters ? "markdown" : format, markdown };
       } catch {
         return;
       } finally {

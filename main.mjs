@@ -353,8 +353,11 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit, beforeArchive: durableMemory?.beforeArchive, log }) : undefined;
     const backfillMemory = durableMemory && (() => durableMemory.backfill(transcript?.readArchive));
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
+    const captureRecentMemory = durableMemory && transcript && (() => durableMemory.captureRecentMemory(transcript.readRecentOwnerTurns));
+    const readRecentMemoryPending = durableMemory && transcript && (limit => transcript.readRecentOwnerTurns(durableMemory.readRecentThrough(), limit));
     const autonomy = config.autonomyEnabled ? createAutonomy({
       mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
+      captureRecentMemory, readRecentMemoryPending, recentMemorySignal: abort.signal,
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
       dataDir, defaultProvider: descriptor.id, usualModel: model, modelCatalogs: configuredModels.catalogs,
@@ -381,6 +384,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       react: config.tapbacksEnabled ? messages.react : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
+      captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
       countGmail: mcp.connected ? async () => {

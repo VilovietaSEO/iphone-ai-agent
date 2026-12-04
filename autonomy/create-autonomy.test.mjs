@@ -3951,6 +3951,42 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     assert.equal(unsized.autonomy.goals[0].budget, 24);
   });
 
+  await t.test("a runtime handoff retains its checkpoint across restart and respects pause and capacity", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant, judge: async () => assert.fail("Automatic sizing must not call the judge") });
+    const state = fresh();
+    const text = "In the background, review my open to-dos and prepare the report.";
+    const request = { sourceRow: 6, title: "Review tasks", objective: text, notes: "Local to-do snapshot saved.",
+      completedReads: ["todo_list"], checkpoint: { todos: [], partial: false } };
+    const begin = (target, value = request) => autonomy.session({ state: target, text, supported: new Set() }).continueInBackground(value);
+    const accepted = begin(state);
+    assert.equal(accepted.started, true);
+    assert.equal(begin(state).id, accepted.id);
+    assert.equal(state.autonomy.goals.length, 1);
+    assert.equal(state.autonomy.goals[0].budget, 24);
+    assert.deepEqual(state.autonomy.goals[0].handoff.checkpoint, { todos: [], partial: false });
+    const home = lifecycleFixture({ initial: state });
+    const tasks = [];
+    home.run = (_snapshot, task) => { tasks.push(task); return { status: "continue", notes: "Continue the review." }; };
+    await home.restart();
+    await (await home.restart()).tick();
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].goal.id, accepted.id);
+    assert.deepEqual(tasks[0].goal.handoff.checkpoint, { todos: [], partial: false });
+    assert.match(describeGoalStep(tasks[0], { h1: "# ", h2: "## " }), /to-do snapshot[\s\S]*to-do list was empty/i);
+
+    const paused = { ...fresh(), autonomy: { paused: true } };
+    assert.match(begin(paused).error, /paused/);
+    assert.deepEqual(paused.autonomy.goals ?? [], []);
+    const full = seeded(goal({}));
+    full.autonomy.goals = [
+      goal({ id: "aaaaaaaa-2222-4444-8444-444444444444" }),
+      goal({ id: "bbbbbbbb-2222-4444-8444-444444444444" }),
+      goal({ id: "cccccccc-2222-4444-8444-444444444444" }),
+    ];
+    assert.match(begin(full).error, /already running/);
+    assert.equal(full.autonomy.goals.length, 3);
+  });
+
   await t.test("a loop needs its interval, and waits that long between passes", async () => {
     const { autonomy } = await started({ at: lifecycleInstant });
     const state = fresh();
@@ -4264,6 +4300,20 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     await mkdir(join(dir, "goals"));
     return { dir, path: join(dir, "goals", id + ".md") };
   };
+
+  await t.test("a bounded goal report above the PDF limit delivers complete Markdown", async t => {
+    const { dir, path } = await makeDirectory(t);
+    const report = "## Final\n" + "Inventory detail. ".repeat(12_000) + "\nEND OF SAVED INVENTORY";
+    assert.ok(report.length > 200_000 && report.length < 400_000);
+    await writeFile(path, "Working notes.\n" + report);
+    const requested = { ...attach, format: "pdf" };
+    const home = lifecycleFixture({ initial: seeded({ ...pending, attach: requested }), dataDir: dir });
+    await (await home.restart()).tick();
+    assert.equal(home.deliveries.length, 1);
+    assert.deepEqual(home.deliveries[0].attachment, { title: requested.title, format: "markdown", markdown: report });
+    assert.equal(record(home.deliveries[0]).deliveryOutcome, "attempted");
+    assert.equal(record(await home.read()).deliveryOutcome, "accepted");
+  });
 
   for (const kind of ["missing work file", "unreadable work path", "missing requested marker"]) {
     await t.test(kind + " stays pending and recovers", async t => {
@@ -4761,4 +4811,134 @@ test("a vault outage never stops a context packet edit and the line is pushed af
   outage = false;
   await chosen.replicated.flushNow();
   assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
+});
+
+async function attachRecentMemory({
+  clock, store, readRecentMemoryPending, captureRecentMemory, assistant, logs = [], complete = learningAnswers({}),
+}) {
+  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, now: () => clock.at, complete,
+    readRecentMemoryPending, captureRecentMemory, log: line => logs.push(line) });
+  await autonomy.start();
+  const loop = autonomy.attach({ store, serial: job => job(), mail: false,
+    assistant: assistant ?? { run: async () => ({ disposition: "quiet", summary: "Fixture upkeep." }) },
+    deliver: async () => "accepted" });
+  loop.observe(store.peek());
+  return loop;
+}
+
+const drainRecentMemory = () => new Promise(resolve => setImmediate(resolve));
+
+test("recent memory starts at five exchanges or ten idle minutes on the existing autonomy tick", async t => {
+  for (const [label, turns, age, expected] of [
+    ["four fresh", 4, 0, 0],
+    ["five fresh", 5, 0, 1],
+    ["just under ten idle minutes", 1, 10 * minute - 1, 0],
+    ["ten idle minutes", 1, 10 * minute, 1],
+  ]) {
+    await t.test(label, async () => {
+      let calls = 0;
+      const store = stateStore({ ...fresh(), autonomy: { learnedThrough: morning, settings: { sweeps: false, learning: true } } });
+      const loop = await attachRecentMemory({ clock: { at: morning + age }, store,
+        readRecentMemoryPending: async max => {
+          assert.equal(max, 5);
+          return Array.from({ length: turns }, (_, index) => ({ seq: index + 1, at: morning, user: "Routine turn." }));
+        },
+        captureRecentMemory: async () => { calls++; return { status: "complete" }; },
+      });
+      await loop.tick();
+      await drainRecentMemory();
+      assert.equal(calls, expected);
+    });
+  }
+});
+
+test("recent memory retries after packet learning succeeds, drains over forty turns, and resumes from SQLite after restart", async t => {
+  const { createDurableMemory } = await import("../durable-memory/create-durable-memory.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "aa-idle-memory-runtime-"));
+  const openTranscript = () => createTranscript({ dir, now: () => morning });
+  let transcript = openTranscript();
+  for (let seq = 1; seq <= 45; seq++) await transcript.append({ user: `Routine Acme owner turn ${seq}.`, assistant: "Noted." });
+  const store = stateStore({ ...fresh(), history: [{ at: morning, user: "Routine owner packet exchange.", assistant: "Noted." }],
+    autonomy: { settings: { sweeps: false, learning: true } } });
+  const clock = { at: morning + 15 * minute };
+  const logs = [];
+  const attempts = [];
+  let failing = true;
+  let latest;
+  const openMemory = () => createDurableMemory({ dataDir: dir, log: line => logs.push(line),
+    loadSkillFor: async () => ({ skill: "distill-durable-memory", resource: "SKILL.md", instructions: "Keep facts." }),
+    complete: async messages => {
+      attempts.push(JSON.parse(messages.at(-1).content).exchanges.map(({ seq }) => seq));
+      if (failing) throw new Error("private transport message");
+      return call("save_facts", { facts: [] });
+    } });
+  let memory = openMemory();
+  t.after(async () => { await memory.close(); await rm(dir, { recursive: true, force: true }); });
+  const attach = () => attachRecentMemory({ clock, store, logs,
+    readRecentMemoryPending: limit => transcript.readRecentOwnerTurns(memory.readRecentThrough(), limit),
+    captureRecentMemory: () => (latest = memory.captureRecentMemory(transcript.readRecentOwnerTurns)),
+  });
+  const tick = async loop => {
+    await loop.tick();
+    await drainRecentMemory();
+    const outcome = await latest;
+    await drainRecentMemory();
+    return outcome;
+  };
+
+  const loop = await attach();
+  assert.equal((await tick(loop)).status, "failed");
+  assert.equal(store.peek().autonomy.learnedThrough, morning);
+  assert.equal(memory.readRecentThrough(), 0);
+  assert.deepEqual(attempts, [[1, 2, 3, 4]]);
+  assert.ok(logs.includes("Recent durable memory synthesis deferred."));
+  assert.ok(!logs.some(line => line.includes("private transport message")));
+
+  clock.at += 10 * minute - 1;
+  failing = false;
+  await tick(loop);
+  assert.equal(attempts.length, 1);
+  clock.at++;
+  assert.equal((await tick(loop)).status, "more");
+  assert.equal(memory.readRecentThrough(), 4);
+  await memory.close();
+  memory = openMemory();
+  transcript = openTranscript();
+  await transcript.load();
+  assert.equal(memory.readRecentThrough(), 4);
+  const restarted = await attach();
+  for (let turn = 0; turn < 11; turn++) await tick(restarted);
+  assert.equal(memory.readRecentThrough(), 45);
+  assert.deepEqual(attempts.slice(1).flat(), Array.from({ length: 45 }, (_, index) => index + 1));
+  assert.equal(store.peek().autonomy.learnedThrough, morning);
+});
+
+test("paused and learning-disabled autonomy skip recent memory, and a held capture leaves ordinary sweep work running", async t => {
+  for (const [label, statePatch, settings, captureExpected] of [
+    ["paused", { paused: true }, { learning: true }, false],
+    ["disabled", {}, { learning: false }, false],
+    ["enabled", {}, { learning: true, sweeps: true }, true],
+  ]) {
+    await t.test(label, { timeout: 3000 }, async () => {
+      const store = stateStore({ ...fresh(), autonomy: { learnedThrough: morning, ...statePatch, settings } });
+      const held = Promise.withResolvers();
+      let captures = 0;
+      let probes = 0;
+      const ordinary = [];
+      const loop = await attachRecentMemory({ clock: { at: morning + 15 * minute }, store,
+        readRecentMemoryPending: async () => { probes++; return [{ seq: 1, at: morning, user: "Routine turn." }]; },
+        captureRecentMemory: () => { captures++; return held.promise; },
+        assistant: { async run(_state, run) { ordinary.push(run.category); return { disposition: "quiet", summary: "Sweep continued." }; } },
+      });
+      try {
+        await loop.tick();
+        await drainRecentMemory();
+        assert.equal(captures, Number(captureExpected));
+        assert.equal(probes, Number(captureExpected));
+        if (captureExpected) assert.deepEqual(ordinary, ["upkeep"]);
+      } finally {
+        held.resolve({ status: "complete" });
+      }
+    });
+  }
 });

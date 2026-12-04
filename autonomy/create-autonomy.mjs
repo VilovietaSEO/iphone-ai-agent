@@ -175,6 +175,7 @@ export function sweepSlot(at, zone, settings) {
 }
 
 export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+  captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
   lookupModel = async (id, providerId = defaultProvider) => (await modelCatalogs[providerId]?.())?.find(entry => entry.id === id) ?? null }) {
@@ -549,9 +550,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       });
     } });
 
-    const goalTools = actor === "owner" ? [
-      startGoalTool({ state, mutate, text, now, inUse, limits: selfLimits,
-        assignBudget: goal => assignGoalBudget({ judge, goal, background: talk?.() || recentTalk(state.history) }) }),
+    const goalStart = actor === "owner" ? startGoalTool({ state, mutate, text, ownerText: () => text, now, inUse, limits: selfLimits,
+      assignBudget: goal => assignGoalBudget({ judge, goal, background: talk?.() || recentTalk(state.history) }) }) : undefined;
+    const goalTools = goalStart ? [
+      goalStart,
       { name: "interest_update", schema: z.strictObject({ id: z.uuid(), action: z.enum(["drop", "keep"]) }),
         description: "Change something you noted Alex is interested in. Drop it when he says he is not interested or to stop looking into it; it will not be raised again. Keep it when he says he does want you to stay on it. The IDs are in self_status.",
         run: ({ id, action }) => {
@@ -899,8 +901,21 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
 
     return {
       system: systemText, packetsText: checkpoint => packetsText(checkpoint, { includeDurableMemory: !task }), tools, report,
+      ...(goalStart ? { continueInBackground: goalStart.continueInBackground } : {}),
       forget(rewrite) {
         text = rewrite(text);
+        for (const goal of state.autonomy?.goals ?? []) {
+          if (!goal.handoff) continue;
+          goal.title = rewrite(goal.title).slice(0, 80);
+          goal.objective = rewrite(goal.objective).slice(0, 600);
+          goal.notes = rewrite(goal.notes).slice(0, 3000);
+          const checkpoint = goal.handoff.checkpoint;
+          if (!checkpoint) continue;
+          const todos = checkpoint.todos.filter(todo => rewrite(todo.title) === todo.title);
+          if (todos.length < checkpoint.todos.length) {
+            goal.handoff.checkpoint = { todos, partial: true };
+          }
+        }
       },
       lookup(name, args) {
         if (task) return;
@@ -959,6 +974,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return attachBackgroundLoop(options, {
       now, zone, log, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
+      captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });

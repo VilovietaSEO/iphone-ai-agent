@@ -10,10 +10,11 @@ export async function backfillDurableMemory({ readArchive, distill, store, perRu
     if (exchanges.some(({ seq }, index) => !Number.isSafeInteger(seq) || seq <= (exchanges[index - 1]?.seq ?? cursor))) {
       throw new Error("Durable memory archive cursor did not move forward.");
     }
-    const result = await distill(exchanges);
+    const next = exchanges.at(-1).seq;
+    const result = await distill(exchanges, undefined, { checkpoint: { key: cursorKey, expected: cursor, next } });
     if (result.failed) return { chunks, through: cursor, failed: true };
-    cursor = exchanges.at(-1).seq;
-    store.writeMeta(cursorKey, cursor);
+    if (!result.checkpointCommitted) store.writeMeta(cursorKey, next);
+    cursor = next;
     chunks++;
     if (exchanges.length < chunkTurns) break;
   }
