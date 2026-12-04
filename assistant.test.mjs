@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAssistant, createWorker, formatDelivery, progressLine } from "./assistant.mjs";
 import { connectScraper, gmailConnectionInventory, isWorkerStateUnavailable, memoryStore, openRouterAccountUsage } from "./integrations.mjs";
+import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
 import { assistantText, tapbackFailureReason } from "./messages.mjs";
 import { maxSettledOwnerRows, nextOccurrence, scheduleTools, startLocalTimer, stateSchema } from "./schedules.mjs";
 import { createTranscript } from "./transcript.mjs";
@@ -722,6 +723,24 @@ test("Gmail status distinguishes verified connections from omitted inventory row
     "Assistant · I don’t see a saved Gmail connection with mail access. Text “Connect Gmail” to get a sign-in link.",
     "Assistant · I couldn’t check the Gmail connection right now.",
   ]);
+});
+
+test("with no MCP Scraper connected the account tools are not offered and Gmail setup is not handled", async () => {
+  let offeredNames;
+  const assistant = createAssistant({
+    statePath: "ea/state", now: () => instant, mcp: createNullMcpClient(),
+    complete: async (_messages, tools) => { offeredNames = tools.map(tool => tool.function.name); return { content: "Fixture answer." }; },
+  });
+  assert.equal(await assistant.reply(initialState(), "Hello."), "Fixture answer.");
+  for (const name of ["accounts_list", "meeting_transcript", "calendar_events", "slack_conversations"]) {
+    assert.equal(offeredNames.includes(name), false, name);
+  }
+  const store = fixtureStore();
+  await store.provision(5);
+  const sent = [];
+  const worker = createWorker({ store, assistant: { reply: async () => "Model answer." }, send: async text => sent.push(text) });
+  await worker.receive(6, "Check Gmail connection");
+  assert.equal(sent.some(text => /saved Gmail connection/.test(text)), false);
 });
 
 test("account summaries and provider reads share readiness and report partial inventory", async () => {

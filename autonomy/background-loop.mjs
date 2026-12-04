@@ -322,7 +322,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const leads = reminderLeads(settings);
       calendar ??= cached.autonomy?.calendar ? structuredClone(cached.autonomy.calendar) : null;
       const watching = leads.length || ((settings.meetingPrep || settings.meetingDebrief) && !cached.autonomy?.paused);
-      if (watching && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
+      if (watching && mcp.connected !== false && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
           (syncRetryAt || !calendar || at - calendar.syncedAt >= 10 * minute)) {
         await syncCalendar(at).catch(() => {
           retryCalendar();

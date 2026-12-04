@@ -118,7 +118,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
   let accounts;
   let accountReadVersion = 0;
   let slackList;
-  const hasInventory = () => Boolean(mcp.connectionInventory || mcp.connections);
+  const hasInventory = () => mcp.connected !== false && Boolean(mcp.connectionInventory || mcp.connections);
   const refreshAccounts = async () => {
     // Starting a read invalidates the cached summary until a complete inventory arrives.
     const version = ++accountReadVersion;

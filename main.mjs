@@ -398,11 +398,11 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       presence: config.presence ? createPresence({ owner, level: config.presence, log }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
-      connectGmail: () => startGmailConnection(scraperKey),
-      countGmail: async () => {
+      connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
+      countGmail: mcp.connected ? async () => {
         const { connections, omittedConnections } = await gmailConnectionInventory(scraperKey);
         return { count: connections.length, omittedConnections };
-      },
+      } : undefined,
     });
 
     timer = startLocalTimer(worker.tick, logTimerFailure, { timerId: "scheduled-task", isWorkerStateUnavailable });
