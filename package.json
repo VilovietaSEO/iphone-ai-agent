@@ -1,7 +1,64 @@
 {
   "name": "iphone-ai-agent",
-  "version": "0.12.0",
-  "private": true,
+  "version": "0.13.0",
+  "description": "Self-hosted AI agent and personal AI assistant for iPhone: text it over iMessage for inbox and calendar rundowns, reminders, and proactive updates. Runs on a spare Mac.",
+  "keywords": [
+    "imessage",
+    "iphone",
+    "ai-agent",
+    "ai-assistant",
+    "personal-assistant",
+    "self-hosted",
+    "ai-texting",
+    "mcp",
+    "macos",
+    "llm",
+    "executive-assistant",
+    "openrouter"
+  ],
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://iphoneagent.ai/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VilovietaSEO/iphone-ai-agent.git"
+  },
+  "bugs": {
+    "url": "https://github.com/VilovietaSEO/iphone-ai-agent/issues"
+  },
+  "bin": {
+    "iphone-ai-agent": "bin/iphone-ai-agent.mjs"
+  },
+  "os": [
+    "darwin"
+  ],
+  "files": [
+    "*.mjs",
+    "!*.test.mjs",
+    "adapters",
+    "autonomy",
+    "bin",
+    "cloud",
+    "connections",
+    "docs",
+    "history",
+    "imessage",
+    "ongoing",
+    "preview",
+    "skills",
+    "tools",
+    "install.sh",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "!connections/*.test.mjs",
+    "!history/*.test.mjs",
+    "!ongoing/*.test.mjs",
+    "!preview/*.test.mjs",
+    "!tools/report-test-coverage.mjs"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"

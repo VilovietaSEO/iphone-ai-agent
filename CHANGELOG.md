@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-03
+
+### Added
+
+- The project is published on npm as `iphone-ai-agent`. `npm install -g iphone-ai-agent` gives you an `iphone-ai-agent` command with `install`, `start` and `version`.
+
 ## [0.12.0] - 2026-12-03
 
 ### Added

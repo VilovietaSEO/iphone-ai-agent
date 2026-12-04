@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const bin = new URL("./bin/iphone-ai-agent.mjs", import.meta.url).pathname;
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+
+test("version prints the package version", () => {
+  const run = spawnSync(process.execPath, [bin, "version"], { encoding: "utf8" });
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout.trim(), version);
+});
+
+test("no command prints the usage and exits cleanly", () => {
+  const run = spawnSync(process.execPath, [bin], { encoding: "utf8" });
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /Usage: iphone-ai-agent <command>[\s\S]*install[\s\S]*start[\s\S]*version/);
+});
+
+test("an unknown command exits with 2 and shows the usage", () => {
+  const run = spawnSync(process.execPath, [bin, "nope"], { encoding: "utf8" });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /Unknown command: nope/);
+});
+
+test("the package is publishable and ships its entry point", () => {
+  const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  assert.notEqual(pkg.private, true);
+  assert.equal(pkg.bin["iphone-ai-agent"], "bin/iphone-ai-agent.mjs");
+  assert.ok(pkg.files.includes("bin"));
+  assert.ok(pkg.files.includes("install.sh"));
+});
