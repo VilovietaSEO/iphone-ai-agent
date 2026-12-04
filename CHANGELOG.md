@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
 ### Added
 
 - A TOOL PREFERENCES note and an update skill for each of the assistant's notes.
@@ -12,6 +14,7 @@
 
 - The system text never changes. The notes, skills and tool guides arrive in a separate context message, so the start of every request stays the same and is cached.
 - MCP Scraper is recommended and no longer required.
+- The conversation checkpoint asks for absolute dates, keeps your constraints in your own words, and no longer records which tools are loaded.
 
 ## [0.13.0] - 2026-12-03
 
