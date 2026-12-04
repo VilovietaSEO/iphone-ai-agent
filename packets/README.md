@@ -9,10 +9,12 @@ A context packet is one of eight named texts: SOUL, PROACTIVE PREFERENCES, TOOL 
 A request is built in one order: the system text, then the packets message, then the earlier conversation, then the newest message.
 
 - The **system text** is a constant. It holds only fixed instructions, so the start of every request is the same and can be cached.
-- The **packets message** is the second message. It holds the packets, ordered from the least often changed to the most, then the skill list, the playbooks for the tools that are connected, and the summary of compacted conversation.
+- The **packets message** is the second message. It holds the packets, ordered from the least often changed to the most, then the skill list, the playbooks for connected tools, the durable memory summary when facts exist, and the conversation checkpoint.
 - Skill text reaches the model only as a tool result after that prefix.
 
 Packets change in two ways: when the owner asks, and when the assistant reviews conversations. Each packet has its own skill, `packet-<name>`, with its purpose, what belongs in it, and both procedures. Code still enforces the sections, the limits and the editors. The idle learning pass must carry a quote that appears word for word in the owner's own messages for every change; nightly and upkeep edits are limited by the editors table, the per-run and per-day limits and the packet-skill gate.
+
+Nightly upkeep saves eligible lines to [durable memory](../durable-memory/README.md) before removing them from the MEMORY packet. The rendered summary gives the approximate number and earliest date of current facts so the assistant knows when to use `memory_recall`.
 
 ## Terms this folder owns
 

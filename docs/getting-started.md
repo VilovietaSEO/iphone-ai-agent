@@ -145,9 +145,24 @@ You can change any of this by texting it, for example "stop the morning rundown"
 | --- | --- |
 | Your settings and keys | `~/.config/aa-personal-assistant/env` |
 | The assistant's state and its notes about you | A local database in the data folder, `memory/memory.db`, with a readable copy in `memory/export/`. If you set a vault, a background copy is kept there. |
+| Durable facts from conversations | Local SQLite with a readable copy in `memory/export/durable-memory.md` inside the data folder. |
 | Conversation history, usage log, added servers, keys you text it, skills it writes | `~/Library/Application Support/Executive Text Data` |
 | Artifacts and sites it builds | `artifacts` and `sites` inside `~/Library/Application Support/Executive Text Data` |
 | The log | `~/Library/Logs/aa-personal-assistant.log` |
+
+## Durable memory
+
+The assistant keeps a searchable set of facts, preferences, commitments, decisions, and relationships from your conversations. Try texting, “What did I decide about our project schedule? Find the original exchange.” It can search saved facts with `memory_recall` and open the original chat with `conversation_open` when a fact has turn references. Compaction preserves the original exchanges in your local archive.
+
+The assistant looks for facts before older exchanges leave its active conversation window. With nightly upkeep enabled by `EA_AUTONOMY=1`, it processes up to three batches of 40 archived exchanges per run and keeps useful lines it moves out of the MEMORY packet. Archive capture and backfill use conversation history, which is on by default. Capture and backfill use your configured model.
+
+Durable facts stay on this Mac in `memory/memory.db` inside your data folder. You can read the facts-only Markdown export at `memory/export/durable-memory.md`. The export omits evidence quotes, and editing it has no effect on saved facts. The export refreshes when the assistant starts and after facts change. Your vault settings apply to notes and state.
+
+### Before updating to 0.17.0
+
+Version 0.17.0 upgrades the local SQLite database to schema 2 on first use. Stop the assistant and make a private copy of the full data folder before running the new release, including any SQLite sidecar files that remain. If you set `EA_DATA_DIR`, back up that folder. The default is `~/Library/Application Support/Executive Text Data`. The SQLite write-ahead log can contain committed changes. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#the_wal_file)
+
+If 0.16.0 uses the local database for notes, it requires schema 1. To return to it after the migration, stop 0.17.0, keep its upgraded data folder intact, and set `EA_DATA_DIR` to a copy of the verified pre-upgrade backup. The backup reflects activity through the time it was taken. Keep the upgraded copy for any newer history or facts.
 
 ## Building and deploying sites
 

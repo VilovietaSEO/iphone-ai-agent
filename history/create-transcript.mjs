@@ -5,6 +5,8 @@ import { checkpointHeading } from "./checkpoint-contract.mjs";
 import { historyPair } from "./compaction.mjs";
 import { describeCompaction } from "./describe-compaction.mjs";
 import { findExchanges } from "./find-exchanges.mjs";
+import { flushBeforeArchive } from "./flush-before-archive.mjs";
+import { readArchivedExchanges } from "./read-archived-exchanges.mjs";
 import { openExchanges } from "./open-exchanges.mjs";
 
 
@@ -88,7 +90,8 @@ async function appendTranscriptRows(path, rows) {
   }
 }
 
-export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = Math.round(limit * 0.35), baseTokens = 17_000 }) {
+export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = Math.round(limit * 0.35), baseTokens = 17_000,
+  beforeArchive, archiveFlushTimeoutMs = 30_000, log = () => {} }) {
   const files = { turns: join(dir, "transcript.jsonl"), checkpoint: join(dir, "checkpoint.json"), archive: join(dir, "archive.jsonl") };
   let transcriptTurns;
   let loading;
@@ -195,6 +198,8 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       await load();
       const current = transcriptTurns.filter(transcriptTurn => transcriptTurn.seq <= plan.through);
       if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
+      await flushBeforeArchive({ beforeArchive, turns: current, timeoutMs: archiveFlushTimeoutMs, log });
+      if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
       await appendTranscriptRows(files.archive, current);
       const stored = { markdown, through: plan.through, updatedAt: now(), recovered,
         compactions: (checkpoint?.compactions ?? 0) + 1,
@@ -232,6 +237,7 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       const found = [...archived.rows, ...transcriptTurns].findLast(transcriptTurn => flat(transcriptTurn.user).includes(wanted));
       return found ? { at: new Date(found.at).toISOString() } : null;
     },
+    readArchive: (after, limit) => readArchivedExchanges({ file: files.archive, after, limit, decode: decodeTranscriptTurn }),
     search: async (query, limit = 8) => findExchanges(await allExchanges(), query, limit),
     open: async request => openExchanges(await allExchanges(), request),
     status: () => ({ turns: transcriptTurns?.length ?? 0, estimate: transcriptTurns ? estimate() : 0, observed, limit, keep,

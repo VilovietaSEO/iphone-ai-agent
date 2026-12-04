@@ -1,3 +1,4 @@
+import { demotePacketLine } from "../durable-memory/demote-packet-line.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
@@ -173,7 +174,7 @@ export function sweepSlot(at, zone, settings) {
   return at - (local % (60 * minute)) - (at % 1000);
 }
 
-export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
   lookupModel = async (id, providerId = defaultProvider) => (await modelCatalogs[providerId]?.())?.find(entry => entry.id === id) ?? null }) {
@@ -189,7 +190,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
 
-  const packetsText = checkpoint => renderPackets({ packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint });
+  const packetsText = (checkpoint, { includeDurableMemory = true } = {}) => renderPackets({
+    packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint,
+    durableMemory: includeDurableMemory ? durableStore?.stats() : undefined,
+  });
 
   async function exportPacketsCopy(root) {
     const dir = join(root, "memory", "export");
@@ -256,7 +260,14 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
     }
     const problem = op.line === undefined ? null : lintLine(op.line);
     if (problem) return { error: problem };
-    const next = await save(op.note, content => applyEdit(content, op, contextPacketSpecs[op.note].cap), onExternalEffect);
+    const demoting = actor === "nightly" && op.note === "memory" && op.action === "remove";
+    const next = await save(op.note, content => {
+      const change = applyEdit(content, op, contextPacketSpecs[op.note].cap);
+      if (demoting && change.before && !demotePacketLine({ store: durableStore, before: change.before, content, observedAt: now() })) {
+        return { error: "That line could not be kept in durable memory first." };
+      }
+      return change;
+    }, onExternalEffect);
     if (next.error) return next;
     if (next.unchanged) return { unchanged: true, note: contextPacketSpecs[op.note].title };
     run.edits++;
@@ -887,7 +898,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
           : null;
 
     return {
-      system: systemText, packetsText, tools, report,
+      system: systemText, packetsText: checkpoint => packetsText(checkpoint, { includeDurableMemory: !task }), tools, report,
       forget(rewrite) {
         text = rewrite(text);
       },
@@ -947,7 +958,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
   function attach(options) {
     return attachBackgroundLoop(options, {
       now, zone, log, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
-      readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
+      readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { z } from "zod";
 import { createAssistant } from "./create-assistant.mjs";
 import { createWorker, formatDelivery, progressLine } from "../imessage/worker.mjs";
 import { connectScraper } from "../adapters/mcp-client.mjs";
@@ -1287,6 +1288,115 @@ test("checks discovered read prefetch and authorized write before calling the pe
       if (write) assert.match(results.get("denied").error, /do not clearly ask for this exact change/);
     });
   }
+});
+
+function runToolStep(calls, { mcp = { reads: [] }, transcript, durableStore, extras, onFirstRequest }) {
+  const results = [];
+  let started = false;
+  const assistant = createAssistant({
+    mcp, statePath: "ea/state", transcript, durableStore, extras,
+    async complete(messages) {
+      if (!started) {
+        started = true;
+        onFirstRequest?.(messages);
+        return { tool_calls: calls.flatMap(reply => reply.tool_calls) };
+      }
+      for (const item of messages.filter(message => message.role === "tool")) {
+        results.push([item.tool_call_id, JSON.parse(item.content)]);
+      }
+      return { content: "Finished." };
+    },
+  });
+  return { results, reply: assistant.reply(initialState(), "Check the earlier exchange.") };
+}
+
+test("starts offered recall while the discovered read and transcript search in the same step are pending", async () => {
+  const order = [];
+  const mcp = {
+    reads: [{ name: "search_serp", description: "Search public pages.", inputSchema: { type: "object" } }],
+    async call() {
+      order.push("external");
+      await setImmediate();
+      order.push("external finished");
+      return { ok: true };
+    },
+  };
+  const transcript = {
+    view: async () => ({ messages: [] }),
+    search: async query => {
+      order.push(`search ${query}`);
+      await setImmediate();
+      order.push("search finished");
+      return [];
+    },
+  };
+  const durableStore = {
+    stats: () => ({ count: 12, oldest: instant }),
+    search: ({ query }) => {
+      order.push(`recall ${query}`);
+      return [{ id: 1, fact: "The fixtures use Alex as the owner." }];
+    },
+    markRecalled: ids => order.push(...ids.map(id => `recalled ${id}`)),
+  };
+  const { reply } = runToolStep([
+    call("search_serp", { query: "owner" }),
+    call("conversation_search", { query: " owner " }),
+    call("memory_recall", { query: " owner " }),
+  ], { mcp, transcript, durableStore, onFirstRequest: messages => {
+    assert.match(messages[1].content, /## Durable memory\n\nAbout 10 durable facts, the oldest from 2026-11-30/);
+  } });
+  assert.equal(await reply, "Finished.");
+  assert.deepEqual(order, ["external", "search owner", "recall owner", "recalled 1", "external finished", "search finished"]);
+});
+
+test("returns typed read results in call order and uses the normal error for bad arguments", async () => {
+  const finished = [];
+  const transcript = {
+    view: async () => ({ messages: [] }),
+    search: async () => {
+      await setImmediate();
+      finished.push("search");
+      return [{ id: "t1" }];
+    },
+    open: ({ id }) => {
+      finished.push("open");
+      return { id };
+    },
+  };
+  const { reply, results } = runToolStep([
+    call("conversation_search", { query: "owner" }, "first"),
+    call("conversation_open", { id: "t1" }, "second"),
+    call("conversation_open", { id: "invalid" }, "invalid"),
+  ], { transcript });
+  assert.equal(await reply, "Finished.");
+  assert.deepEqual(finished, ["open", "search"]);
+  assert.deepEqual(results.slice(0, 2), [["first", { matches: [{ id: "t1" }] }], ["second", { id: "t1" }]]);
+  assert.equal(results[2][0], "invalid");
+  assert.match(results[2][1].error, /arguments were not accepted.*id/);
+});
+
+test("runs mutating tools sequentially before starting later typed reads", async () => {
+  const order = [];
+  const extras = [{
+    name: "record_item", schema: z.strictObject({ item: z.string() }), description: "Record the fixture item.", write: true,
+    async run({ item }) {
+      order.push(`start ${item}`);
+      await setImmediate();
+      order.push(`finish ${item}`);
+      return { ok: true };
+    },
+  }];
+  const transcript = {
+    view: async () => ({ messages: [] }),
+    search: () => { order.push("search"); return []; },
+  };
+  const { reply } = runToolStep([
+    call("record_item", { item: "first" }, "one"),
+    call("record_item", { item: "second" }, "two"),
+    call("conversation_search", { query: "owner" }),
+  ], { extras, transcript });
+  assert.equal(await reply, "Finished.");
+  assert.deepEqual(order, ["start first", "finish first", "start second", "finish second", "search"]);
 });
 
 function ownerReplayStore(initial = initialState(), checkSave = () => {}) {

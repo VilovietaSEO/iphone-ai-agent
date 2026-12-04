@@ -71,6 +71,48 @@ test("the transcript keeps every turn on disk, plans a tail to keep, and archive
   assert.equal(observed.due(), true, "the provider's own token count triggers it");
 });
 
+for (const scenario of ["called before archive", "failure still archives", "without hook"]) {
+  test(`transcript memory flush: ${scenario}`, async t => {
+    const dir = await folder();
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const received = [];
+    const log = [];
+    const beforeArchive = scenario === "without hook" ? undefined : async (turns, signal) => {
+      assert.equal(signal.aborted, false);
+      await assert.rejects(readFile(join(dir, "archive.jsonl")), { code: "ENOENT" });
+      received.push(...turns);
+      if (scenario === "failure still archives") throw Error("mock distiller unavailable");
+    };
+    const transcript = createTranscript({ dir, keep: 25, beforeArchive, log: event => log.push(event) });
+    for (let seq = 1; seq <= 4; seq++) await transcript.append({ user: "Atlas " + seq, assistant: "Recorded." });
+    const plan = transcript.plan();
+    assert.equal(await transcript.commit(plan, good), true);
+    assert.deepEqual(received, beforeArchive ? plan.turns : []);
+    assert.equal(log.length, Number(scenario === "failure still archives"));
+    assert.deepEqual(await transcript.readArchive(0, 1), plan.turns.slice(0, 1));
+    assert.deepEqual(await transcript.readArchive(plan.turns[0].seq, 10), plan.turns.slice(1));
+    assert.deepEqual(await transcript.readArchive(plan.through, 10), []);
+  });
+}
+
+test("a slow flush is cancelled and does not prevent archive commit", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let observedSignal;
+  const transcript = createTranscript({
+    dir, keep: 20, archiveTimeoutMs: 5,
+    beforeArchive: async (_, signal) => {
+      observedSignal = signal;
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    },
+  });
+  for (let at = 1; at <= 4; at++) await transcript.append({ user: "Atlas " + at, assistant: "Ok." });
+  const plan = transcript.plan();
+  assert.equal(await transcript.commit(plan, good), true);
+  assert.equal(observedSignal.aborted, true);
+  assert.equal((await transcript.readArchive(0, 10)).length, plan.turns.length);
+});
+
 test("a rejected checkpoint gets one repair pass, long history is folded in chunks, and recovery never invents", async () => {
   const turns = [1, 2, 3, 4].map(seq => ({ seq, at: morning + seq, user: `Alex text ${seq} about [brackets]`, assistant: `Reply ${seq}` }));
   const plan = { turns, through: 4, prior: "" };

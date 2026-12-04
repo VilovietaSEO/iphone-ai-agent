@@ -22,14 +22,14 @@ export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log =
     });
     return { database, localMemory };
   };
-  const chosen = (memoryPort, kind, replicated) => {
+  const chosen = (memoryPort, kind, replicated, database) => {
     log(`Notes are kept with the ${kind} memory.`);
-    return { memoryPort, kind, replicated };
+    return { memoryPort, kind, replicated, database };
   };
   if (backend === memoryBackend.scraper) return chosen(createVaultMemory({ mcp, vault }), memoryKind.scraper);
   const { database, localMemory } = openLocal();
-  if (backend === memoryBackend.local) return chosen(localMemory, memoryKind.local);
-  if (mcp.connected === false || typeof vault !== "string" || !vault.trim()) return chosen(localMemory, memoryKind.local);
+  if (backend === memoryBackend.local) return chosen(localMemory, memoryKind.local, undefined, database);
+  if (mcp.connected === false || typeof vault !== "string" || !vault.trim()) return chosen(localMemory, memoryKind.local, undefined, database);
   const replicated = createReplicatedMemory({
     localMemory,
     ledger: createReplicationLedger({ database }),
@@ -39,5 +39,5 @@ export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log =
     conflictsDir: join(memoryDir, "conflicts"),
     log,
   });
-  return chosen(replicated, memoryKind.replicated, replicated);
+  return chosen(replicated, memoryKind.replicated, replicated, database);
 }

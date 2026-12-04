@@ -31,7 +31,7 @@ The names in the last column are there so you can find the details further down.
 
 ## Skills
 
-A skill is a written way of doing one kind of job, and the assistant has 41 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
+A skill is a written way of doing one kind of job, and the assistant has 42 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
 
 Each line below is the first sentence of what the assistant itself reads about the skill, so “you” in this section means the assistant and “the owner” means you.
 
@@ -49,6 +49,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `data-research` | Execute a reproducible evidence-backed study whose conclusions fit its data and method. |
 | `data-viz` | Create verified interactive charts, maps, timelines and diagrams with the Claude Data Viz workflow and 35-type library. |
 | `deepen-task` | Deepen an existing task or prompt by identifying expert practice, raw source material, specific methods and tools, and independent evidence of correctness, then rewrite the prompt. |
+| `distill-durable-memory` | Load when distilling conversation into durable facts with evidence from the owner's own messages. |
 | `executive-assistant` | How to do the owner's recurring executive-assistant jobs properly: a rundown of the last 24 hours, a weekly recap, a draft in the owner's own voice, preparing the owner for a meeting, a pass to bring the CRM up to date, and following through on tasks and commitments across mail, calendar, Slack, CRM and memory. |
 | `image-generation` | Compose and execute FAL image generation, controlled editing, reference-conditioned scenes, source fusion and background removal from an established creative brief. |
 | `interest-follow-up` | How to look into something the owner said the owner is interested in, once, without having been asked: a plan the owner is weighing, a tool or company the owner wants to understand, a question the owner keeps coming back to. |
@@ -95,7 +96,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 122 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 123 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -146,7 +147,7 @@ Each is offered only while a skill that uses it is in use, in a conversation and
 
 ### Replies, documents, charts and spending
 
-How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation and a way to read the exchanges around a hit, and what the assistant has cost.
+How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation, durable memory recall and a way to read the exchanges around a hit, and what the assistant has cost.
 
 When each one is offered differs, so the last column says.
 
@@ -156,6 +157,7 @@ When each one is offered differs, so the last column says.
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
+| `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation only, never in background work. |
 | `react_to_message` | Tap back on the owner's latest text the way a person would. | In a conversation only, never in background work. Needs `EA_TAPBACK=1`. |
 | `spending_report` | Report what you have cost the owner in model usage over any time frame: calls, tokens in and out, how much was read from cache, and the cost in dollars, broken down by kind of work, by day or by model. | In a conversation and the nightly tidy-up. |
 
@@ -583,6 +585,14 @@ When older conversation is compacted, the summary says when, through which excha
 ### Other tools
 
 Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with `mcp_server_add` and either an address or a command that runs on this Mac, or name its command-line program in `EA_SITE_PROGRAMS`. A command that runs on this Mac asks for your approval each time it is connected, and `EA_STDIO_SERVERS=0` turns that off.
+
+## Durable memory
+
+As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.
+
+Ask about a past detail to use `memory_recall`. It returns up to eight matches and turn numbers for facts saved from chat. Use `conversation_open` to see the original exchange. Compaction keeps the transcript itself.
+
+Durable facts stay on the Mac in `memory/memory.db` regardless of the notes backend. They are kept out of the vault. The readable copy is `memory/export/durable-memory.md`. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).
 
 ## Model providers
 

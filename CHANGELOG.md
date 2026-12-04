@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-04
+
+### Added
+
+- A durable memory of facts from old chats, searchable with `memory_recall`.
+
+### Changed
+
+- Read-only search tools run side by side in one step.
+- The nightly run keeps lines it removes from MEMORY in durable memory.
+- Before updating, stop the assistant and back up its data folder. This release upgrades the local SQLite database to schema 2. Returning to 0.16.0 with local notes requires the pre-upgrade backup. See the [upgrade guide](https://github.com/VilovietaSEO/iphone-ai-agent/blob/v0.17.0/docs/getting-started.md#before-updating-to-0170).
+
 ## [0.16.0] - 2026-12-04
 
 ### Changed

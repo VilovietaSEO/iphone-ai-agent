@@ -104,7 +104,7 @@ async function assistantParts(catalog, places, without) {
   const autonomy = without === "autonomy" ? undefined : createAutonomy({ mcp: scraper, vault: "Reference", zone: "UTC", skills: async () => catalog,
     complete: async () => ({ content: "" }), modelCatalog: async () => [] });
   await autonomy?.start();
-  return { scraper, credentials, sites, autonomy,
+  return { scraper, credentials, sites, autonomy, durableStore: { stats: () => ({ count: 0, oldest: null }) },
     agents: without === "agents" ? undefined : createCodingAgents({ dataDir: places.data, home: places.home, env: {}, credentials, enabled: true, execute: refuse, start: refuse }),
     tailscale: createTailscale({ execute: refuse, home: places.home, env: {} }),
     images: createImageTools({ key: "", credentials, sites, request: refuse }),
@@ -117,13 +117,13 @@ async function assistantParts(catalog, places, without) {
 
 class Captured extends Error {}
 
-async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks }) {
+async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore }) {
   let offered;
   const complete = async (messages, tools) => {
     offered = tools.map(({ function: { name, description } }) => ({ name, description }));
     throw new Captured();
   };
-  const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, zone: "UTC",
+  const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const work = kind === "conversation" ? assistant.reply(freshState(), ["Build this.", ...inUse.map(name => `/${name}`)].join(" "), hooks)
     : assistant.run(freshState(), { title: "Reference", category: kind, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
@@ -155,8 +155,8 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
     { id: "research", title: "Research helpers", tools: ["view_image", "reddit_threads_find", "reddit_threads_read"],
       about: "Looks at an image, and finds and opens Reddit threads, for the research skills." },
-    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "conversation_search", "conversation_open", "react_to_message", "spending_report"],
-      about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation and a way to read the exchanges around a hit, and what the assistant has cost." },
+    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "conversation_search", "conversation_open", "memory_recall", "react_to_message", "spending_report"],
+      about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation, durable memory recall and a way to read the exchanges around a hit, and what the assistant has cost." },
     { id: "todos", title: "To-do list", tools: names(todoTools(freshState(), Date.now, true)),
       about: "The list of things you asked the assistant to keep track of." },
     { id: "schedules", title: "Reminders and schedules", tools: names(scheduleTools(freshState(), Date.now)),
@@ -762,6 +762,13 @@ function memorySection({ setting }) {
     `Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with ${code("mcp_server_add")} and either an address or a command that runs on this Mac, or name its command-line program in ${setting("EA_SITE_PROGRAMS")}. A command that runs on this Mac asks for your approval each time it is connected, and ${setting("EA_STDIO_SERVERS", "0")} turns that off.`];
 }
 
+function durableMemorySection() {
+  return [heading(2, "Durable memory"),
+    `As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.`,
+    `Ask about a past detail to use ${code("memory_recall")}. It returns up to eight matches and turn numbers for facts saved from chat. Use ${code("conversation_open")} to see the original exchange. Compaction keeps the transcript itself.`,
+    `Durable facts stay on the Mac in ${code("memory/memory.db")} regardless of the notes backend. They are kept out of the vault. The readable copy is ${code("memory/export/durable-memory.md")}. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).`];
+}
+
 function modelProvidersSection({ setting }) {
   return [heading(2, "Model providers"),
     `${setting("EA_PROVIDER")} selects OpenRouter, Venice or xfield. OpenRouter is the default. Set ${setting("OPENROUTER_API_KEY")}, ${setting("VENICE_API_KEY")} or ${setting("XFIELD_API_KEY")} for the provider you use.`,
@@ -794,7 +801,7 @@ export async function buildReference() {
   const page = [heading(1, "What the assistant can do"),
     "Everything iPhone AI Agent can do, in one place, for the person who installed it.",
     `This page is written from the code by ${code("node tools/make-reference.mjs")}. Run that again after a change; do not edit the page by hand.`,
-    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
+    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...durableMemorySection(), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
   const headings = page.split("\n").filter(line => /^#+ /.test(line)).map(line => slug(line.replace(/^#+ /, "")));
   must(new Set(headings).size === headings.length, "two headings have the same name");
   must(!/\bAlex\b/.test(page), "the page still uses the placeholder name for the owner");
