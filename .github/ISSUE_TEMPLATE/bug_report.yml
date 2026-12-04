@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work the way the docs say it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From the top of CHANGELOG.md, for example 0.11.0.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS and Node.js versions
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: Remove keys, phone numbers, email addresses and message text before pasting.

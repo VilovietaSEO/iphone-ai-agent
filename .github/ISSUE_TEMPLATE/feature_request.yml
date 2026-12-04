@@ -1,0 +1,15 @@
+name: Feature request
+description: Something you would like the agent to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to text it to do
+      description: Describe it as the message you would send and the reply you would want.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-03
+
+### Added
+
+- A social preview card for the repository.
+- A contributing guide, a code of conduct, a security policy, issue forms and a pull request template.
+
+### Changed
+
+- The opening line of the README says what the project is in the words people search for: a self-hosted AI agent and personal AI assistant for iPhone that texts over iMessage.
+
 ## [0.11.0] - 2026-12-03
 
 ### Changed
