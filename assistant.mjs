@@ -10,6 +10,7 @@ import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { scheduleTools } from "./schedules.mjs";
 import { ageLimit, rewriteOwnerWords } from "./compaction.mjs";
 import { describeRunMode, plainSystemText, playbooks } from "./prompts.mjs";
+import { buildSkillToolMessages } from "./packets/build-skill-tool-messages.mjs";
 import { buildContextMessages } from "./packets/build-context-messages.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { chartMarkdown, chartSchema } from "./chart.mjs";
@@ -261,12 +262,12 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const explicit = runRequest ? (runRequest.skills ?? []).filter(name => catalog.some(skill => skill.name === name)) : requestedSkills(text, catalog);
     const availableSkills = catalog.filter(skill => !skill.manual || explicit.includes(skill.name));
     const activeSkills = new Set();
-    const explicitInstructions = [];
+    const loadedSkills = [];
     for (const skill of explicit) {
       const loaded = await loadSkill.run({ skill });
       if (!loaded.error) {
         activeSkills.add(skill);
-        explicitInstructions.push(loaded);
+        loadedSkills.push(loaded);
       }
     }
     const authoring = runRequest ? [] : [...(cloud?.tools ?? [])];
@@ -605,8 +606,6 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
         timeZone: state.zone,
         ...(ownerContext ? { reviewedOwnerContext: ownerContext } : {}),
         ...(working ? { workingContext: working } : {}),
-        ...(activeSkills.size ? { activeSkills: [...activeSkills] } : {}),
-        ...(explicitInstructions.length ? { explicitlyInvokedSkills: explicitInstructions } : {}),
         ...(workerStateCheckpoint?.entries.length ? { compactedConversation: workerStateCheckpoint.entries } : {}),
         ...(runRequest ? { scheduled: { category: runRequest.category, dueAt: new Date(runRequest.nextAt).toISOString(),
           previousRunAt: runRequest.lastRunAt ? new Date(runRequest.lastRunAt).toISOString() : null,
@@ -622,7 +621,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       ]);
     const request = { role: "user", content: text };
     const terminalTools = () => [documentTool, ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
-    const exchange = [];
+    const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
     const verifiedPages = new Set();
@@ -722,7 +721,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       const packet = { role: "user", content: `${describeRunMode(runRequest)}\n\n${JSON.stringify(context())}` };
       const messages = session
         ? [...turnContext(), ...previous,
-          { role: "user", content: standingMessage + runtimeExtras(context(), availableSkills.filter(skill => !session.knownSkills.has(skill.name))) }, ...exchange]
+          { role: "user", content: standingMessage + runtimeExtras(context()) }, ...exchange]
         : [...turnContext(), ...previous,
           ...(exchange.length ? [request, ...exchange, packet] : [packet, request])];
       if (runRequest && finalRound) messages.push({ role: "user", content: `Finish now with ${finish.name}.` });

@@ -188,8 +188,7 @@ test("switching to a skill's model and back keeps the whole conversation: the ne
     const [asked, askedAgain] = [first.messages.at(-1), second.messages[first.messages.length - 1]];
     assert.deepEqual([asked.role, askedAgain.role], ["user", "user"]);
     assert.ok(asked.content.includes("Plan a landing page for the bakery on Fifth."));
-    assert.equal(askedAgain.content, `${asked.content}\n\n## Runtime data\n{"activeSkills":["page-design"]}`,
-      "his text and its context are sent again whole; the runtime's own note of which skill is now active is the only addition, as on any turn that loads a skill");
+    assert.equal(askedAgain.content, asked.content, "his text and its context are sent again byte for byte");
     assert.equal(second.messages.length, first.messages.length + 2, "nothing is dropped and nothing but the tool call and its result is added");
     const [toolCall, toolResult] = second.messages.slice(-2);
     assert.deepEqual([toolCall.role, toolCall.tool_calls[0].id, toolCall.tool_calls[0].function.name], ["assistant", "load-1", "load_skill"]);

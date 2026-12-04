@@ -163,9 +163,9 @@ test("a slash invocation supplies the full named skill in the first model reques
   const state = { history: [], tasks: [], zone: "America/Denver" };
   const assistant = createAssistant({ statePath: "fixture", mcp: { reads: [] },
     complete: async (messages, tools) => {
-      const context = JSON.parse(messages[2].content.split("\n\n").at(-1));
-      assert.deepEqual(context.activeSkills, ["data-viz"]);
-      assert.ok(context.explicitlyInvokedSkills[0].guidance.includes("## Final Verification"));
+      const loaded = JSON.parse(messages.find(item => item.role === "tool").content);
+      assert.equal(loaded.skill, "data-viz");
+      assert.ok(loaded.guidance.includes("## Final Verification"));
       assert.ok(tools.some(item => item.function.name === "make_data_visualization"));
       return { content: "Loaded." };
     },

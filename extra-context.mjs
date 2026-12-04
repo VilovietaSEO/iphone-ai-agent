@@ -165,21 +165,11 @@ export function buildTail({ state, now, zone, task: runRequest, records = [], co
 export const compose = (body, tail) => `${body}\n\n---\n\n${tail}`;
 
 const covered = new Set(["label", "time", "timeZone", "reviewedOwnerContext", "workingContext", "compactedConversation",
-  "scheduled", "proactivePreference"]);
+  "scheduled", "proactivePreference", "activeSkills"]);
 
-export function runtimeExtras(packet, skills = []) {
-  const inUse = Array.isArray(packet.explicitlyInvokedSkills) ? packet.explicitlyInvokedSkills : [];
-  const rest = Object.fromEntries(Object.entries(packet).filter(([key]) => !covered.has(key) && key !== "explicitlyInvokedSkills"));
-  const parts = [
-    ...inUse.map(({ skill, guidance }) => `${h2}Skill in use: ${skill}
-Follow it for this work.
-
-${guidance}`),
-    skills.length ? `${h2}Skills you can load\nUse load_skill by name before carrying out a matching workflow.\n${
-      skills.map(({ name, description }) => `- ${name}: ${description}`).join("\n")}` : null,
-    Object.keys(rest).length ? `${h2}Runtime data\n${JSON.stringify(rest)}` : null,
-  ].filter(Boolean);
-  return parts.length ? "\n\n" + parts.join("\n\n") : "";
+export function runtimeExtras(packet) {
+  const rest = Object.fromEntries(Object.entries(packet).filter(([key]) => !covered.has(key)));
+  return Object.keys(rest).length ? `\n\n${h2}Runtime data\n${JSON.stringify(rest)}` : "";
 }
 
 export { prefetchConnectedContext as prefetch, rosterMatches } from "./adapters/contact-prefetch.mjs";

@@ -956,6 +956,34 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   return { mcp, store, autonomy, worker, seen, sent, docs, time, replies, transcript, assistant };
 }
 
+test("the newest user message is byte-identical across the rounds of a turn in which the model loads a skill", async () => {
+  const home = await household({ replies: [
+    call("load_skill", { skill: "data-viz" }, "k1"),
+    call("gmail_search_messages", { query: "from:sam" }, "read-1"),
+    { content: "Sam replied." }] });
+  const { worker, seen } = home;
+  const asked = "Did Sam reply about the renewal?";
+  await worker.receive(6, asked);
+  const newest = seen.map(call => call.messages.find(message => message.role === "user" && message.content.startsWith(asked)).content);
+  assert.ok(newest.length >= 3);
+  assert.deepEqual([...new Set(newest)].length, 1);
+  assert.ok(seen.at(-1).messages.some(message => message.role === "tool" && /## Final Verification/.test(message.content)));
+  assert.ok(seen.every(call => !JSON.stringify(call.messages.filter(message => message.role !== "tool")).includes("## Final Verification")));
+});
+
+test("loading the same skill twice returns active and adds no skill text", async () => {
+  const home = await household({ replies: [
+    call("load_skill", { skill: "data-viz" }, "k1"),
+    call("load_skill", { skill: "data-viz" }, "k2"),
+    { content: "Ready." }] });
+  const { worker, seen } = home;
+  await worker.receive(6, "Show how monthly revenue changed so I can compare it at a glance.");
+  const toolMessages = seen.at(-1).messages.filter(message => message.role === "tool");
+  assert.equal(toolMessages.length, 2);
+  assert.deepEqual(JSON.parse(toolMessages[1].content), { skill: "data-viz", active: true });
+  assert.equal(JSON.stringify(seen.at(-1).messages).split("## Final Verification").length - 1, 1);
+});
+
 test("an owner preference edit changes the packets message and never the system text", async () => {
   const home = await household({ judge: judgeBy({ go_ahead: askedFor("newsletters") }), replies: [
     call("proactive_preference_save", { about: "never_tell_me", action: "add", line: "Newsletters." }, "p1"),
@@ -1050,7 +1078,7 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   const state = fresh();
   const chat = autonomy.session({ state, supported: new Set(),
     text: "You're texting me too much. Set dailyTexts to two, and only sweep every 3 hours on weekdays. Deliver nothing before nine." });
-  assert.ok(chat.knownSkills.has("meeting-prep"));
+  assert.match(autonomy.context.packetsText(), /- \*\*meeting-prep\*\*: /);
   assert.deepEqual(await run(chat, "autonomy_settings", {}), { paused: false, ...defaultSettings });
   const tool = chat.tools.find(item => item.name === "autonomy_settings");
   assert.throws(() => tool.schema.parse({ dailyTexts: 50 }), "the budget has a ceiling");
@@ -2193,7 +2221,7 @@ test("a research skill brings its own tools for Alex's work only, carries into t
 
   await worker.receive(6, "Research the buyers for Acme Roofing in Denver.");
   assert.ok(!seen[0].tools.includes("maps_place_intel"), "the paid research tools are not there until a skill that needs them is in use");
-  assert.match(seen[0].messages.at(-1).content, /- buyer-research: Research what the buyers/);
+  assert.ok(seen[0].tools.includes("load_skill"), "the skill list lives in the packets message and the model loads a skill by name");
   assert.ok(seen[1].tools.includes("maps_place_intel") && seen[1].tools.includes("g2_reviews"));
   assert.ok(!seen[1].tools.includes("facebook_page_intel"), "a skill brings only the tools it names");
   assert.deepEqual((await store.load()).state.autonomy.goals[0].skills, ["buyer-research"]);
@@ -2201,7 +2229,11 @@ test("a research skill brings its own tools for Alex's work only, carries into t
   await worker.tick();
   await worker.autonomyTick();
   assert.ok(seen[2].tools.includes("maps_place_intel"), "the goal's own steps start with the skill and its tools");
-  assert.match(seen[2].messages[2].content, /## Skill in use: buyer-research\nFollow it for this work\.\n\n---\nname: buyer-research[\s\S]*## Final Verification/);
+  const stepMessages = seen[2].messages;
+  const skillAt = stepMessages.findIndex(message => message.role === "tool");
+  assert.ok(skillAt > 2, "the skill text comes after the newest user message");
+  assert.match(JSON.parse(stepMessages[skillAt].content).guidance, /^---\nname: buyer-research[\s\S]*## Final Verification/);
+  assert.doesNotMatch(stepMessages[2].content, /## Skill\b|## Final Verification/);
   assert.deepEqual(mcp.calls.find(item => item.name === "maps_place_intel").args,
     { businessName: "Acme Roofing", location: "Denver, CO", includeReviews: true, maxReviews: 500, includeImages: false, include: ["reviews"] },
     "the runtime holds a single call to the agreed size");

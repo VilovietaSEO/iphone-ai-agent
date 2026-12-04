@@ -423,7 +423,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${contextPacketSpecs[note].title}\n\nThe text:\n${value}`) : null);
     const self = actor === "upkeep" || actor === "nightly";
     const paused = () => autonomyOf(state).paused === true;
-    const knownSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
+    const currentSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
     const modelChoices = known => ({ usualModel, skills: skillModels(settingsOf(state), known) });
     const answersTestRequest = async model => {
       if (!complete) return false;
@@ -651,7 +651,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
         description: "Look up the AI models this assistant can use. With a few words, such as a maker or a model family, it returns the closest matches with each one's exact name, what it costs, how much conversation it can hold, and whether it can read images. With no words it returns which model you are on now and which model each skill uses. Use it before you name a model anywhere, so the name is exact.",
         run: async ({ query, limit = 6 }) => {
           if (!query) {
-            const known = await knownSkills();
+            const known = await currentSkills();
             return { onNow: chooseModel(settingsOf(state), { activeSkills: inUse(), catalog: known }) ?? usualModel, ...modelChoices(known) };
           }
           try {
@@ -682,7 +682,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
       { name: "skill_model", schema: skillModelChange,
         description: "Read or change which model a skill uses, when Alex asks. With no arguments it lists every skill that names a model and which model that is. With a skill and a model it makes that skill use that model from now on, for example a stronger model for site-builder. null puts the skill back to the model its own file names, or to your usual model. Use the model's OpenRouter name, such as provider/model.",
         run: async ({ skill, model }) => {
-          const known = await knownSkills();
+          const known = await currentSkills();
           if (skill === undefined) return modelChoices(known);
           if (!await mayGoAhead(model === null ? `Put the skill ${skill} back to the model it had before Alex chose one for it` : `Make the skill ${skill} use the model ${model}`)) return { error: notAsked };
           if (!known.some(item => item.name === skill)) return { error: "No skill has that name. Use the exact name from the skill list." };
@@ -895,7 +895,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
           : null;
 
     return {
-      system: systemText, packetsText, tools, report, knownSkills: new Set(catalog.map(skill => skill.name)),
+      system: systemText, packetsText, tools, report,
       forget(rewrite) {
         text = rewrite(text);
       },
