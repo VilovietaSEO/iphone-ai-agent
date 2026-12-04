@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { connectStdioServer } from "./adapters/connect-stdio-server.mjs";
+import { createServers } from "./adapters/mcp-servers.mjs";
 import { readJsonRpcLines } from "./adapters/read-json-rpc-lines.mjs";
 
 const tools = [{ name: "lookup", description: "Look something up." }, { name: "change", description: "Change something." }];
@@ -83,4 +84,25 @@ test("a call that is not answered in time rejects and kills the program", async 
   const { link, child } = await open(message => (message.method === "tools/call" ? [] : standard(message)));
   await assert.rejects(link.call("lookup", {}, 30), error => error.name === "TimeoutError");
   assert.equal(child.killed >= 1, true);
+});
+
+test("a link reports that it has ended after the program crashes", async () => {
+  const { link, child } = await open();
+  assert.equal(link.isOpen(), true);
+  child.emit("exit", 1);
+  assert.equal(link.isOpen(), false);
+});
+
+test("a saved command server is connected again on the next call after its program crashed", async () => {
+  const made = [];
+  const spawn = () => {
+    const program = fakeProgram(message => (message.method === "tools/call" && made.length === 1 ? (setImmediate(() => program.child.emit("exit", 1)), []) : standard(message)));
+    made.push(program);
+    return program.child;
+  };
+  const servers = createServers({ connectStdio: options => connectStdioServer({ ...options, spawn }), findExecutable: async () => true });
+  assert.equal((await servers.add({ name: "notes", command: "fake-server" })).tools, 2);
+  await assert.rejects(servers.call("notes__lookup", { q: "one" }, 5000));
+  assert.deepEqual(await servers.call("notes__lookup", { q: "two" }, 5000), { found: "two" });
+  assert.equal(made.length, 2);
 });

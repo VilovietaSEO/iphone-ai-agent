@@ -108,6 +108,7 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
       instructions: typeof opened.instructions === "string" && opened.instructions.trim() ? opened.instructions.trim().slice(0, 1500) : null,
       list,
       call: async (name, input, timeoutMs = 120_000) => readToolResult(await send("tools/call", { name, arguments: input }, timeoutMs)),
+      isOpen: () => ended === null,
       close: () => finish(new Error("The program was stopped.")),
     };
   } catch (error) {

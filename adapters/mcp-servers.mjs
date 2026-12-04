@@ -168,6 +168,20 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     const link = server.command ? await openProgram(server) : await connect({ url: server.url, header: server.header, request });
     return { link, tools: entries(server, link.tools), instructions: link.instructions, listedAt: now() };
   }
+  const hasEnded = state => state?.link?.isOpen?.() === false;
+  async function reconnect(id) {
+    const state = live.get(id);
+    const server = [...saved, ...fixed].find(item => item.id === id);
+    if (!server || !hasEnded(state)) return state;
+    try {
+      const next = await open(server);
+      live.set(id, next);
+      merged = null;
+      return next;
+    } catch {
+      return state;
+    }
+  }
   async function persist() {
     if (!file) return;
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -236,9 +250,9 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         await this.ready();
         for (const server of [...saved, ...fixed]) {
           const state = live.get(server.id);
-          if (state?.link && now() - state.listedAt < freshMs) continue;
+          if (state?.link && !hasEnded(state) && now() - state.listedAt < freshMs) continue;
           try {
-            if (state?.link) {
+            if (state?.link && !hasEnded(state)) {
               const tools = entries(server, await state.link.list());
               live.set(server.id, { ...state, tools, listedAt: now() });
             } else live.set(server.id, await open(server));
@@ -251,7 +265,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       return relisting;
     },
     async call(name, args, timeoutMs) {
-      const state = live.get(name.split("__")[0]);
+      const id = name.split("__")[0];
+      const state = await reconnect(id);
       const tool = state?.tools.find(item => item.name === name);
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
       return state.link.call(tool.remote, args, timeoutMs);
