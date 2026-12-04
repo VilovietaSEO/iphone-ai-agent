@@ -87,7 +87,16 @@ Use a spare Mac as the host. It needs macOS 14 or newer, Node.js 24 or newer, an
 - For a dedicated phone number, [find a used iPhone](docs/t-mobile-prepaid.md#find-an-iphone-around-100), [activate the T-Mobile prepaid plan](docs/t-mobile-prepaid.md#activate-the-15-connect-plan), and [add the number to Messages on the Mac](docs/t-mobile-prepaid.md#make-the-number-work-on-the-mac).
 
 1. Follow [Getting started](docs/getting-started.md) to prepare the vault and any accounts you want the assistant to read.
-2. Clone and run the installer.
+2. Install from npm and run the installer.
+
+   ```sh
+   npm install -g iphone-ai-agent
+   iphone-ai-agent install
+   ```
+
+   After upgrading with `npm install -g iphone-ai-agent@latest`, run `iphone-ai-agent install` again so the background service points at the new version.
+
+   Or clone and run the installer.
 
    ```sh
    git clone https://github.com/VilovietaSEO/iphone-ai-agent.git
