@@ -452,7 +452,7 @@ test("memory setting: the default is auto and a blank value counts as unset", ()
 });
 
 test("memory setting: an invalid value returns the error", () => {
-  assert.deepEqual(readMemorySetting({ EA_MEMORY: "cloud" }), { error: "EA_MEMORY must be auto, local, scraper or postgres." });
+  assert.deepEqual(readMemorySetting({ EA_MEMORY: "cloud" }), { error: "EA_MEMORY must be auto, local or scraper." });
 });
 
 const chooseFixture = (overrides = {}) => {
@@ -485,7 +485,6 @@ test("choose backend: scraper returns the vault port and local never replicates"
   const local = chooseFixture({ backend: "local" });
   assert.equal(local.chosen.kind, "local");
   assert.equal(local.chosen.replicated, undefined);
-  assert.throws(() => chooseFixture({ backend: "postgres" }), /not built yet/);
 });
 
 test("choose backend: the chosen kind is logged once", () => {

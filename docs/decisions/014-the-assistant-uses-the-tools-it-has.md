@@ -12,11 +12,11 @@ MCP Scraper is recommended, not required. It keeps what it does uniquely: CRM, m
 
 Storage is local first. Everything the assistant reads and writes on every message lives in a SQLite database at `<dataDir>/memory/memory.db`, read and written through one memory port, the contract of `memory_get` and `memory_put`. That is the context packets and their snapshots, the worker state, the owner context and the task list. Conversation history and tool history stay in their existing local files, `transcript.jsonl`, `archive.jsonl` and `checkpoint.json`.
 
-The vault, or a Neon or Supabase Postgres database, is a replica fed by an outbox. A write touches only the local database and is recorded in the outbox. A background flush pushes the newest version of each note with its recorded base revision, retries on failure and coalesces per note. A text never waits on the replica, and an outage never stops a text. An empty local database is restored from the replica on startup, which is also how an existing install upgrades.
+The vault is a replica fed by an outbox. A write touches only the local database and is recorded in the outbox. A background flush pushes the newest version of each note with its recorded base revision, retries on failure and coalesces per note. A text never waits on the replica, and an outage never stops a text. An empty local database is restored from the replica on startup, which is also how an existing install upgrades.
 
 The conflict rule: when the replica and the local database both changed, the local version wins and the replica's text is kept under `conflicts/` for review. When only the replica changed and nothing is pending locally, its version is pulled at startup. The two revision spaces are never made equal; the replica's revision of each note is recorded separately and used only as the base revision when pushing.
 
-`EA_MEMORY` selects the backend: `auto` (local, replicated to the vault when MCP Scraper and a vault are configured), `local` (never replicate), `scraper` (the vault only, the old behavior) or `postgres` (local, replicated to Postgres).
+`EA_MEMORY` selects the backend: `auto` (local, replicated to the vault when MCP Scraper and a vault are configured), `local` (never replicate), `scraper` (the vault only, the old behavior).
 
 A readable Markdown copy of the packets and the owner context is exported under `<dataDir>/memory/export/`. It is read-only; editing it changes nothing. The file tools cannot read `<dataDir>` because it is a protected folder (`protectedFolders`), so the assistant reaches history through `conversation_search` and `conversation_open`, not through file paths, and the owner opens the export files himself.
 

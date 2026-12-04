@@ -11,7 +11,6 @@ import { writeNoteExport } from "./write-note-export.mjs";
 const exportedPath = path => path === ownerContextPath || /^executive-text\/standing\/(?!snapshot-)[^/]+$/.test(path);
 
 export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log = () => {} }) {
-  if (backend === memoryBackend.postgres) throw new Error("The Postgres memory backend is not built yet.");
   const memoryDir = join(dataDir, "memory");
   const database = openMemoryDatabase({ file: join(memoryDir, "memory.db") });
   const exportDir = join(memoryDir, "export");

@@ -4,7 +4,7 @@ export const memoryTool = Object.freeze({ get: "memory_get", put: "memory_put" }
 
 export const memoryNoteNotFound = "note not found";
 
-export const memoryBackend = Object.freeze({ auto: "auto", local: "local", scraper: "scraper", postgres: "postgres" });
+export const memoryBackend = Object.freeze({ auto: "auto", local: "local", scraper: "scraper" });
 
 export const memoryKind = Object.freeze({ local: "local", replicated: "replicated", scraper: "scraper" });
 
