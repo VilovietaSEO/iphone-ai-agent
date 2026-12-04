@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
+import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -196,4 +197,26 @@ test("replication ledger: the ledger survives closing and reopening the database
   const reopened = createReplicationLedger({ database: openMemoryDatabase({ file }) });
   assert.equal(reopened.pending()[0].queuedRevision, 4);
   assert.equal(reopened.replicaRevisionOf("a/other"), 9);
+});
+
+test("replica action: a note the replica lacks is pushed", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: undefined, recordedReplicaRevision: undefined }), replicaAction.push);
+});
+
+test("replica action: a pending note whose replica revision is the recorded one is pushed", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: true, replicaRevision: 4, recordedReplicaRevision: 4 }), replicaAction.push);
+});
+
+test("replica action: a pending note whose replica revision changed means the local version wins", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: true, replicaRevision: 5, recordedReplicaRevision: 4 }), replicaAction.localWins);
+});
+
+test("replica action: a note that is not pending and changed in the replica is pulled", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 5, recordedReplicaRevision: 4 }), replicaAction.pull);
+  assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 4, recordedReplicaRevision: 4 }), replicaAction.nothing);
+});
+
+test("replica action: a note missing locally that the replica has is pulled", () => {
+  assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: 2, recordedReplicaRevision: undefined }), replicaAction.pull);
+  assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: undefined, recordedReplicaRevision: undefined }), replicaAction.nothing);
 });
