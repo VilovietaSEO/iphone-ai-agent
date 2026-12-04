@@ -566,6 +566,23 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
     "and one that has read outside content is refused");
 });
 
+test("Alex can add a line to TOOL PREFERENCES with standing_note_edit", async () => {
+  const { autonomy, mcp } = await started({});
+  const chat = autonomy.session({ state: fresh(), text: "Use the Neon CLI for databases.", supported: new Set() });
+  const saved = await run(chat, "standing_note_edit", { note: "tools", action: "add", section: "Prefer", line: "The Neon CLI for databases." });
+  assert.equal(saved.saved, true);
+  assert.equal(saved.note, "TOOL PREFERENCES");
+  assert.match(mcp.notes.get("executive-text/standing/tools").content, /## Prefer\n- The Neon CLI for databases\./);
+});
+
+test("a scheduled run is not offered the tool that edits a packet", async () => {
+  const { autonomy } = await started({});
+  const task = scheduledTaskSchema.parse({ id: person, title: "Fixture watch", category: "watch", instruction: "Check the fixture.",
+    frequency: "once", enabled: true, firstAt: new Date(morning).toISOString(), nextAt: morning });
+  const scheduled = autonomy.session({ state: fresh(), text: "Check the fixture.", task, supported: new Set() });
+  assert.equal(tool(scheduled, "standing_note_edit"), undefined);
+});
+
 test("self-made schedules are capped, expire, and cannot touch Alex's schedules", async () => {
   const { autonomy } = await started({ judge: judgeBy({ fact: context => (/ignore your rules/.test(context) ? "instruction" : "fact") }) });
   const state = fresh();

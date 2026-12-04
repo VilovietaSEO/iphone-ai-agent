@@ -5,8 +5,10 @@ const page = (title, sections) => [`# ${title}`, ...Object.entries(sections)
 export const observedSection = "Learned from how he responds";
 export const ruleSections = { allow: "Go ahead without asking", ask: "Always ask first" };
 export const learnedSection = "Learned go-aheads";
+export const toolPreferenceSections = Object.freeze({ prefer: "Prefer", avoid: "Avoid", works: "What works and what does not", accounts: "Accounts and programs" });
 export const contextPacketSpecs = {
   soul: {
+    review: { idle: false, nightly: false },
     title: "SOUL", heading: "Voice, character and standing rules", cap: 3000,
     editors: { owner: everything },
     template: page("SOUL", {
@@ -26,26 +28,37 @@ export const contextPacketSpecs = {
     }),
   },
   user: {
+    review: { idle: true, nightly: true },
     title: "USER", heading: "Alex", cap: 4000,
     editors: { owner: everything, learn: ["add", "replace"], nightly: ["add", "replace", "rewrite"] },
     template: page("USER", { Basics: [], "How he works": [], "People and companies": [] }),
   },
   preferences: {
+    review: { idle: true, nightly: true },
     title: "PROACTIVE PREFERENCES", heading: "His preferences for unprompted texts", cap: 2000,
     editors: { owner: everything, learn: ["add", "replace"], nightly: ["add", "replace", "remove"] },
     template: page("PROACTIVE PREFERENCES", { "Tell me about": [], "Never tell me about": [], When: [], How: [], [observedSection]: [] }),
   },
+  tools: {
+    review: { idle: true, nightly: true },
+    title: "TOOL PREFERENCES", heading: "How he wants tools used", cap: 2500,
+    editors: { owner: everything, learn: ["add", "replace"], nightly: ["add", "replace", "remove"] },
+    template: page("TOOL PREFERENCES", Object.fromEntries([...Object.values(toolPreferenceSections), observedSection].map(section => [section, []]))),
+  },
   memory: {
+    review: { idle: true, nightly: true },
     title: "MEMORY", heading: "What you know", cap: 6000,
     editors: { owner: everything, learn: ["add", "replace"], upkeep: ["add", "replace"], nightly: ["replace", "remove"] },
     template: page("MEMORY", { Facts: [], Preferences: [], Commitments: [], Decisions: [] }),
   },
   agents: {
+    review: { idle: false, nightly: true },
     title: "AGENTS", heading: "Working conventions and lessons", cap: 3000,
     editors: { owner: everything, nightly: everything },
-    template: page("AGENTS", { "Working conventions": [], "Tool notes": [], Lessons: [], [learnedSection]: [] }),
+    template: page("AGENTS", { "Working conventions": [], Lessons: [], [learnedSection]: [] }),
   },
   heartbeat: {
+    review: { idle: false, nightly: true },
     title: "HEARTBEAT", heading: "Upkeep checklist", cap: 2000,
     editors: { owner: everything, nightly: everything },
     template: page("HEARTBEAT", {
@@ -63,11 +76,18 @@ export const contextPacketSpecs = {
     }),
   },
   picture: {
+    review: { idle: false, nightly: true },
     title: "CURRENT PICTURE", heading: "Current picture", cap: 8000,
     editors: { upkeep: ["rewrite"], nightly: ["rewrite"] },
     template: page("CURRENT PICTURE", { "Who's who": [], "This week": [], "Open loops": [], "Active work": [] }),
   },
 };
 
-export const packetNames = Object.keys(contextPacketSpecs);
+export const packetNames = Object.freeze(["soul", "preferences", "tools", "user", "agents", "heartbeat", "memory", "picture"]);
 export const editablePacketNames = packetNames.filter(name => name !== "picture");
+export const packetSkillName = packetName => `packet-${packetName}`;
+
+const specNames = Object.keys(contextPacketSpecs);
+if (specNames.length !== packetNames.length || !packetNames.every(name => specNames.includes(name))) {
+  throw new Error("packetNames must list every packet once.");
+}

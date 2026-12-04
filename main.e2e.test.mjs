@@ -199,7 +199,7 @@ globalThis.fetch = async (url, init) => {
       return payload({ ok: true, note: { path: args.path, content: "Synthetic owner context." } });
     }
     if (config.autonomyFixture) {
-      const standingPaths = ["soul", "user", "preferences", "memory", "agents", "heartbeat", "picture"]
+      const standingPaths = ["soul", "user", "preferences", "tools", "memory", "agents", "heartbeat", "picture"]
         .map(note => "executive-text/standing/" + note);
       if (name === "memory_get" && standingPaths.includes(args.path)) {
         return payload({ ok: false, error: "note not found" });
