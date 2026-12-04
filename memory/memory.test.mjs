@@ -281,6 +281,51 @@ test("flush outbox: a failure leaves the note queued and counts an attempt", asy
   assert.equal(lines[0].includes("private words"), false);
 });
 
+test("flush outbox: a failing note first in the queue does not block the note behind it", async () => {
+  const fixture = createFlushFixture(async (name, args) => {
+    if (args.path === "n/a-poison") throw new Error("offline");
+    return { ok: true, note: { path: `${args.path}.md`, revision: 1 } };
+  });
+  await fixture.write("n/a-poison", "bad");
+  await fixture.write("n/good", "fine");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 1 });
+  assert.deepEqual(fixture.ledger.pending().map(row => [row.path, row.attempts]), [["n/a-poison", 1]]);
+  assert.equal(fixture.ledger.replicaRevisionOf("n/good"), 1);
+});
+
+test("flush outbox: a schema failure on one note does not block the note behind it", async () => {
+  const fixture = createFlushFixture(async (name, args) => args.path === "n/a-poison"
+    ? { nonsense: true }
+    : { ok: true, note: { path: `${args.path}.md`, revision: 1 } });
+  await fixture.write("n/a-poison", "bad");
+  await fixture.write("n/good", "fine");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 1 });
+});
+
+test("flush outbox: a failed note waits, doubling up to ten minutes, before it is tried again", async () => {
+  const fixture = createFlushFixture(async () => { throw new Error("offline"); });
+  await fixture.write("n/down", "text");
+  const clock = { at: 1_000_000 };
+  const nextTry = new Map();
+  const flush = () => flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory: { call: async (name, args) => { fixture.calls.push({ name, args }); throw new Error("offline"); } }, vault: "Private", now: () => clock.at, nextTry });
+  const waitUntilTried = async () => {
+    const before = fixture.calls.length;
+    let waited = 0;
+    while (fixture.calls.length === before) {
+      await flush();
+      if (fixture.calls.length === before) { clock.at += 1000; waited += 1000; }
+    }
+    return waited;
+  };
+  await flush();
+  assert.equal(fixture.calls.length, 1);
+  assert.equal(await waitUntilTried(), 30_000);
+  assert.equal(await waitUntilTried(), 60_000);
+  assert.equal(await waitUntilTried(), 120_000);
+  for (let turn = 0; turn < 4; turn += 1) await waitUntilTried();
+  assert.equal(await waitUntilTried(), 600_000);
+});
+
 test("flush outbox: a conflict leaves the note queued", async () => {
   const fixture = createFlushFixture(async () => ({ ok: false, conflict: true }));
   await fixture.write("n/conflict", "text");
@@ -446,9 +491,10 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const replica = createReferencePort();
   const outage = { down: false };
+  const clock = { at: 0 };
   const { memory, ledger, replicaCalls } = createReplicatedFixture({
     call: (name, args) => outage.down ? Promise.reject(new Error("offline")) : replica.call(name, args),
-  });
+  }, { now: () => clock.at });
   await memory.call("memory_put", { path: "n/one", content: "first" });
   t.mock.timers.tick(1999);
   await drain();
@@ -463,6 +509,7 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   await drain();
   assert.equal(ledger.pending().length, 1);
   outage.down = false;
+  clock.at += 60000;
   t.mock.timers.tick(60000);
   await drain();
   assert.equal((await replica.call("memory_get", { path: "n/one" })).note.content, "second");

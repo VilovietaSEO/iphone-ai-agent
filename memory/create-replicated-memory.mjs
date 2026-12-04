@@ -4,11 +4,12 @@ import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
 
 const shutdownWaitMs = 5000;
 
-export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log = () => {}, flushDelayMs = 2000, retryMs = 60000 }) {
+export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log = () => {}, flushDelayMs = 2000, retryMs = 60000, now = Date.now }) {
   let timer;
   let running;
   let stopped = false;
   const reconciled = new Set();
+  const nextTry = new Map();
 
   const clearTimer = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -37,7 +38,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   const flush = () => {
     running ??= reconcileUnread()
       .then(async reachable => {
-        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, log, allowed: path => reconciled.has(path) });
+        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, log, allowed: path => reconciled.has(path), now, nextTry });
         if (remaining > 0 || !reachable) schedule(retryMs, { replace: false });
       })
       .catch(() => log("The vault push stopped on an unexpected result; notes stay queued."))
@@ -64,6 +65,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     },
     async flushNow() {
       clearTimer();
+      nextTry.clear();
       let waiting;
       const limit = new Promise(resolve => { waiting = setTimeout(resolve, shutdownWaitMs); });
       await Promise.race([flush(), limit]);
