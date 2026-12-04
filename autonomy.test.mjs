@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { skillCatalog, useSkillHome } from "./skills.mjs";
+import { loadSkill, skillCatalog, useSkillHome } from "./skills.mjs";
 import { actionTools, mime } from "./actions.mjs";
 import { createLedger, during, periodRange } from "./ledger.mjs";
 import { calendarAccountKey, calendarEvents, calendarRows, decodeCalendarRead, dueReminders, mergeCalendar, taskListPath } from "./ontime.mjs";
@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTranscript } from "./transcript.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
+import { packetSkillName } from "./packets/packet-registry.mjs";
 import { systemText } from "./packets/system-text.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
@@ -4522,4 +4523,78 @@ test("focused meeting work retries only when no external write may have occurred
       assert.deepEqual(home.phases, []);
     }
   });
+});
+
+const longestLine = guidance => guidance.split("\n").map(line => line.trim()).filter(line => /^[\w ,.;:()'-]+$/.test(line)).sort((a, b) => b.length - a.length)[0];
+
+async function assertSkillDelivery({ skill, withSkill, without }) {
+  const loaded = await loadSkill.run({ skill });
+  const line = longestLine(loaded.guidance);
+  assert.ok(line.length > 40);
+  assert.ok(!without.some(message => String(message.content).includes(line)), "the run without the skill has no skill text");
+  assert.deepEqual(withSkill.slice(0, 2), without.slice(0, 2), "the first two messages are byte-identical to a run without the skill");
+  const holders = withSkill.filter(message => String(message.content).includes(line));
+  assert.equal(holders.length, 1, "the skill text appears once");
+  assert.equal(holders[0].role, "tool");
+  assert.equal(holders[0].content, JSON.stringify(loaded));
+  const toolAt = withSkill.indexOf(holders[0]);
+  const newestUser = withSkill.slice(0, toolAt).findLastIndex(message => message.role === "user");
+  assert.ok(newestUser > 1 && toolAt > newestUser, "the tool result follows the newest user message");
+  assert.equal(withSkill[toolAt - 1].role, "assistant");
+  assert.equal(withSkill[toolAt - 1].tool_calls[0].function.name, "load_skill");
+  assert.ok(!withSkill.slice(0, 2).some(message => String(message.content).includes(line)));
+}
+
+async function firstRequestOf(request, reply) {
+  const home = await household({ replies: [reply] });
+  await home.assistant.run((await home.store.load()).state, { journal: [], nextAt: morning, ...request });
+  return home.seen[0].messages;
+}
+
+test("an owner text that names a skill delivers it as a tool result with autonomy on", async () => {
+  const text = "What do you need to make a chart of monthly revenue?";
+  const run = async sent => {
+    const home = await household({ replies: [{ content: "Tell me the months." }] });
+    await home.worker.receive(6, sent);
+    return home.seen[0].messages;
+  };
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await run(`/data-viz ${text}`), without: await run(text) });
+});
+
+test("an owner text that names a skill delivers it as a tool result with autonomy off", async () => {
+  const text = "What do you need to make a chart of monthly revenue?";
+  const run = async sent => {
+    let first;
+    const assistant = createAssistant({ statePath: "fixture", mcp: { reads: [] },
+      complete: async messages => { first ??= structuredClone(messages); return { content: "Tell me the months." }; } });
+    await assistant.reply({ history: [], tasks: [], zone }, sent);
+    return first;
+  };
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await run(`/data-viz ${text}`), without: await run(text) });
+});
+
+test("a scheduled run with skills delivers them as a tool result", async () => {
+  const request = skills => ({ category: "watch", title: "Fixture watch", instruction: "Check the fixture.", skills });
+  const reply = call("report_scheduled_result", { disposition: "quiet" }, "done");
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await firstRequestOf(request(["data-viz"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("a goal step whose goal has skills delivers them as a tool result", async () => {
+  const request = skills => ({ category: "goal", title: "Fixture goal", instruction: "Do it.", skills,
+    goal: { id: person, title: "Fixture goal", steps: 0, skills }, maxSteps: 3, workFile: { characters: 0 } });
+  const reply = call("goal_progress", { status: "continue", notes: "Checked." }, "done");
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await firstRequestOf(request(["data-viz"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("the nightly run delivers self-upkeep as a tool result", async () => {
+  const request = skills => ({ category: "nightly", title: "Nightly", instruction: "Consolidate.", skills, effectJournal: [] });
+  const reply = call("report_nightly", { summary: "Checked." }, "done");
+  await assertSkillDelivery({ skill: "self-upkeep", withSkill: await firstRequestOf(request(["self-upkeep"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("the upkeep run delivers the picture skill as a tool result", async () => {
+  const skill = packetSkillName("picture");
+  const request = skills => ({ category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", skills, effectJournal: [] });
+  const reply = call("report_upkeep", { disposition: "quiet", summary: "Checked." }, "done");
+  await assertSkillDelivery({ skill, withSkill: await firstRequestOf(request([skill]), reply), without: await firstRequestOf(request([]), reply) });
 });
