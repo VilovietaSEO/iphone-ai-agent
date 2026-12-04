@@ -268,7 +268,7 @@ Thorbit is a paid website growth service from the people who built this assistan
 
 | What you see | What to do |
 | --- | --- |
-| The installer stops at the model key | The OpenRouter key is wrong or has no credit. Fix `OPENROUTER_API_KEY` in the settings file and run `./install.sh` again. |
+| The installer stops at the model key | Check the selected provider, its key and account credit in your [model provider settings](#model-providers). Then run the installer again. |
 | The installer stops at the saved state | The MCP Scraper key is wrong, or no vault has the exact name in `EA_STATE_VAULT`. |
 | It starts but never answers | Terminal is missing Full Disk Access, or you are texting from a number other than `EA_OWNER_NUMBER`. |
 | It reads texts but cannot reply | Terminal is not allowed to control Messages. See the permissions table. |

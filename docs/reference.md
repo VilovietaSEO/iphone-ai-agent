@@ -642,7 +642,7 @@ Remove the leading "# " to use one.
 | `EA_SITE_PROGRAMS` | Programs the site tools may run, by name. The default is git,gh,vercel,netlify. Add any other program installed on this Mac. You can also text the assistant to add one. | `git,gh,vercel,netlify` |
 | `EA_SITES` | 0 removes the site-building tools. | `0` |
 | `EA_FILES` | 0 removes the tools that search, list and read files on this Mac. | `0` |
-| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture, or frames of the video, to your model on OpenRouter. | `0` |
+| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture or video frames to the selected model, which must support image input. | `0` |
 | `EA_VOICE` | 0 stops the assistant from reading voice messages you send it. It reads the transcription your iPhone makes, which is already on this Mac. | `0` |
 | `EA_VOICE_TRANSCRIBE` | 0 keeps the sound of a voice message on this Mac. If Apple supplies no transcription, an OpenRouter key enables remote transcription. | `0` |
 | `EA_VOICE_MODEL` | The OpenRouter transcription model used when a voice message arrives with no transcription. | `openai/whisper-large-v3-turbo` |

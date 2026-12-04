@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const bin = new URL("./bin/iphone-ai-agent.mjs", import.meta.url).pathname;
@@ -22,6 +24,20 @@ test("an unknown command exits with 2 and shows the usage", () => {
   const run = spawnSync(process.execPath, [bin, "nope"], { encoding: "utf8" });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /Unknown command: nope/);
+});
+
+test("start reads the settings written for this install", () => {
+  const directory = mkdtempSync(join(tmpdir(), "iphone-agent-bin-"));
+  try {
+    const env = { ...process.env, AA_CONFIG_DIR: directory };
+    delete env.EA_PROVIDER;
+    writeFileSync(join(directory, "env"), "EA_PROVIDER=invalid\n");
+    const run = spawnSync(process.execPath, [bin, "start"], { encoding: "utf8", env });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stdout + run.stderr, /EA_PROVIDER must be openrouter, venice or xfield/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("the package is publishable and ships its entry point", () => {

@@ -50,7 +50,11 @@ fi
 say "imsg is at $imsg_bin."
 
 step "Installing the assistant's packages"
-(cd "$here" && npm ci --no-audit --no-fund)
+if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
+  (cd "$here" && npm ci --no-audit --no-fund)
+else
+  (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
+fi
 
 step "Your settings"
 mkdir -p "$config_dir"
