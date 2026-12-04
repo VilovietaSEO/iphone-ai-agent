@@ -7,7 +7,11 @@ import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
 import { flushOutbox } from "./flush-outbox.mjs";
 import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
+import { chooseMemoryBackend } from "./choose-memory-backend.mjs";
+import { createNullMcpClient } from "../adapters/create-null-mcp-client.mjs";
 import { createReplicatedMemory } from "./create-replicated-memory.mjs";
+import { listKnownMemoryPaths } from "./list-known-memory-paths.mjs";
+import { readMemorySetting } from "./read-memory-setting.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -428,4 +432,63 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   assert.equal((await replica.call("memory_get", { path: "n/one" })).note.content, "second");
   assert.equal(ledger.pending().length, 0);
   memory.stop();
+});
+
+const packetNameList = ["soul", "preferences", "tools", "user", "agents", "heartbeat", "memory", "picture"];
+
+test("known memory paths: eight packets, fourteen snapshot slots and the three given paths in order", () => {
+  const paths = listKnownMemoryPaths({ packetNames: packetNameList, statePath: "s/state", ownerContextPath: "s/owner", taskListPath: "s/tasks" });
+  assert.equal(paths.length, 25);
+  assert.equal(paths[0], "executive-text/standing/soul");
+  assert.equal(paths[8], "executive-text/standing/snapshot-00");
+  assert.equal(paths[21], "executive-text/standing/snapshot-13");
+  assert.deepEqual(paths.slice(22), ["s/state", "s/owner", "s/tasks"]);
+});
+
+test("memory setting: the default is auto and a blank value counts as unset", () => {
+  assert.deepEqual(readMemorySetting({}), { backend: "auto" });
+  assert.deepEqual(readMemorySetting({ EA_MEMORY: "  " }), { backend: "auto" });
+  assert.deepEqual(readMemorySetting({ EA_MEMORY: " Local " }), { backend: "local" });
+});
+
+test("memory setting: an invalid value returns the error", () => {
+  assert.deepEqual(readMemorySetting({ EA_MEMORY: "cloud" }), { error: "EA_MEMORY must be auto, local, scraper or postgres." });
+});
+
+const chooseFixture = (overrides = {}) => {
+  const lines = [];
+  const dataDir = mkdtempSync(join(tmpdir(), "memory-choose-"));
+  const mcp = { connected: true, calls: [], has: () => true, call: async (name, args) => { mcp.calls.push({ name, args }); return { ok: false, error: "note not found" }; } };
+  const chosen = chooseMemoryBackend({ backend: "auto", mcp, vault: "Private", dataDir, paths: ["n/one"], log: line => lines.push(line), ...overrides });
+  return { chosen, lines, dataDir, mcp };
+};
+
+test("choose backend: auto with a connected client and a vault is replicated", () => {
+  const { chosen, dataDir } = chooseFixture();
+  assert.equal(chosen.kind, "replicated");
+  assert.equal(typeof chosen.replicated.start, "function");
+  assert.equal(existsSync(join(dataDir, "memory", "memory.db")), true);
+  chosen.replicated.stop();
+});
+
+test("choose backend: auto with the null client is local with no replica", () => {
+  const { chosen } = chooseFixture({ mcp: createNullMcpClient() });
+  assert.equal(chosen.kind, "local");
+  assert.equal(chosen.replicated, undefined);
+});
+
+test("choose backend: scraper returns the vault port and local never replicates", async () => {
+  const { chosen, mcp } = chooseFixture({ backend: "scraper" });
+  assert.equal(chosen.kind, "scraper");
+  await chosen.memoryPort.call("memory_get", { path: "n/one" });
+  assert.deepEqual(mcp.calls[0].args, { vault: "Private", path: "n/one" });
+  const local = chooseFixture({ backend: "local" });
+  assert.equal(local.chosen.kind, "local");
+  assert.equal(local.chosen.replicated, undefined);
+  assert.throws(() => chooseFixture({ backend: "postgres" }), /not built yet/);
+});
+
+test("choose backend: the chosen kind is logged once", () => {
+  const { lines } = chooseFixture({ mcp: createNullMcpClient() });
+  assert.equal(lines.filter(line => line.includes("local")).length, 1);
 });
