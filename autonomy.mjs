@@ -910,7 +910,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
       },
       async message({ compacted = true } = {}) {
         const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: packetTexts.picture.content }).catch(() => []);
-        const tail = buildTail({ state, now: now(), zone, builtAt, task, records, compacted });
+        const tail = buildTail({ state, now: now(), zone, task, records, compacted });
         return compose(task ? runHeader(task, state) : text, tail);
       },
     };

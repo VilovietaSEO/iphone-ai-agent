@@ -30,7 +30,7 @@ The code is plain JavaScript with `zod`. Structures are `zod` schemas and frozen
 
 The first bytes of every request are identical, so providers can cache the system text, and a packet change costs only the suffix after it.
 
-A packet edit is live on the next message. There is no edition and no block of changes since the standing context was built; the change log stays readable through `self_status`.
+A packet edit is live on the next message. There is no edition and no block of changes since the packets were built; the change log stays readable through `self_status`.
 
 The tool names and the `note` argument still say "note" while the code says "packet". Renaming the public names is a breaking change left to a release that already changes the tool list.
 

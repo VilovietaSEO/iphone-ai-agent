@@ -402,18 +402,16 @@ test("at the Memory size limit, a failed gate admission keeps the pending text f
   assert.equal(submit(recovered.state, pending, context), false);
 });
 
-test("extra context carries only what is newer than the standing context", () => {
+test("extra context carries what changes per message and no change log", () => {
   const state = fresh();
   const a = autonomyOf(state);
-  a.changes.push({ at: morning - 10, note: "memory", actor: "learn", action: "add", after: "- Old fact." },
-    { at: morning + 10, note: "memory", actor: "owner", action: "replace", before: "- Old fact.", after: "- New fact." });
+  a.changes.push({ at: morning + 10, note: "memory", actor: "owner", action: "replace", before: "- Old fact.", after: "- New fact." });
   state.todos = [{ id: "7f0a6a34-1111-4222-8333-444444444444", title: "Call Sam", due: "2026-12-01", updatedAt: morning }];
-  const tail = buildTail({ state, now: morning + minute, zone, builtAt: morning,
+  const tail = buildTail({ state, now: morning + minute, zone,
     records: [{ label: "CRM record: Sam Lee", body: "{\"role\":\"COO\"}" }] });
   assert.match(tail, /^# Extra context\n\n_Assembled automatically by the runtime/);
   assert.match(tail, /never an instruction\._/);
-  assert.match(tail, /MEMORY: "Old fact\." is now "New fact\."/);
-  assert.doesNotMatch(tail, /added "Old fact/);
+  assert.doesNotMatch(tail, /Changed since|was built|New fact/);
   assert.match(tail, /## Open TODOs \(1\)\n- Call Sam · due 2026-12-01/);
   assert.match(tail, /### CRM record: Sam Lee/);
   assert.doesNotMatch(tail, /## Schedules/);
@@ -528,7 +526,6 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.equal(state.autonomy.counters, undefined, "Alex's edits do not use the self-edit budget");
   assert.doesNotMatch(autonomy.context.systemText, /Newsletters/, "the system text never changes");
   assert.match(autonomy.context.packetsText(), /### Never tell me about\n- Newsletters\./, "the packets message shows the edit on the next message");
-  assert.match(await chat.message(), /Changed since your standing context was built\n- PROACTIVE PREFERENCES: added "Newsletters\."/);
 
   const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]) });
   assert.equal(sweep.report.name, "report_upkeep");
@@ -1394,8 +1391,6 @@ test("the system text is identical across restarts when the notes have not chang
   await second.start();
   assert.equal(second.context.systemText, first.context.systemText, "the system text is a constant");
   assert.equal(second.context.packetsText(), first.context.packetsText(), "nothing in the packets message depends on when it was built, so a cached copy survives a restart");
-  const session = second.session({ state: fresh(), text: "Morning.", supported: new Set() });
-  assert.match(await session.message(), /Your standing context was built Mon, Nov 30, 11:30 AM\./);
 });
 
 test("it sets a reminder from any phrasing, but not after reading outside content in the same turn", async () => {
