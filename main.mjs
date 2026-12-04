@@ -334,9 +334,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
+    const stdioServers = process.env.EA_STDIO_SERVERS !== "0";
     const credentials = createCredentials({ dataDir });
     await credentials.ready();
-    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials });
+    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
       workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read }) : undefined;
@@ -381,7 +382,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
     const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: openRouterAccountUsage(modelKey), zone, log,
-      extras: [...serverTools(servers, credentials), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
+      extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
       if (!scheduledTask) throw new SetupError("No scheduled task has that title.");

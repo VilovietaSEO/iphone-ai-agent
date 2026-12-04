@@ -137,7 +137,7 @@ const reason = error => (error?.status === 401 || error?.status === 403
 
 const refusal = error => (error?.status === 401 || error?.status === 403 ? "the server refused the key." : reason(error));
 
-export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [] }) {
+export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [], stdio = process.env.EA_STDIO_SERVERS !== "0" }) {
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
   const fixed = [];
@@ -161,9 +161,13 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         server: server.id, remote: tool.name }];
     });
   };
+  const refuseProgram = message => Object.assign(new Error(message), { toolError: message });
   async function openProgram(server) {
+    if (!stdio) throw refuseProgram("command servers are switched off (EA_STDIO_SERVERS=0).");
+    const missing = Object.values(server.envCredentials ?? {}).find(name => !credentials?.has(name));
+    if (missing) throw refuseProgram(`the key saved under ${missing} is gone, so the program was not started. Save it again or remove this server.`);
     if (workbench) await mkdir(workbench, { recursive: true, mode: 0o700 });
-    const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).flatMap(([name, saved]) => (credentials?.has(saved) ? [[name, credentials.value(saved)]] : [])));
+    const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).map(([name, saved]) => [name, credentials.value(saved)]));
     const tooShort = Object.keys(env).find(name => env[name].length < shortestHidableSecret);
     if (tooShort) throw Object.assign(new Error("A saved key is too short."), { toolError: `The key saved under ${server.envCredentials[tooShort]} is shorter than ${shortestHidableSecret} characters, so it cannot be kept out of error messages. Use a longer key.` });
     return connectStdio({ command: server.command, args: server.args, env, cwd: workbench, log });
@@ -302,7 +306,10 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         : { ...base, url: address.href, ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
       let state;
       try { state = await open(server); } catch (error) { return { error: `It was not connected: ${reason(error)}` }; }
-      if (!state.tools.length) return { error: "It connected but offers no tools, so it was not kept." };
+      if (!state.tools.length) {
+        state.link?.close?.();
+        return { error: "It connected but offers no tools, so it was not kept." };
+      }
       saved.push(server);
       live.set(id, state);
       settle();

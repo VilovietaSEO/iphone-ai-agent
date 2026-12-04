@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectServer, createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
@@ -183,4 +183,37 @@ test("the approval text quotes each argument so an argument with spaces or a new
   const text = add.describe({ name: "Local", command: "npx", args: ["-y", "two words", "line\nbreak", 'say "hi"', ""] });
   assert.match(text, /^Connect the MCP server "Local" by running npx -y "two words" "line\\nbreak" "say \\"hi\\"" ""/);
   assert.equal(text.includes("\n"), false);
+});
+
+const savedProgramFile = async server => {
+  const dir = await mkdtemp(join(tmpdir(), "servers-"));
+  await writeFile(join(dir, "servers.json"), JSON.stringify({ version: 1, servers: [{ id: "local", name: "Local", addedAt: 1, command: process.execPath, args: [], ...server }] }));
+  return dir;
+};
+
+test("with command servers switched off a saved command server is not started at startup or on refresh", async () => {
+  const opened = [];
+  const dir = await savedProgramFile({});
+  const servers = createServers({ dir, stdio: false, connectStdio: fakeProgram(opened) });
+  await servers.ready();
+  await servers.refresh();
+  assert.equal(opened.length, 0);
+  assert.match(servers.list()[0].problem, /switched off/);
+  assert.match((await servers.add({ name: "More", command: process.execPath })).error, /switched off/);
+});
+
+test("a command server that offers no tools is closed before the error is returned", async () => {
+  let closed = 0;
+  const servers = createServers({ connectStdio: async () => ({ tools: [], instructions: null, list: async () => [], call: async () => ({}), close() { closed += 1; } }) });
+  assert.match((await servers.add({ name: "Empty", command: process.execPath })).error, /offers no tools/);
+  assert.equal(closed, 1);
+});
+
+test("a saved server whose key was removed is not started and the problem says which key", async () => {
+  const opened = [];
+  const dir = await savedProgramFile({ envCredentials: { NOTES_KEY: "GONE_KEY" } });
+  const servers = createServers({ dir, credentials: savedKeys, connectStdio: fakeProgram(opened) });
+  await servers.ready();
+  assert.equal(opened.length, 0);
+  assert.match(servers.list()[0].problem, /GONE_KEY/);
 });
