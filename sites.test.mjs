@@ -640,6 +640,14 @@ test("a command that belongs to no project runs in the workbench folder inside t
   assert.deepEqual(await readdir(base), ["bin", "data", "home"], "a refused name makes no folder");
 });
 
+test("a program added to the enabled list is found on the search path and run in the workbench, and its consequential commands ask first", async t => {
+  const { base, bin, ran, call } = await workspace(t, { installed: ["git", "gh", "vercel", "netlify", "neonctl"], programs: ["git", "gh", "vercel", "netlify", "neonctl"] });
+  assert.deepEqual(await call("site_command", { program: "neonctl", args: ["--version"] }), { exitCode: 0, class: "read", stdout: "", stderr: "" });
+  assert.deepEqual([ran[0].file, ran[0].args, ran[0].options.cwd, ran[0].options.shell], [join(bin, "neonctl"), ["--version"], join(base, "data", "workbench"), false]);
+  assert.deepEqual((await call("site_command", { program: "neonctl", args: ["projects", "list"] })).needsPermission.provider, "neonctl");
+  assert.equal(ran.length, 1, "the consequential command did not run");
+});
+
 test("an outward command with no project asks with the general question, and runs after a general grant or an always grant but not after another project's grant", async t => {
   const { base, ran, asks, said, state, call } = await workspace(t, { installed: ["git", "gh", "vercel", "netlify", "brew"] });
   said.push(/^Let the site tools run the program brew$/);
