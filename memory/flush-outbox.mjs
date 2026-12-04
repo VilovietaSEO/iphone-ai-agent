@@ -1,8 +1,8 @@
 import { memoryGetResultSchema, memoryPutResultSchema, memoryTool } from "./memory-port.mjs";
 
-export async function flushOutbox({ localMemory, ledger, replicaMemory, vault, log = () => {}, most = 20 }) {
+export async function flushOutbox({ localMemory, ledger, replicaMemory, vault, log = () => {}, most = 20, allowed = () => true }) {
   let pushed = 0;
-  for (const { path } of ledger.pending().slice(0, most)) {
+  for (const { path } of ledger.pending().filter(row => allowed(row.path)).slice(0, most)) {
     const local = memoryGetResultSchema.parse(await localMemory.call(memoryTool.get, { path }));
     if (!local.ok) continue;
     const baseRevision = ledger.replicaRevisionOf(path);

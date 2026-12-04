@@ -8,6 +8,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   let timer;
   let running;
   let stopped = false;
+  const reconciled = new Set();
 
   const clearTimer = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -21,9 +22,24 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     timer.unref?.();
   };
 
+  const reconcileUnread = async () => {
+    const unread = [...new Set([...paths, ...ledger.pending().map(row => row.path)])].filter(path => !reconciled.has(path));
+    if (unread.length === 0) return true;
+    const outcome = await reconcileWithReplica({ localMemory, ledger, replicaMemory, vault, paths: unread, conflictsDir, log })
+      .catch(() => {
+        log("Reconciling with the vault stopped on an unexpected result; notes stay local.");
+        return { reachable: false };
+      });
+    if (outcome.reachable) unread.forEach(path => reconciled.add(path));
+    return outcome.reachable;
+  };
+
   const flush = () => {
-    running ??= flushOutbox({ localMemory, ledger, replicaMemory, vault, log })
-      .then(({ remaining }) => { if (remaining > 0) schedule(retryMs, { replace: false }); })
+    running ??= reconcileUnread()
+      .then(async reachable => {
+        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, log, allowed: path => reconciled.has(path) });
+        if (remaining > 0 || !reachable) schedule(retryMs, { replace: false });
+      })
       .catch(() => log("The vault push stopped on an unexpected result; notes stay queued."))
       .finally(() => { running = undefined; });
     return running;
@@ -44,8 +60,6 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     has: name => localMemory.has(name),
     async start() {
       stopped = false;
-      await reconcileWithReplica({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log })
-        .catch(() => log("Reconciling with the vault stopped on an unexpected result; notes stay local."));
       await flush();
     },
     async flushNow() {

@@ -451,6 +451,33 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   memory.stop();
 });
 
+test("replicated memory: nothing is pushed until a reconcile has read the path, and the first push carries the vault revision", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const vaultPort = createReferencePort();
+  await vaultPort.call("memory_put", { path: "n/one", content: "vault version" });
+  const outage = { down: true };
+  const puts = [];
+  const { memory, ledger } = createReplicatedFixture({
+    call: (name, args) => {
+      if (name === "memory_put") puts.push(args);
+      return outage.down ? Promise.reject(new Error("offline")) : vaultPort.call(name, args);
+    },
+  });
+  await memory.start();
+  await memory.call("memory_put", { path: "n/one", content: "LOCAL-ONLY EDIT" });
+  t.mock.timers.tick(2000);
+  await drain();
+  assert.deepEqual(puts, []);
+  outage.down = false;
+  t.mock.timers.tick(60000);
+  for (let turn = 0; turn < 200 && ledger.pending().length > 0; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].baseRevision, 1);
+  assert.equal((await vaultPort.call("memory_get", { path: "n/one" })).note.content, "LOCAL-ONLY EDIT");
+  assert.equal(ledger.pending().length, 0);
+  memory.stop();
+});
+
 const packetNameList = ["soul", "preferences", "tools", "user", "agents", "heartbeat", "memory", "picture"];
 
 test("known memory paths: eight packets, fourteen snapshot slots and the three given paths in order", () => {
