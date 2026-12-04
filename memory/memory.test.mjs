@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
+import { flushOutbox } from "./flush-outbox.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -219,4 +220,63 @@ test("replica action: a note that is not pending and changed in the replica is p
 test("replica action: a note missing locally that the replica has is pulled", () => {
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: 2, recordedReplicaRevision: undefined }), replicaAction.pull);
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: undefined, recordedReplicaRevision: undefined }), replicaAction.nothing);
+});
+
+const createFlushFixture = replicaCall => {
+  const database = openMemoryDatabase({ file: temporaryDatabase().file });
+  const localMemory = createSqliteMemory({ database });
+  const ledger = createReplicationLedger({ database });
+  const calls = [];
+  const replicaMemory = { call: async (name, args) => { calls.push({ name, args }); return replicaCall(name, args); } };
+  const write = async (path, content) => {
+    const result = await localMemory.call("memory_put", { path, content });
+    ledger.enqueue(path, result.note.revision);
+    return result;
+  };
+  const flush = () => flushOutbox({ localMemory, ledger, replicaMemory, vault: "Private" });
+  return { calls, ledger, write, flush, localMemory };
+};
+
+test("flush outbox: a flush pushes with the recorded base revision and acknowledges", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: true, note: { path: "n/one.md", revision: 6 } }));
+  fixture.ledger.recordReplicaRevision("n/one", 5);
+  await fixture.write("n/one", "text");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 0 });
+  assert.deepEqual(fixture.calls[0].args, { vault: "Private", path: "n/one", content: "text", baseRevision: 5 });
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 6);
+});
+
+test("flush outbox: a note written again while its push is in flight stays queued", async () => {
+  let fixture;
+  fixture = createFlushFixture(async () => {
+    await fixture.write("n/busy", "newer");
+    return { ok: true, note: { path: "n/busy.md", revision: 1 } };
+  });
+  await fixture.write("n/busy", "older");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 1 });
+  assert.equal(fixture.ledger.pending()[0].queuedRevision, 2);
+});
+
+test("flush outbox: a failure leaves the note queued and counts an attempt", async () => {
+  const lines = [];
+  const fixture = createFlushFixture(async () => { throw new Error("offline"); });
+  await fixture.write("n/down", "private words");
+  const result = await flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory: { call: async () => { throw new Error("offline"); } }, vault: "Private", log: line => lines.push(line) });
+  assert.deepEqual(result, { pushed: 0, remaining: 1 });
+  assert.equal(fixture.ledger.pending()[0].attempts, 1);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes("private words"), false);
+});
+
+test("flush outbox: a conflict leaves the note queued", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: false, conflict: true }));
+  await fixture.write("n/conflict", "text");
+  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 1 });
+  assert.equal(fixture.ledger.replicaRevisionOf("n/conflict"), undefined);
+});
+
+test("flush outbox: an empty outbox makes no replica call", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: true, note: { path: "x.md", revision: 1 } }));
+  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 0 });
+  assert.equal(fixture.calls.length, 0);
 });
