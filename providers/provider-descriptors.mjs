@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defaultOpenRouterModel } from "../adapters/openrouter-client.mjs";
+export const defaultOpenRouterModel = "meta/muse-ember";
 
 export const provider = Object.freeze({ openrouter: "openrouter", venice: "venice", xfield: "xfield" });
 

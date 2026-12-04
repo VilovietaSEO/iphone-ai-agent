@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCompletionClient } from "./create-completion-client.mjs";
 import { explainProviderFailure } from "./explain-provider-failure.mjs";
 import { parseModelReference } from "./parse-model-reference.mjs";
 import { provider, providerDescriptorSchema, providerDescriptors } from "./provider-descriptors.mjs";
@@ -90,4 +91,112 @@ test("OpenRouter sentences equal the worker's current ones", () => {
 
 test("an unknown status gets the generic sentence", () => {
   assert.equal(explainProviderFailure({ providerId: provider.venice, status: 418 }), "Venice rejected that request, so I couldn’t answer it.");
+});
+
+const messages = [{ role: "user", content: "fixture question" }];
+const tools = [{ type: "function", function: { name: "fixture_tool", parameters: { type: "object" } } }];
+const toolCall = { id: "call-1", type: "function", function: { name: "fixture_tool", arguments: "{}" } };
+const secret = "fixture-secret-key";
+const reply = (finish, message, extra = {}) => ({ ok: true, json: async () => ({ choices: [{ finish_reason: finish, message }], ...extra }) });
+const failure = (status, text) => ({ ok: false, status, text: async () => text });
+const stopReply = reply("stop", { role: "assistant", content: "Done." });
+
+function clientFor(providerId, replies, extra = {}) {
+  const calls = [];
+  const request = async (url, options) => {
+    calls.push({ url, options, body: JSON.parse(options.body) });
+    const next = replies.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  return { calls, complete: createCompletionClient({ providerId, key: secret, model: "m", request, ...extra }) };
+}
+
+test("an OpenRouter request keeps its address, reasoning and tool fields", async () => {
+  const { calls, complete } = clientFor(provider.openrouter, [reply("tool_calls", { content: null, tool_calls: [toolCall] }, { usage: { prompt_tokens: 3, cost: 0.1 } })]);
+  const answer = await complete(messages, tools);
+  assert.deepEqual(answer.tool_calls, [toolCall]);
+  assert.deepEqual(answer.usage, { prompt_tokens: 3, cost: 0.1 });
+  const [{ url, options, body }] = calls;
+  assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(options.headers.authorization, "Bearer " + secret);
+  assert.deepEqual(body.reasoning, { effort: "medium", exclude: true });
+  assert.deepEqual(body.provider, { require_parameters: true });
+  assert.deepEqual(body.tools, tools);
+  assert.equal(body.max_tokens, undefined);
+});
+
+test("a length stop retries once with more room and reports usage each time", async () => {
+  const seen = [];
+  const retried = [];
+  const { calls, complete } = clientFor(provider.openrouter, [reply("length", { content: "cut" }, { usage: { prompt_tokens: 1 } }), stopReply],
+    { onUsage: (usage, ms, model) => seen.push([usage, ms >= 0, model]), onRetry: (maxTokens, usage) => retried.push([maxTokens, usage]) });
+  assert.equal((await complete(messages, [])).content, "Done.");
+  assert.equal(calls[1].body.max_tokens, 131_072);
+  assert.deepEqual(calls[1].body.reasoning, { effort: "low", exclude: true });
+  assert.deepEqual(seen[0], [{ prompt_tokens: 1 }, true, "m"]);
+  assert.deepEqual(retried, [[undefined, { prompt_tokens: 1 }]]);
+  await assert.rejects(clientFor(provider.openrouter, [reply("length", {}), reply("length", {})]).complete(messages, []), { reason: "length" });
+});
+
+test("a network error and a model chosen in the options pass through", async () => {
+  await assert.rejects(clientFor(provider.openrouter, [new Error("socket closed")]).complete(messages, []), /socket closed/);
+  const { calls, complete } = clientFor(provider.openrouter, [stopReply]);
+  await complete(messages, [], { model: "other/model" });
+  assert.equal(calls[0].body.model, "other/model");
+});
+
+test("a Venice request goes to the Venice address with its fixed fields", async () => {
+  const { calls, complete } = clientFor(provider.venice, [reply("tool_calls", { content: null, tool_calls: [toolCall] },
+    { usage: { prompt_tokens: 20, completion_tokens: 5 }, cost: { usd: 0.0004, diem: 0 } })]);
+  const answer = await complete(messages, tools);
+  const [{ url, options, body }] = calls;
+  assert.equal(url, "https://api.venice.ai/api/v1/chat/completions");
+  assert.equal(options.headers.authorization, "Bearer " + secret);
+  assert.deepEqual(body.venice_parameters, { include_venice_system_prompt: false });
+  assert.equal(body.reasoning, undefined);
+  assert.equal(body.provider, undefined);
+  assert.deepEqual(body.tools, tools);
+  assert.equal(answer.usage.cost, 0.0004);
+});
+
+test("a reasoning budget raises a small max_tokens and leaves OpenRouter alone", async () => {
+  const venice = clientFor(provider.venice, [stopReply, stopReply]);
+  await venice.complete(messages, [], { maxTokens: 20 });
+  await venice.complete(messages, [], { maxTokens: 4000 });
+  assert.deepEqual(venice.calls.map(call => call.body.max_tokens), [600, 4000]);
+  const openRouter = clientFor(provider.openrouter, [stopReply]);
+  await openRouter.complete(messages, [], { maxTokens: 20 });
+  assert.equal(openRouter.calls[0].body.max_tokens, 20);
+});
+
+test("a 402, 403 and 429 become errors carrying status and detail", async () => {
+  for (const [status, text] of [[402, "INSUFFICIENT_BALANCE"], [403, "restricted"], [429, "RATE_LIMIT_EXCEEDED"]]) {
+    const error = await clientFor(provider.venice, [failure(status, text)]).complete(messages, []).catch(caught => caught);
+    assert.equal(error.status, status);
+    assert.equal(error.detail, text);
+    assert.equal(error.message, `Assistant model unavailable (HTTP ${status}).`);
+    assert.match(explainProviderFailure({ providerId: provider.venice, status: error.status, detail: error.detail }), /Venice/);
+  }
+});
+
+test("the key never appears in an error message, a detail or an onRetry argument", async () => {
+  const error = await clientFor(provider.xfield, [failure(401, `bad key ${secret}`)]).complete(messages, []).catch(caught => caught);
+  assert.equal(error.detail, "bad key [key]");
+  assert.ok(!error.message.includes(secret));
+  const retried = [];
+  const { calls, complete } = clientFor(provider.venice, [reply("length", { content: "x" }), stopReply], { onRetry: (...args) => retried.push(args) });
+  await complete(messages, []);
+  assert.ok(!JSON.stringify(retried).includes(secret));
+  assert.ok(!calls.some(call => call.options.body.includes(secret)));
+});
+
+test("an xfield request goes to the xfield address with no OpenRouter-only fields", async () => {
+  const { calls, complete } = clientFor(provider.xfield, [stopReply]);
+  await complete(messages, tools);
+  const [{ url, body }] = calls;
+  assert.equal(url, "https://xfield.cloud.brutal.ai/api/v1/chat/completions");
+  assert.equal(body.reasoning, undefined);
+  assert.equal(body.provider, undefined);
+  assert.equal(body.venice_parameters, undefined);
 });
