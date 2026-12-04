@@ -681,7 +681,7 @@ function permissionSection({ classes, keys, agentFacts, generalQuestion, closedM
     "Apart from commands, the same line holds for every tool that changes something.",
     [`- **Always checked.** These wait for your own text to ask for that exact thing, every time: ${reaching.map(code).join(", ")}, and any tool from an MCP server that changes something. A small decision model reads your words against the action before it runs.`,
       "- **Other changes.** To-dos, schedules, drafts, filing mail and the skills it saves run freely while the reply has read nothing from outside. Once the assistant has read mail, a calendar, a file, a page or anything else from outside in that reply, each change is checked against your own words in the same way, so nothing it read can talk it into acting.",
-      `- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools it is offered are ${listed(drafting)}.`,
+      `- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools available to ordinary background runs are ${listed(drafting)}. Automatically continued goals have a narrower scope: selected reads and their own work file.`,
       `- **Without the decision model.** With ${setting("EA_JUDGE", 0)} the first group does not run at all, the second runs only while nothing from outside has been read, and no new permission, program, folder or sign-in can be added.`].join("\n"),
     heading(3, "Keys and passwords it saves"),
     "When you text the assistant a key, a token or a password, it saves the value under a name and works with the name from then on.",
@@ -773,6 +773,15 @@ function durableMemorySection() {
     `Durable facts stay on the Mac in ${code("memory/memory.db")} regardless of the notes backend. They are kept out of the vault. The readable copy is ${code("memory/export/durable-memory.md")}. This copy omits evidence quotes and refreshes on startup and after later updates. See the [upgrade and rollback instructions](getting-started.md#before-updating-to-0170).`];
 }
 
+function continuationSection({ setting }) {
+  return [heading(2, "Continuing a long request"),
+    `With ${setting("EA_AUTONOMY", 1)}, try “Research laptop stands in the background.” Eligible read-only requests can start as a background goal immediately. A slow foreground turn can continue as a goal after a verified read when the remaining work fits that scope. The assistant confirms the handoff only after it saves the goal. Short requests can still be answered in the same reply.`,
+    "Automatically continued goals use selected reads for public research or local to-dos, plus their own saved work file. A continued goal can carry a bounded snapshot of to-dos it already read. Other reads may need to run again. Drafts, provider changes and commands are outside this automatic route. Paused background work or a full goal list can prevent a handoff.",
+    `Ask “How is the laptop stand research going?” The tasks source in ${code("recall_search")} finds active and retained completed goals by title, objective, request, or exact goal ID. Execution and delivery are separate. A result can be complete while Messages acceptance is still unknown.`,
+    "A finished reply longer than 24,000 characters is sent as Markdown. A goal result beyond the PDF or Word rendering limit is also sent in full as Markdown, within the existing 400,000-character goal work-file limit.",
+    "Before upgrading, back up the saved assistant state and goal work files. If you roll back to a version from before automatic continuation, stop the assistant and restore the pre-upgrade state in its configured storage. An older version may reject new goal records."];
+}
+
 function modelProvidersSection({ setting }) {
   return [heading(2, "Model providers"),
     `${setting("EA_PROVIDER")} selects OpenRouter, Venice or xfield. OpenRouter is the default. Set ${setting("OPENROUTER_API_KEY")}, ${setting("VENICE_API_KEY")} or ${setting("XFIELD_API_KEY")} for the provider you use.`,
@@ -805,7 +814,7 @@ export async function buildReference() {
   const page = [heading(1, "What the assistant can do"),
     "Everything iPhone AI Agent can do, in one place, for the person who installed it.",
     `This page is written from the code by ${code("node tools/make-reference.mjs")}. Run that again after a change; do not edit the page by hand.`,
-    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...durableMemorySection(), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
+    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...durableMemorySection(), ...continuationSection(facts), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
   const headings = page.split("\n").filter(line => /^#+ /.test(line)).map(line => slug(line.replace(/^#+ /, "")));
   must(new Set(headings).size === headings.length, "two headings have the same name");
   must(!/\bAlex\b/.test(page), "the page still uses the placeholder name for the owner");
