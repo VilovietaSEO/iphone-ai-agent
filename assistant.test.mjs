@@ -1766,3 +1766,23 @@ test("a large read is described before it is loaded, loads when the same call is
   assert.equal(results[2].large, true, "a different call is described on its own");
   assert.match(results[3].error, /more than can be loaded even when asked for again/);
 });
+
+test("spending reports retain local totals when the active provider has no account spending endpoint", async () => {
+  let spending;
+  const assistant = createAssistant({
+    defaultProvider: "xfield", statePath: "ea/state", now: () => instant, mcp: { reads: [] },
+    ledger: { report: async range => ({ ...range, calls: 2, cost: 0.25, inputTokens: 300, cachedInputTokens: 100, outputTokens: 60,
+      totalTokens: 360, averageCostPerDay: 0.25, breakdown: [], recordedSince: instant - 60_000 }) },
+    complete: async messages => {
+      const report = messages.findLast(message => message.role === "tool");
+      if (!report) return call("spending_report", { period: "today", groupBy: "none" });
+      spending = JSON.parse(report.content);
+      return { content: "Fixture spending." };
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "How much did you spend?"), "Fixture spending.");
+  assert.equal(spending.note, "Spending is not available for this provider.");
+  assert.equal(spending.cost, "$0.2500");
+  assert.equal(spending.calls, 2);
+  assert.equal(spending.wholeOpenRouterKey, undefined);
+});

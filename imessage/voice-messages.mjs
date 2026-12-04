@@ -79,7 +79,7 @@ export function createTranscriber({ key, model = voiceModel, request = fetch, ru
 
 export function createVoiceMessages({
   database, home = homedir(), run = runProgram, transcribe, tries = 3, pause = 600, fileTries = 6,
-  wait = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {},
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {}, missingOpenRouterKey = false,
 } = {}) {
   const place = database ?? join(home, "Library/Messages/chat.db");
 
@@ -136,6 +136,7 @@ export function createVoiceMessages({
     return {
       async text() {
         if (!transcribe) {
+          if (missingOpenRouterKey) return "[A voice message arrived and its words could not be read because no OpenRouter key is configured. Say so in one line and ask for it as a text.]";
           log("A voice message arrived without a transcription, and transcribing is off.");
           return voiceUnread;
         }

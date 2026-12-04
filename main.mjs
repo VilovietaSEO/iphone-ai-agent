@@ -39,7 +39,7 @@ import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
 import { memoryBackend } from "./memory/memory-port.mjs";
 import { hasSavedNotes, restoreFailedMessage } from "./memory/saved-notes.mjs";
 import { readMemorySetting } from "./memory/read-memory-setting.mjs";
-import { openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
+import { createAccountUsageReader } from "./providers/create-account-usage-reader.mjs";
 import { createProviderModels, readCompactionLimit, readModelConfiguration } from "./providers/configure-provider-models.mjs";
 import { readProviderUsage } from "./providers/read-provider-usage.mjs";
 import { modelPattern } from "./model-choice.mjs";
@@ -393,13 +393,13 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       mcp, memoryPort, vault, complete, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
-      dataDir, usualModel: model, modelCatalog: configuredModels.catalogs[descriptor.id],
+      dataDir, defaultProvider: descriptor.id, usualModel: model, modelCatalogs: configuredModels.catalogs,
     }) : undefined;
     if (autonomy) await autonomy.start();
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: keys.openrouter ? openRouterAccountUsage(keys.openrouter) : undefined, zone, log,
+    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log,
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
@@ -434,7 +434,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       process.exitCode = 1;
       stop();
     };
-    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe }) : undefined;
+    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe, missingOpenRouterKey: config.voiceTranscribes && !keys.openrouter }) : undefined;
     const intake = createMessagesIntake({
       cursor: state.cursor,
       signal: abort.signal,

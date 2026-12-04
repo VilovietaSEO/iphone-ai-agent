@@ -20,7 +20,7 @@ import { openPage, openSize } from "./history/open-exchanges.mjs";
 import { previewTools } from "./preview/preview-tool.mjs";
 import { createLargeResultGate } from "./large-result-gate.mjs";
 import { settingsOf } from "./autonomy-state.mjs";
-import { chooseModel, refusedByProvider } from "./model-choice.mjs";
+import { chooseModel, refusedByProvider, validModelId } from "./model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "./todos.mjs";
 import { runtimeExtras } from "./extra-context.mjs";
 import { tapbacks } from "./messages.mjs";
@@ -107,7 +107,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, statePath, ownerContext = "", defaultProvider, now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
+export function createAssistant({ complete, mcp, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -252,7 +252,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
     const catalog = await skillCatalog();
     const think = async (messages, offeredTools, options) => {
       const choice = chooseModel(settingsOf(state), { activeSkills: [...activeSkills], catalog, defaultProvider });
-      if (!choice) return complete(messages, offeredTools, options);
+      if (!choice || !validModelId(choice.provider, choice.model)) return complete(messages, offeredTools, options);
       try {
         return await complete(messages, offeredTools, { ...options, ...choice });
       } catch (error) {
@@ -375,9 +375,12 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
             recordingSince: found.recordedSince ? when(found.recordedSince) : "nothing recorded yet",
             ...(Object.keys(found.images ?? {}).length ? { imagesMade: found.images } : {}),
             ...(found.coverage?.complete === false ? { coverage: found.coverage } : {}),
-            ...(accountUsage ? { wholeOpenRouterKey: { today: remoteDollars(key?.usage_daily), thisWeek: remoteDollars(key?.usage_weekly), thisMonth: remoteDollars(key?.usage_monthly),
+            ...(accountUsage && defaultProvider === "openrouter" ? { wholeOpenRouterKey: { today: remoteDollars(key?.usage_daily), thisWeek: remoteDollars(key?.usage_weekly), thisMonth: remoteDollars(key?.usage_monthly),
               allTime: remoteDollars(key?.usage), note: "Everything billed to the key you run on, including anything else that uses it. Days and weeks here are in UTC." } } : {}),
-            unit: "OpenRouter credits, where one credit is one US dollar. MCP Scraper credits are separate and not included." };
+            ...(defaultProvider === "venice" ? { veniceBalance: { usd: remoteDollars(key?.usd), diem: key?.diem ?? "unavailable" } } : {}),
+            ...(defaultProvider !== "openrouter" && !accountUsage ? { note: "Spending is not available for this provider." } : {}),
+            unit: defaultProvider === "openrouter" ? "OpenRouter credits, where one credit is one US dollar. MCP Scraper credits are separate and not included."
+              : "Recorded model usage in US dollars. MCP Scraper credits are separate and not included." };
         } });
     }
     if (hasInventory() && (!runRequest || ["upkeep", "goal"].includes(runRequest.category))) {

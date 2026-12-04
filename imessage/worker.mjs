@@ -1,3 +1,4 @@
+import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
 import { recentTalk } from "../jev.mjs";
 import { maxSettledOwnerRows, nextOccurrence } from "../schedules.mjs";
@@ -67,13 +68,10 @@ export function progressLine(names) {
   return seen.length ? `Checking ${seen.join(" and ")}.` : null;
 }
 
-function failureText({ timedOut, status, reason, done }) {
+function failureText({ timedOut, status, reason, done, providerId, detail }) {
   const after = done ? ` after checking ${done}` : "";
   if (timedOut) return `I ran out of time on that${after}. I stopped there, so tell me if you want me to keep going.`;
-  if (status === 402) return "I can’t reach my model because the account is out of credit.";
-  if (status === 429) return "My model is rate-limiting me right now, so I couldn’t answer that one.";
-  if (status >= 500) return "My model isn’t responding right now, so I couldn’t answer that one.";
-  if (status) return "My model rejected that request, so I couldn’t answer it.";
+  if (status) return explainProviderFailure({ providerId: providerId ?? "openrouter", status, detail });
   if (reason === "steps") return `I ran out of steps${after} before I could finish. Ask me to continue and I’ll pick it up.`;
   if (reason === "length") return `I ran out of room before I could finish that${after}. Ask me again, or for one piece of it at a time.`;
   if (reason === "reply") return `My model sent back something I couldn’t use${after}. Ask me again.`;
@@ -458,7 +456,7 @@ ${link}`);
         const checked = progressLine(steps)?.slice(9, -1);
         log(timedOut ? "Assistant reply timed out." : status ? `Assistant model returned HTTP ${status}.`
           : `Assistant turn did not finish (${error?.reason ?? error?.name ?? "error"}).`);
-        const fixed = failureText({ timedOut, status, reason: error?.reason, done: checked });
+        const fixed = failureText({ timedOut, status, reason: error?.reason, done: checked, providerId: error?.providerId, detail: error?.detail });
         answer = status ? fixed : await speak(workerState, { asked: text, facts: [
           `Your reply to this text failed: ${timedOut ? "it ran out of time" : error?.reason === "steps" ? "it ran out of steps" : error?.reason === "length" ? "the answer ran past what you can write in one go" : "something broke on your side"}.`,
           checked ? `Before that you had checked ${checked}.` : "You had not checked anything yet.",

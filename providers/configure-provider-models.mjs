@@ -1,11 +1,9 @@
-import { createModelCatalog, modelPattern } from "../model-choice.mjs";
+import { createModelCatalog, validModelId } from "../model-choice.mjs";
 import { createCompletionClient } from "./create-completion-client.mjs";
 import { createCompletionRouter } from "./create-completion-router.mjs";
 import { parseModelReference } from "./parse-model-reference.mjs";
-import { provider, providerDescriptors } from "./provider-descriptors.mjs";
+import { providerDescriptors } from "./provider-descriptors.mjs";
 import { readProviderSetting } from "./read-provider-setting.mjs";
-
-const nativeModel = /^[a-z0-9][A-Za-z0-9._-]{0,140}$/;
 
 export function readModelConfiguration(env, { required }) {
   const setting = readProviderSetting(env);
@@ -14,8 +12,8 @@ export function readModelConfiguration(env, { required }) {
   const selected = specified ? parseModelReference(specified, setting) : { provider: setting };
   const descriptor = providerDescriptors[selected.provider];
   const model = selected.model ?? descriptor.defaultModel;
-  if (required && !(descriptor.id === provider.openrouter ? modelPattern : nativeModel).test(model)) {
-    return { error: descriptor.id === provider.openrouter ? "EA_MODEL must be an OpenRouter model name such as provider/model."
+  if (required && !validModelId(descriptor.id, model)) {
+    return { error: descriptor.id === "openrouter" ? "EA_MODEL must be an OpenRouter model name such as provider/model."
       : `EA_MODEL must be a ${descriptor.label} model name.` };
   }
   const keys = Object.fromEntries(Object.values(providerDescriptors).map(({ id, keyNames }) =>

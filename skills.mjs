@@ -3,16 +3,16 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
-import { modelPattern } from "./model-choice.mjs";
+import { modelReferencePattern } from "./model-choice.mjs";
 
 const bundled = fileURLToPath(new URL("./skills", import.meta.url));
 const id = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const frontmatter = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
 const pathPattern = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:md|html|ts|js|mjs|css|json|sh|py)$/;
 const toolName = /^[a-z][a-z0-9_]{1,63}$/;
-const namedModel = value => (typeof value === "string" && modelPattern.test(value) ? { model: value } : {});
-const modelField = z.string().regex(modelPattern).optional()
-  .describe("Only when Alex wants this kind of work done by a particular model. Its OpenRouter name, such as provider/model. Left out, the skill uses your usual model.");
+const namedModel = value => (typeof value === "string" && modelReferencePattern.test(value) ? { model: value } : {});
+const modelField = z.string().regex(modelReferencePattern).optional()
+  .describe("Only when Alex wants this kind of work done by a particular model. Use provider:model to select a provider, or a bare model name to use the usual provider. Left out, the skill uses your usual model.");
 const pageSize = 5000;
 const mostOwn = 40;
 const mostDrafts = 3;

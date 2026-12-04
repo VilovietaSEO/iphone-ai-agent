@@ -219,11 +219,12 @@ test("a skill can name the model that does its work: the catalog carries it, ski
     };
     await written("page-design", "anthropic/claude-design-1");
     await written("plain-design");
+    await written("venice-design", "venice:glm-5-3-flash-uncensored");
     await written("loud-design", "\"Not A Model\"");
     await written("list-design", "[anthropic/claude-design-1]");
     await written("long-design", `anthropic/${"m".repeat(90)}`);
     const found = Object.fromEntries((await skillCatalog()).filter(skill => skill.own).map(skill => [skill.name, skill.model]));
-    assert.deepEqual(found, { "list-design": undefined, "long-design": undefined, "loud-design": undefined, "page-design": "anthropic/claude-design-1", "plain-design": undefined },
+    assert.deepEqual(found, { "list-design": undefined, "long-design": undefined, "loud-design": undefined, "page-design": "anthropic/claude-design-1", "plain-design": undefined, "venice-design": "venice:glm-5-3-flash-uncensored" },
       "a model in the front matter is listed, and anything that is not a model name is ignored while the skill still loads");
     assert.equal(Object.hasOwn((await skillCatalog()).find(skill => skill.name === "plain-design"), "model"), false);
     assert.ok((await skillCatalog()).filter(skill => !skill.own).every(skill => skill.model === undefined), "no built-in skill names a model, so each runs on the usual one");
@@ -241,7 +242,8 @@ test("a skill can name the model that does its work: the catalog carries it, ski
     const draft = { name: "brand-design", description, instructions: `# Brand design\n\n## Purpose\n\n${steps}`, model: "anthropic/claude-design-1",
       why: "He asked for brand boards three times this month and each time wanted a stronger model on it." };
     assert.ok(skillDraftSchema.safeParse(draft).success);
-    assert.ok(skillDraftSchema.safeParse({ ...draft, model: "claude" }).error);
+    assert.ok(skillDraftSchema.safeParse({ ...draft, model: "simple-model" }).success);
+    assert.ok(skillDraftSchema.safeParse({ ...draft, model: "not a model" }).error);
     const drafted = await draftSkill(draft);
     assert.match(drafted.markdown, /\*\*Why I am suggesting it:\*\* He asked[^\n]+\n\n\*\*Model it would use:\*\* anthropic\/claude-design-1\n\n---\n/);
     assert.doesNotMatch((await draftSkill({ ...draft, name: "other-design", model: undefined })).markdown, /Model it would use/);

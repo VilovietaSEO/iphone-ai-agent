@@ -1,3 +1,4 @@
+import { createAccountUsageReader } from "./create-account-usage-reader.mjs";
 import { createCompletionRouter } from "./create-completion-router.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -233,4 +234,15 @@ test("a forced tool choice is sent to Venice and its fallback cache count is kep
     } });
   const result = await complete([], [toolChoice], { toolChoice });
   assert.deepEqual(readProviderUsage("venice", result.usage), { promptTokens: 1_833, completionTokens: 0, cachedTokens: 1_792, cost: 0.01 });
+});
+
+test("Venice account usage reads inference-key balances, and xfield has no account reader", async () => {
+  const request = async (url, options) => {
+    assert.equal(url, "https://api.venice.ai/api/v1/api_keys/rate_limits");
+    assert.equal(options.headers.authorization, "Bearer fixture");
+    return Response.json({ data: { balances: { USD: 0, DIEM: 5 } } });
+  };
+  const readBalance = createAccountUsageReader({ providerId: "venice", key: "fixture", request });
+  assert.deepEqual(await readBalance(), { usd: 0, diem: 5 });
+  assert.equal(createAccountUsageReader({ providerId: "xfield", key: "fixture", request }), undefined);
 });

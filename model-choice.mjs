@@ -3,6 +3,10 @@ import { normalizeModelEntry } from "./providers/normalize-model-entry.mjs";
 import { provider, providerDescriptors } from "./providers/provider-descriptors.mjs";
 
 export const modelPattern = /^[a-z0-9][A-Za-z0-9._-]{0,60}\/[a-z0-9][A-Za-z0-9._:-]{0,80}$/;
+const nativeModelPattern = /^[a-z0-9][A-Za-z0-9._-]{0,140}$/;
+export const modelReferencePattern = new RegExp(`^(?:(?:openrouter:)?${modelPattern.source.slice(1, -1)}|(?:(?:venice|xfield):)?${nativeModelPattern.source.slice(1, -1)})$`);
+export const validModelId = (providerId, model) => (providerId === provider.openrouter ? modelPattern : nativeModelPattern).test(model);
+export const modelReference = ({ provider, model }) => `${provider}:${model}`;
 export const smallContext = 200_000;
 
 const own = (record, name) => (record && typeof name === "string" && Object.hasOwn(record, name) ? record[name] : undefined);
@@ -55,7 +59,9 @@ export function createModelCatalog({ providerId, key, request = fetch, now = Dat
 }
 
 export const sharedModelCatalog = Object.freeze({ openrouter: createModelCatalog({ providerId: provider.openrouter }) });
-export const callsTools = entry => Array.isArray(entry?.supported_parameters) && entry.supported_parameters.includes("tools");
+export const callsTools = (entry, providerId = provider.openrouter) => Array.isArray(entry?.supported_parameters)
+  ? entry.supported_parameters.includes("tools")
+  : providerId === provider.xfield;
 
 const perMillion = price => {
   const each = Number(price);
@@ -69,9 +75,9 @@ export const describeModel = entry => ({
   readsImages: Array.isArray(entry.architecture?.input_modalities) && entry.architecture.input_modalities.includes("image"),
 });
 
-export function matchModels(models, query, limit = 6) {
+export function matchModels(models, query, limit = 6, providerId = provider.openrouter) {
   const words = [...new Set(query.toLowerCase().split(/[^a-z0-9.]+/).filter(word => word.length > 1))];
-  return models.filter(entry => callsTools(entry) && modelPattern.test(entry.id))
+  return models.filter(entry => callsTools(entry, providerId) && validModelId(providerId, entry.id))
     .map(entry => {
       const text = `${entry.id} ${typeof entry.name === "string" ? entry.name : ""}`.toLowerCase();
       return { entry, hits: words.filter(word => text.includes(word)).length };

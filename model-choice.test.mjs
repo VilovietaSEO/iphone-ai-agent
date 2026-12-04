@@ -82,14 +82,14 @@ const openRouterList = () => [
 
 async function ownerSession({ text = "Use the big Claude model for page design.", judge = trusting, state = fresh(), ready = [design, "anthropic/claude-big", "anthropic/claude-small"],
   catalog = [{ name: "page-design", description, model: design }, { name: "plain-design", description }, { name: "market-research", description }],
-  modelCatalog = async () => openRouterList(), lookupModel, task, inUse = [] } = {}) {
+  modelCatalog = async () => openRouterList(), defaultProvider, modelCatalogs, lookupModel, task, inUse = [] } = {}) {
   const tested = [];
   const complete = async (messages, tools, options) => {
-    tested.push({ messages, tools: tools.map(item => item.function.name), model: options?.model });
+    tested.push({ messages, tools: tools.map(item => item.function.name), model: options?.model, provider: options?.provider });
     return ready.includes(options?.model) ? call("ready", {}) : { content: "I cannot do that." };
   };
   const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, playbooks: {}, now: () => morning, judge, complete, usualModel: usual,
-    skills: async () => catalog, modelCatalog, ...(lookupModel ? { lookupModel } : {}) });
+    skills: async () => catalog, modelCatalog, defaultProvider, modelCatalogs, ...(lookupModel ? { lookupModel } : {}) });
   await autonomy.start();
   const session = autonomy.session({ state, text, task, supported: new Set(), skills: () => inUse });
   const run = (name, args = {}) => {
@@ -278,13 +278,13 @@ test("the models tool finds models by Alex's words, ranks the closest first, and
   assert.deepEqual((await run("models", { query: "claude" })).models.map(item => item.id), ["anthropic/claude-big", "anthropic/claude-small"], "equal matches are listed newest first");
   assert.deepEqual((await run("models", { query: "Anthropic small" })).models.map(item => item.id), ["anthropic/claude-small", "anthropic/claude-big"], "more of his words matched ranks higher than newer");
   const flash = await run("models", { query: "gemini flash" });
-  assert.deepEqual(flash, { models: [{ id: "google/gemini-flash", name: "Google: Gemini Flash", contextLength: 1_000_000, promptPerMillion: 3, completionPerMillion: 15, readsImages: false }] },
+  assert.deepEqual(flash, { provider: "openrouter", models: [{ id: "google/gemini-flash", name: "Google: Gemini Flash", contextLength: 1_000_000, promptPerMillion: 3, completionPerMillion: 15, readsImages: false }] },
     "a model that cannot call tools, and a name this assistant cannot be given, are left out");
   assert.deepEqual((await run("models", { query: "claude small" })).models[0],
     { id: "anthropic/claude-small", name: "Anthropic: Claude Small", contextLength: 150_000, promptPerMillion: 0.1, completionPerMillion: 0.5, readsImages: true });
   assert.deepEqual((await run("models", { query: "claude", limit: 1 })).models.map(item => item.id), ["anthropic/claude-big"]);
   assert.deepEqual((await run("models", { query: "auto router" })).models[0].promptPerMillion, null, "a price OpenRouter does not state is not invented");
-  assert.deepEqual(await run("models", { query: "mistral" }), { models: [] });
+  assert.deepEqual(await run("models", { query: "mistral" }), { provider: "openrouter", models: [] });
   assert.equal(matchModels(openRouterList(), "anthropic google auto", 12).length, 4);
   const tool = session.tools.find(item => item.name === "models");
   for (const bad of [{ query: "c" }, { query: "c".repeat(81) }, { limit: 13 }, { limit: 0 }, { maker: "anthropic" }]) assert.equal(tool.schema.safeParse(bad).success, false, JSON.stringify(bad));
@@ -295,13 +295,13 @@ test("the models tool finds models by Alex's words, ranks the closest first, and
 
 test("the models tool with no words says which model is in use now and which model each skill uses, in every kind of run", async () => {
   const state = { ...fresh(), autonomy: { settings: { models: { skills: { "plain-design": "anthropic/claude-big" } } } } };
-  const choices = [{ skill: "page-design", model: design, from: "the skill's own file" }, { skill: "plain-design", model: "anthropic/claude-big", from: "Alex's choice" }];
+  const choices = [{ skill: "page-design", model: "openrouter:" + design, from: "the skill's own file" }, { skill: "plain-design", model: "openrouter:anthropic/claude-big", from: "Alex's choice" }];
   const idle = await ownerSession({ state, modelCatalog: async () => { throw new Error("offline"); } });
-  assert.deepEqual(await idle.run("models"), { onNow: usual, usualModel: usual, skills: choices }, "the current choices need no model list");
+  assert.deepEqual(await idle.run("models"), { provider: "openrouter", onNow: "openrouter:" + usual, usualModel: "openrouter:" + usual, skills: choices, models: [], note: "The model list could not be read just now." }, "the current choices need no model list");
   const working = await ownerSession({ state, inUse: ["page-design", "plain-design"] });
-  assert.equal((await working.run("models")).onNow, "anthropic/claude-big");
+  assert.equal((await working.run("models")).onNow, "openrouter:anthropic/claude-big");
   const goal = await ownerSession({ state, inUse: ["page-design"], task: { category: "goal", goal: { id: "11111111-2222-4333-8444-555555555555", title: "Bakery page", steps: 0 }, maxSteps: 3, workFile: { characters: 0 } } });
-  assert.equal((await goal.run("models")).onNow, design);
+  assert.equal((await goal.run("models")).onNow, "openrouter:" + design);
   assert.equal((await goal.run("models", { query: "claude" })).models.length, 2);
   assert.equal(goal.session.tools.some(item => item.name === "skill_model"), false, "only a conversation with Alex can change a skill's model");
 });
@@ -309,13 +309,13 @@ test("the models tool with no words says which model is in use now and which mod
 test("setting a skill's model saves Alex's choice after the model is found, can call tools and answers a test request, and it wins over the skill's file", async () => {
   const { run, state, tested, session } = await ownerSession();
   assert.match(session.tools.find(item => item.name === "skill_model").description, /^Read or change which model a skill uses, when Alex asks\./);
-  assert.deepEqual(await run("skill_model"), { usualModel: usual, skills: [{ skill: "page-design", model: design, from: "the skill's own file" }] });
+  assert.deepEqual(await run("skill_model"), { usualModel: "openrouter:" + usual, skills: [{ skill: "page-design", model: "openrouter:" + design, from: "the skill's own file" }] });
   assert.equal(tested.length, 0);
 
   const saved = await run("skill_model", { skill: "page-design", model: "anthropic/claude-big" });
-  assert.deepEqual(saved, { saved: true, skill: "page-design", model: "anthropic/claude-big", contextLength: 1_000_000, promptPerMillion: 3, completionPerMillion: 15,
-    usualModel: usual, skills: [{ skill: "page-design", model: "anthropic/claude-big", from: "Alex's choice" }] });
-  assert.deepEqual(state.autonomy.settings, { models: { skills: { "page-design": "anthropic/claude-big" } } });
+  assert.deepEqual(saved, { saved: true, skill: "page-design", model: "openrouter:anthropic/claude-big", contextLength: 1_000_000, promptPerMillion: 3, completionPerMillion: 15,
+    usualModel: "openrouter:" + usual, skills: [{ skill: "page-design", model: "openrouter:anthropic/claude-big", from: "Alex's choice" }] });
+  assert.deepEqual(state.autonomy.settings, { models: { skills: { "page-design": "openrouter:anthropic/claude-big" } } });
   assert.deepEqual(chooseModel(settingsOf(state), { activeSkills: ["page-design"], catalog: [{ name: "page-design", model: design }] }), { provider: "openrouter", model: "anthropic/claude-big" });
   assert.deepEqual(tested.map(item => [item.model, item.tools, item.messages.map(message => message.role), item.messages[1].content]),
     [["anthropic/claude-big", ["ready"], ["system", "user"], "Call the tool named ready."]], "the model is tried once for real, with this assistant's own key, before it is saved");
@@ -324,7 +324,7 @@ test("setting a skill's model saves Alex's choice after the model is found, can 
   assert.deepEqual([small.contextLength, small.promptPerMillion, small.completionPerMillion], [150_000, 0.1, 0.5]);
   assert.equal(small.note, "Long conversations will not fit in this model; when that happens that step uses your usual model.");
   assert.equal(saved.note, undefined, "a model with room for a long conversation gets no warning");
-  assert.deepEqual(state.autonomy.settings.models.skills, { "page-design": "anthropic/claude-big", "market-research": "anthropic/claude-small" });
+  assert.deepEqual(state.autonomy.settings.models.skills, { "page-design": "openrouter:anthropic/claude-big", "market-research": "openrouter:anthropic/claude-small" });
   assert.ok(settingsSchema.safeParse(state.autonomy.settings).success);
 });
 
@@ -347,12 +347,12 @@ test("a skill's model is not saved when OpenRouter does not list it, it cannot c
   const looked = [];
   const injected = await ownerSession({ lookupModel: async id => { looked.push(id); return id === "lab/new-model" ? { id, supported_parameters: ["tools"] } : null; }, ready: ["lab/new-model"],
     modelCatalog: async () => { throw new Error("the injected lookup is the only source asked"); } });
-  assert.deepEqual(await injected.run("skill_model", { skill: "page-design", model: "lab/new-model" }), { saved: true, skill: "page-design", model: "lab/new-model",
-    contextLength: null, promptPerMillion: null, completionPerMillion: null, usualModel: usual, skills: [{ skill: "page-design", model: "lab/new-model", from: "Alex's choice" }] });
+  assert.deepEqual(await injected.run("skill_model", { skill: "page-design", model: "lab/new-model" }), { saved: true, skill: "page-design", model: "openrouter:lab/new-model",
+    contextLength: null, promptPerMillion: null, completionPerMillion: null, usualModel: "openrouter:" + usual, skills: [{ skill: "page-design", model: "openrouter:lab/new-model", from: "Alex's choice" }] });
   assert.deepEqual(looked, ["lab/new-model"]);
 
   const tool = injected.session.tools.find(item => item.name === "skill_model");
-  for (const bad of [{ skill: "page-design" }, { model: "anthropic/claude-big" }, { model: null }, { skill: "page-design", model: "claude" }, { skill: "Page Design", model: null },
+  for (const bad of [{ skill: "page-design" }, { model: "anthropic/claude-big" }, { model: null }, { skill: "page-design", model: "claude text" }, { skill: "Page Design", model: null },
     { skill: "page-design", model: "anthropic/claude-big", run: "goal" }]) assert.equal(tool.schema.safeParse(bad).success, false, JSON.stringify(bad));
 });
 
@@ -360,12 +360,12 @@ test("null removes Alex's choice for a skill and puts it back on the model its o
   const state = { ...fresh(), autonomy: { settings: { dailyTexts: 2, models: { skills: { "page-design": "anthropic/claude-big", "plain-design": "anthropic/claude-small" } } } } };
   const { run, tested } = await ownerSession({ state, text: "Put page design back on its own model." });
   const back = await run("skill_model", { skill: "page-design", model: null });
-  assert.deepEqual(back, { saved: true, skill: "page-design", usualModel: usual,
-    skills: [{ skill: "page-design", model: design, from: "the skill's own file" }, { skill: "plain-design", model: "anthropic/claude-small", from: "Alex's choice" }] });
+  assert.deepEqual(back, { saved: true, skill: "page-design", usualModel: "openrouter:" + usual,
+    skills: [{ skill: "page-design", model: "openrouter:" + design, from: "the skill's own file" }, { skill: "plain-design", model: "openrouter:anthropic/claude-small", from: "Alex's choice" }] });
   assert.deepEqual(state.autonomy.settings, { dailyTexts: 2, models: { skills: { "plain-design": "anthropic/claude-small" } } });
   await run("skill_model", { skill: "plain-design", model: null });
   assert.deepEqual(state.autonomy.settings, { dailyTexts: 2 }, "the last choice removed leaves no empty entry behind, and his other settings are untouched");
-  assert.deepEqual((await run("skill_model")).skills, [{ skill: "page-design", model: design, from: "the skill's own file" }]);
+  assert.deepEqual((await run("skill_model")).skills, [{ skill: "page-design", model: "openrouter:" + design, from: "the skill's own file" }]);
   assert.equal(tested.length, 0, "removing a choice tests nothing");
 });
 
@@ -440,4 +440,41 @@ test("a provider without a catalog reports an empty list and a note without call
   const catalog = createModelCatalog({ providerId: "other", request: () => assert.fail("unexpected request") });
   assert.deepEqual(await catalog(), []);
   assert.match(catalog.note, /no model catalog/);
+});
+
+test("a skill model uses its named provider's catalog and completion", async () => {
+  const id = "glm-5-3-flash-uncensored";
+  const { run, state, tested } = await ownerSession({ ready: [id],
+    modelCatalogs: { openrouter: async () => openRouterList(), venice: async () => [listed(id, "GLM", 200)] } });
+  const chosen = await run("skill_model", { skill: "page-design", model: "venice:" + id });
+  assert.equal(chosen.model, "venice:" + id);
+  assert.equal(state.autonomy.settings.models.skills["page-design"], "venice:" + id);
+  assert.deepEqual(tested.map(({ provider, model }) => [provider, model]), [["venice", id]]);
+  assert.deepEqual(await run("skill_model", { skill: "page-design", model: "venice:missing" }), { error: "Venice has no model by that name." });
+  assert.equal(tested.length, 1);
+});
+
+test("a bare model keeps the active provider and the suggested models are listed first", async () => {
+  const deepseek = "deepseek-v4-1-flash-uncensored";
+  const glm = "glm-5-3-flash-uncensored";
+  const { run, tested } = await ownerSession({ defaultProvider: "venice", ready: [glm],
+    modelCatalog: async () => [listed("other-model", "Other", 999), listed(glm, "GLM", 100), listed(deepseek, "DeepSeek", 10)] });
+  const list = await run("models");
+  assert.equal(list.provider, "venice");
+  assert.deepEqual(list.models.map(item => item.id), [deepseek, glm, "other-model"]);
+  assert.deepEqual((await run("models", { query: "other model" })).models.map(item => item.id), ["other-model"]);
+  assert.equal((await run("skill_model", { skill: "page-design", model: glm })).model, "venice:" + glm);
+  assert.deepEqual(tested.map(({ provider, model }) => [provider, model]), [["venice", glm]]);
+});
+
+test("new uncensored or abliterated xfield Qwen models go ahead of the saved short list", async () => {
+  const { run } = await ownerSession({
+    defaultProvider: "xfield",
+    modelCatalog: async () => [
+      { id: "generic-text-model" }, { id: "qwen-3.8-27b-uncensored" }, { id: "qwen-new-abliterated" },
+      { id: "known-no-tools", supported_parameters: [] },
+    ],
+  });
+  const listed = await run("models");
+  assert.deepEqual(listed.models.map(item => item.id), ["qwen-new-abliterated", "qwen-3.8-27b-uncensored", "generic-text-model"]);
 });

@@ -230,3 +230,10 @@ test("the real programs on a Mac read a transcription out of a database shaped l
   assert.equal(sound.subarray(4, 8).toString("latin1"), "ftyp", "what is sent is an MPEG-4 sound file");
   assert.ok(sound.length > 2_000);
 });
+
+test("voice fallback names the missing OpenRouter key without sending an attachment", async () => {
+  const { run, calls } = programs({ rows: [[1, "com.apple.coreaudio-format", "", hex("/fixture/audio.caf"), "", 1]] });
+  const voice = createVoiceMessages({ run, wait: noWait, missingOpenRouterKey: true });
+  assert.match(await (await voice.find(voiceRow)).text(), /no OpenRouter key is configured/);
+  assert.ok(!calls.some(call => call.file === "/usr/bin/afconvert"));
+});
