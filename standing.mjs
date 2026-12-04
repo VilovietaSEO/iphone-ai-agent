@@ -87,7 +87,7 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
       return { content: result.note.content, revision: result.note.revision };
     }
     if (result?.error === "note not found") return null;
-    throw new Error("Standing note unavailable.");
+    throw new Error("Context packet unavailable.");
   }
 
   async function write(name, content, revision) {
@@ -99,7 +99,7 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
       const back = await read(name);
       if (back?.content === content) return back;
     }
-    const error = new Error("Standing note write unconfirmed.");
+    const error = new Error("Context packet write unconfirmed.");
     error.conflict = result?.conflict === true;
     throw error;
   }

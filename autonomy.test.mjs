@@ -4676,7 +4676,7 @@ test("replicated memory over the vault: the vault note matches the local note an
   assert.equal(existsSync(join(dataDir, "memory", "export", "context-packets.md")), true);
 });
 
-test("a vault outage never stops a standing note edit and the line is pushed after recovery", async t => {
+test("a vault outage never stops a context packet edit and the line is pushed after recovery", async t => {
   let outage = false;
   const { home, mcp, dataDir, chosen } = await replicatedHome(t, { down: () => outage });
   outage = true;

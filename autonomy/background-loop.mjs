@@ -568,7 +568,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       log(`Nightly consolidation: ${scheduleAdmissionFailure}`);
       return;
     }
-    log(`Nightly consolidation ${date}: standing context rebuilt.`);
+    log(`Nightly consolidation ${date}: context packets rebuilt.`);
   }
 
   function learnDue(state, at) {

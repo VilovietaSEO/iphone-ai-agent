@@ -202,7 +202,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
     catalog = skills ? await skills().catch(() => catalog) : [];
     builtAt = now();
     if (dataDir) await exportPacketsCopy(dataDir).catch(() => {});
-    if (problems.length) log(`Standing notes skipped as unusable: ${problems.join(", ")}.`);
+    if (problems.length) log(`Context packets skipped as unusable: ${problems.join(", ")}.`);
   }
 
   function counters(state, at) {
@@ -363,7 +363,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
   }
 
   function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
-    if (!packetTexts) throw new Error("Standing context is not built.");
+    if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
     const journal = task?.journal ?? [];
@@ -675,16 +675,16 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
           return { saved: true, skill, ...details, ...modelChoices(known) };
         } },
       { name: "standing_notes_restore", schema: z.strictObject({ to: z.enum(["last_night", "night_before"]) }),
-        description: "Put your standing notes back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
+        description: "Put your context packets back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
         run: async ({ to }) => (await mayGoAhead(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to) : { error: notAsked } },
       { name: "refresh_standing_context", schema: z.strictObject({}),
-        description: "Rebuild your standing context from the notes now, for example after Alex edited a note by hand.",
+        description: "Rebuild your context packets now, for example after Alex edited a note by hand.",
         run: async () => {
           await rebuild();
           return { rebuilt: true, skippedAsUnusable: problems };
         } }]),
       ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: packetEditSchema,
-        description: "Change one line of a standing note: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
+        description: "Change one line of a context packet: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
         run: async ({ evidence, ...op }) => {
           if (actor === "nightly") return missingPacketSkill(op.note) ?? await edit({ state, mutate, run, actor, op, proven: true });
           if (evidence !== undefined || actor !== "owner") {

@@ -65,7 +65,7 @@ export function runHeader(runRequest, state) {
   if (runRequest.category === "upkeep") {
     return [
       `${h1}Upkeep sweep`,
-      "This is a private upkeep sweep. Work through the upkeep checklist in your standing context.",
+      "This is a private upkeep sweep. Work through the upkeep checklist in your context packets.",
       [
         "Read what the checklist names. Start with the calendar for the next 48 hours, then his mail and his Slack since the last sweep, the way the executive-assistant skill describes reading them. Read what is new; do not reread the day.",
         "Fix what you are allowed to fix: fill in and correct CRM records, add CRM notes, log real activity, add CRM tasks, save durable facts to MEMORY with an evidence ID, and refresh the current picture with save_current_picture when something material changed.",
