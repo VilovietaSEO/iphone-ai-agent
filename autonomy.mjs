@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { writeFileAtomically } from "./memory/write-file-atomically.mjs";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
 import { goalReady, goalStatus, openGoals } from "./autonomy/goals/goal.mjs";
@@ -163,10 +166,10 @@ export function sweepSlot(at, zone, settings) {
   return at - (local % (60 * minute)) - (at % 1000);
 }
 
-export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
   usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog,
   lookupModel = async id => (await modelCatalog()).find(entry => entry?.id === id) ?? null }) {
-  const packetStore = createPacketStore(mcp, { vault });
+  const packetStore = createPacketStore(memoryPort ?? mcp, { vault });
   let packetTexts;
   let builtAt;
   let catalog = [];
@@ -180,6 +183,12 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
 
   const packetsText = checkpoint => renderPackets({ packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint });
 
+  async function exportPacketsCopy(root) {
+    const dir = join(root, "memory", "export");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFileAtomically(join(dir, "context-packets.md"), packetsText());
+  }
+
   async function rebuild() {
     const loaded = await packetStore.loadAll(seeds);
     problems = [];
@@ -192,6 +201,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     packetTexts = loaded;
     catalog = skills ? await skills().catch(() => catalog) : [];
     builtAt = now();
+    if (dataDir) await exportPacketsCopy(dataDir).catch(() => {});
     if (problems.length) log(`Standing notes skipped as unusable: ${problems.join(", ")}.`);
   }
 
@@ -909,7 +919,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
 
   function attach(options) {
     return attachBackgroundLoop(options, {
-      now, zone, log, mcp, judge, vault, complete,
+      now, zone, log, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,

@@ -21,7 +21,7 @@ import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
-  now, zone, log, mcp, judge, vault, complete,
+  now, zone, log, mcp, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
@@ -213,7 +213,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   }
 
   async function mirror(at) {
-    if (!vault || at - listNote.at < 2 * minute) return;
+    if ((!vault && memoryPort === mcp) || at - listNote.at < 2 * minute) return;
     const a = cached.autonomy ?? {};
     const parts = { replies: (a.replies ?? []).filter(item => !item.doneAt || item.doneAt >= at - 7 * day), todos: openTodos(cached),
       goals: (a.goals ?? []).filter(goal => goal.status === goalStatus.active || goal.status === goalStatus.blocked).map(({ title, status }) => ({ title, status })),
@@ -223,11 +223,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     if (print === listNote.print) return;
     listNote.at = at;
     const content = taskListNote({ ...parts, now: at, zone });
-    const put = revision => mcp.call("memory_put", { vault, path: taskListPath, content,
+    const put = revision => memoryPort.call("memory_put", { vault, path: taskListPath, content,
       ...(revision ? { baseRevision: revision } : { title: "Alex's task list", props: { embed: false } }) }).catch(() => null);
     let result = await put(listNote.revision);
     if (!result?.ok) {
-      const existing = await mcp.call("memory_get", { vault, path: taskListPath }).catch(() => null);
+      const existing = await memoryPort.call("memory_get", { vault, path: taskListPath }).catch(() => null);
       if (existing?.note?.revision) result = await put(existing.note.revision);
     }
     if (result?.ok) Object.assign(listNote, { print, revision: result.note?.revision });

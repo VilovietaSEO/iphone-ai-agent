@@ -631,4 +631,5 @@ Each of these appears the first time the assistant needs it, so a new install ha
 | `computers/<computer-name>.key.pub` | The public half of that key: the one line the other computer keeps. |
 | `computers/connect-<computer-name>.command` | The setup file made for one computer, which you run once on that computer. It holds the public half of the key and no secret. For a Linux computer the name ends in .sh. |
 | `computers/known_hosts` | The identity each connected computer showed the first time, so a different computer at the same address is refused. |
+| `memory/export/context-packets.md` | A readable copy of the context packets, rewritten each time they are loaded. Read it, but change them by asking the assistant: this copy is never read back. |
 | `agent-runs.json` | The Codex and Claude Code runs it started: where, at which level, how each ended and the session to continue. The agents' own messages stay on the computer they ran on. |
