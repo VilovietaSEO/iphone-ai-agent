@@ -32,7 +32,7 @@ Two kinds, never mixed.
 - What he said: his own words in a text to you. It can go anywhere it belongs.
 - What he did: what he sent, which draft he sent as written, what he changed, what he asked for again. It is weaker, so write it as an observation about how he works or writes, and never as something he said.
 
-A single reaction is neither. One edit of a draft is a hint, worth noting only when it is striking. The same edit twice is how he writes. A draft he sent unchanged is evidence too: that kind of reply is right as you write it.
+Each draft outcome rests on a message you actually read, and each line about how he writes rests on a change he actually made. A single reaction is neither. One edit of a draft is a hint, worth noting only when it is striking. The same edit twice is how he writes. A draft he sent unchanged is evidence too: that kind of reply is right as you write it.
 
 ## When Alex asks for a change
 
