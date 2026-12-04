@@ -16,7 +16,7 @@ The packets message is sent with the role `system`, as a second system message. 
 
 Packets change in two ways only: when the owner asks, and when the assistant reviews conversations on its own (the idle learning pass, the nightly run and the sweep). Each packet has its own update skill, `packet-<name>`, holding its purpose, what belongs and does not, the evidence rules and both procedures. A nightly edit to a packet is refused until that packet's skill is loaded.
 
-The evidence rule stays in code. Every automatic change needs a `quote` that appears verbatim in the owner's own words, and the code rejects it otherwise. The allowed sections, the edit limits and the editors table are enforced by code. Skills guide the work; they do not grant permission.
+The evidence rule stays in code. Every change the idle learning pass makes needs a `quote` that appears verbatim in the owner's own words, and the code rejects it otherwise. The nightly and upkeep edits are limited by the editors table, the per-run and per-day limits and the packet-skill gate, which refuses an edit until that packet's skill is loaded. The allowed sections, the edit limits and the editors table are enforced by code. Skills guide the work; they do not grant permission.
 
 Skill text reaches the model only as a tool result appended after the cached prefix, whether the model asked for it or the runtime started it. It is never in the system text, the packets message or the newest user message.
 

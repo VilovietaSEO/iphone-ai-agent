@@ -599,7 +599,7 @@ test("self-made schedules are capped, expire, and cannot touch Alex's schedules"
   state.tasks.push({ id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Call Sam", instruction: "Call Sam", category: "reminder",
     firstAt: "2026-12-01T09:00:00-07:00", frequency: "once", enabled: true, nextAt: morning + 60 * minute });
   const task = { category: "nightly", journal: [] };
-  const night = autonomy.session({ state, text: "Nightly", task, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task, supported: new Set(), skills: allPacketSkills });
   const make = index => run(night, "self_schedule_create", { title: "Watch " + index, instruction: "Check the Acme thread.",
     firstAt: "2026-12-01T10:00:00-07:00", frequency: "daily" });
   const first = make(0);
@@ -4629,6 +4629,19 @@ test("the upkeep run delivers the picture skill as a tool result", async () => {
   const request = skills => ({ category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", skills, effectJournal: [] });
   const reply = call("report_upkeep", { disposition: "quiet", summary: "Checked." }, "done");
   await assertSkillDelivery({ skill, withSkill: await firstRequestOf(request([skill]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("rebuilding the picture is refused until packet-picture is loaded and allowed after, in the nightly and the upkeep run", async () => {
+  const markdown = md("## Who's who", `- **Sam Lee** — COO, Acme — customer [crm:${person}]`, "", "## This week", "- Tue 10:00 Acme renewal call");
+  for (const category of ["nightly", "upkeep"]) {
+    const { autonomy, mcp } = await started({ judge: trusting });
+    const loaded = [];
+    const session = autonomy.session({ state: fresh(), text: category, task: { category, journal: [], effectJournal: [] }, supported: new Set(), skills: () => loaded });
+    assert.equal((await run(session, "save_current_picture", { markdown })).error, `Load the skill ${packetSkillName("picture")} with load_skill first, then make this change.`, category);
+    assert.equal(mcp.notes.has("executive-text/standing/picture"), false);
+    loaded.push(packetSkillName("picture"));
+    assert.equal((await run(session, "save_current_picture", { markdown })).saved, true, category);
+  }
 });
 
 test("a nightly edit to MEMORY is refused until packet-memory is loaded and allowed after", async () => {

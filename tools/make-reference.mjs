@@ -740,7 +740,7 @@ function packetsSection({ skills }) {
     return [spec.title, skill.what.replace(/^Keeps the .*? context packet: /, "").replace(/^./, letter => letter.toUpperCase()), listed(Object.keys(spec.editors).map(editor => packetEditors[editor])), code(skill.name)];
   });
   return [heading(2, "Context packets"),
-    `A context packet is one short text the assistant reads at the start of every request: ${packetNames.length} of them, each about one thing. You can ask the assistant to read or change any of them. It changes them itself only from what you said, and each change must quote your own words.`,
+    `A context packet is one short text the assistant reads at the start of every request: ${packetNames.length} of them, each about one thing. You can ask the assistant to read or change any of them. When it reviews conversations on its own, each change must quote your own words. Its nightly and upkeep edits are limited by which packets each may change, the limits per run and per day, and a rule that the packet's skill must be loaded first.`,
     "The second column is the first sentence of what the assistant reads about the packet, so “the owner” means you.",
     table(["Packet", "What it holds", "Who may change it", "Its skill"], rows),
     `Each packet has its own skill, ${code("packet-<name>")}, that holds what belongs in it and what does not.`,

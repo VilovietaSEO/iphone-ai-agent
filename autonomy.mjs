@@ -367,7 +367,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
     const journal = task?.journal ?? [];
-    const missingPacketSkill = note => actor === "nightly" && !inUse().includes(packetSkillName(note))
+    const missingPacketSkill = (note, gated = ["nightly"]) => gated.includes(actor) && !inUse().includes(packetSkillName(note))
       ? { error: `Load the skill ${packetSkillName(note)} with load_skill first, then make this change.` } : null;
     const mutate = (change, verifiedEffect = false) => {
       change(state);
@@ -771,6 +771,8 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
         { name: "save_current_picture", schema: picture,
           description: "Replace the current picture with a complete rebuilt version.",
           run: async ({ markdown }) => {
+            const missing = missingPacketSkill("picture", ["nightly", "upkeep"]);
+            if (missing) return missing;
             if (paused()) return { error: "Autonomy is paused." };
             const content = `# ${contextPacketSpecs.picture.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
             if (!/^##\s+Who's who\s*$/im.test(content)) return { error: "Keep the Who's who section." };

@@ -6,6 +6,7 @@ import { buildContextMessages, contextMessageRole } from "./build-context-messag
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { filterAvailablePlaybooks } from "./filter-available-playbooks.mjs";
 import { keepSupportedItems } from "./keep-supported-items.mjs";
+import { learnedItemsSchema } from "./learned-items-schema.mjs";
 import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
@@ -243,4 +244,13 @@ test("playbooks: cloud and the other playbooks with no requirement are always ke
 test("systemText tells the assistant to explain earlier work from the original exchange, once", () => {
   const sentence = "When you explain earlier work, use the original exchange, and do not present an inference as what happened.";
   assert.equal(systemText.split(sentence).length - 1, 1);
+});
+
+test("a learned quote needs at least twelve characters for an item and eight for a motion", () => {
+  const item = quote => ({ items: [{ action: "add", section: "Facts", line: "He likes Neon.", quote }] });
+  assert.equal(learnedItemsSchema.safeParse(item("a".repeat(11))).success, false);
+  assert.equal(learnedItemsSchema.safeParse(item("a".repeat(12))).success, true);
+  const motion = quote => ({ items: [], motions: [{ id: "6f1f0c1e-3c6e-4c53-8f27-0a3f1f0c1e3c", kind: "followed_up", quote }] });
+  assert.equal(learnedItemsSchema.safeParse(motion("a".repeat(7))).success, false);
+  assert.equal(learnedItemsSchema.safeParse(motion("a".repeat(8))).success, true);
 });
