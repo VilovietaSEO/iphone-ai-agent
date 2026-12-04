@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { writeCheckpoint } from "./checkpoint-authoring.mjs";
 import { describeExchange, exchangeId, exchangeSeq } from "./describe-exchange.mjs";
 import { findExchanges, searchWords } from "./find-exchanges.mjs";
 import { openExchanges, openLimits, openSize } from "./open-exchanges.mjs";
@@ -77,4 +78,16 @@ test("a window is held to its character budget, always includes the exchange ask
   assert.equal(one.exchanges[0].owner.length, openLimits.sideCharacters + 1);
   assert.match(openExchanges(talk, { id: "t99" }).error, /not in the conversation/);
   assert.match(openExchanges(talk, { id: "nonsense" }).error, /not in the conversation/);
+});
+
+test("the checkpoint prompt asks for absolute dates, quoted constraints and no tool inventory", async () => {
+  const systems = [];
+  const plan = { turns: [turn(1, "Quote Acme without tax.", "Noted.")], through: 1, prior: "" };
+  await assert.rejects(writeCheckpoint({ plan, complete: async messages => { systems.push(messages[0].content); return { content: "no tool" }; } }), /Checkpoint rejected/);
+  assert.ok(systems.length > 0);
+  for (const sentence of [
+    "Write every date as an absolute date, as the turns give it. Never write yesterday, last night or any other relative time, because this is read later than it is written.",
+    "State each constraint and correction in Alex's own words, quoted, so it keeps its strength.",
+    "Do not record which tools are loaded or available; that changes between turns.",
+  ]) assert.ok(systems[0].includes(sentence), sentence);
 });

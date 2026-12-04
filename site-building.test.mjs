@@ -62,7 +62,7 @@ async function household(t, { replies = [], withSites = true, withFiles = false 
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name) });
     return replies.shift();
   };
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks: {}, now: () => time.now, dataDir: join(base, "data"), judge });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir: join(base, "data"), judge });
   await autonomy.start();
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone, ...(withSites ? { sites } : {}),
     ...(withFiles ? { files: createFileTools({ home: join(base, "home"), protectedFolders: [join(base, "data")] }) } : {}) });

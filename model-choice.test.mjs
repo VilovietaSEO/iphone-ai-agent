@@ -59,7 +59,7 @@ async function household({ replies = [], judge = trusting } = {}) {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name), model: options?.model });
     return replies.shift();
   };
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks: {}, now: () => time.now, dataDir, judge, complete, usualModel: usual,
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir, judge, complete, usualModel: usual,
     skills: () => skillCatalog(), modelCatalog: async () => [] });
   await autonomy.start();
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone });
@@ -88,7 +88,7 @@ async function ownerSession({ text = "Use the big Claude model for page design."
     tested.push({ messages, tools: tools.map(item => item.function.name), model: options?.model });
     return ready.includes(options?.model) ? call("ready", {}) : { content: "I cannot do that." };
   };
-  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, blocks: {}, now: () => morning, judge, complete, usualModel: usual,
+  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, playbooks: {}, now: () => morning, judge, complete, usualModel: usual,
     skills: async () => catalog, modelCatalog, ...(lookupModel ? { lookupModel } : {}) });
   await autonomy.start();
   const session = autonomy.session({ state, text, task, supported: new Set(), skills: () => inUse });
@@ -188,8 +188,7 @@ test("switching to a skill's model and back keeps the whole conversation: the ne
     const [asked, askedAgain] = [first.messages.at(-1), second.messages[first.messages.length - 1]];
     assert.deepEqual([asked.role, askedAgain.role], ["user", "user"]);
     assert.ok(asked.content.includes("Plan a landing page for the bakery on Fifth."));
-    assert.equal(askedAgain.content, `${asked.content}\n\n## Runtime data\n{"activeSkills":["page-design"]}`,
-      "his text and its context are sent again whole; the runtime's own note of which skill is now active is the only addition, as on any turn that loads a skill");
+    assert.equal(askedAgain.content, asked.content, "his text and its context are sent again byte for byte");
     assert.equal(second.messages.length, first.messages.length + 2, "nothing is dropped and nothing but the tool call and its result is added");
     const [toolCall, toolResult] = second.messages.slice(-2);
     assert.deepEqual([toolCall.role, toolCall.tool_calls[0].id, toolCall.tool_calls[0].function.name], ["assistant", "load-1", "load_skill"]);

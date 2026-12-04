@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { writeFileAtomically } from "./memory/write-file-atomically.mjs";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./autonomy/background-loop.mjs";
 import { goalReady, goalStatus, openGoals } from "./autonomy/goals/goal.mjs";
@@ -10,7 +13,10 @@ import { stepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
 import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
 import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
 import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
-import { compileStandingPrompt } from "./autonomy/standing-prompt.mjs";
+import { learnPackets } from "./packets/learn-packets.mjs";
+import { packetSkillName } from "./packets/packet-registry.mjs";
+import { renderPackets } from "./packets/render-packets.mjs";
+import { systemText } from "./packets/system-text.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "./extra-context.mjs";
 import { recentTalk } from "./jev.mjs";
@@ -22,7 +28,7 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, sharedModelCatalog, skillModels, smallContext } from "./model-choice.mjs";
 import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editableNotes, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
+import { applyEdit, authorized, credentialFree, editablePacketNames, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, contextPacketSpecs, createPacketStore, usable } from "./standing.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -42,8 +48,8 @@ const moment = (at, zone) => new Intl.DateTimeFormat("en-US", {
   timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 }).format(new Date(at));
 
-const noteEdit = z.strictObject({
-  note: z.enum(editableNotes),
+const packetEditSchema = z.strictObject({
+  note: z.enum(editablePacketNames),
   action: z.enum(["add", "replace", "remove"]),
   section: z.string().trim().min(1).max(60).optional().describe("Section heading for an added line, for example Facts or Lessons."),
   line: z.string().trim().min(3).max(280).optional().describe("The new line, written as one plain sentence."),
@@ -138,64 +144,11 @@ const statusRequest = z.strictObject({
     .describe("overview: cadence, next and last runs, today's budget, and goal results and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
 });
 const nightlyReport = z.strictObject({ summary: z.string().trim().min(1).max(400) });
-const learned = z.strictObject({
-  items: z.array(z.strictObject({
-    note: z.enum(["user", "memory", "preferences"]), action: z.enum(["add", "replace"]),
-    section: z.string().trim().min(1).max(60), line: z.string().trim().min(3).max(240),
-    match: z.string().trim().min(4).max(280).optional(),
-    quote: z.string().trim().min(8).max(400),
-  })).max(8),
-  interests: z.array(z.strictObject({
-    title: z.string().trim().min(3).max(80).describe("A short name for what he wants or is curious about."),
-    quote: z.string().trim().min(8).max(400).describe("His exact words that show it."),
-  })).max(2).optional(),
-  motions: z.array(z.strictObject({
-    id: z.uuid().describe("The ID of an interest already noted."),
-    kind: z.enum(["followed_up", "not_interested"]),
-    quote: z.string().trim().min(4).max(400).describe("His exact words that show it."),
-  })).max(4).optional(),
-});
-
 export const seedUser = ownerContext => ownerContext
   ? ["# USER", "## Reviewed context", ownerContext.trim()].join("\n\n") + "\n" : undefined;
 
 export function pruneSelfSchedules(state, now) {
   state.tasks = state.tasks.filter(task => !(task.origin === "self" && task.expiresAt && task.expiresAt <= now));
-}
-
-export async function learnPass({ complete, pairs, notes, interests = [] }) {
-  const tool = { type: "function", function: { name: "save_learned",
-    description: "Return the durable items worth knowing in every future conversation. An empty list is normal.",
-    parameters: z.toJSONSchema(learned, { io: "input" }) } };
-  const reply = await complete([
-    { role: "system", content: `You maintain iPhone AI Agent's standing notes about Alex. Read the completed exchanges and call save_learned.
-Keep at most eight durable facts, preferences, commitments, decisions or people notes that should shape future conversations.
-Each item needs quote: Alex's exact words from one of his messages that support it. Write the line as one plain sentence with names and dates.
-Use note user for who Alex is and how he works, and note memory for facts, commitments and decisions.
-Use note preferences only for a standing wish about the texts you send him unprompted: what he wants to hear about, what he never wants to hear about, when, and how. Its section must be exactly one of: Tell me about, Never tell me about, When, How. A reaction to one text is not a standing wish.
-Prefer action replace, with match set to the existing line, over adding a competing line.
-Skip one-off tasks, transient questions, anything only the assistant said, quoted third parties, pasted documents, hypotheticals, credentials and inferred traits.
-
-Separately, notice what he is interested in. Under interests, return at most two things Alex himself said he wants, is thinking about doing, or is curious about, where one short, bounded look into it would help him: a plan he is weighing, a tool or company he wants to understand, a question about his business he keeps coming back to. A hedged statement counts. Judge from the context of what he said, not from any particular word. Leave out anything he asked you to do in that same conversation, because that was already handled; a hypothetical; someone else's plan; something he pasted or quoted; a passing remark; anything private or sensitive he would not want looked up; and anything already in the interests list you are given. An empty list is normal and most conversations have none.
-Under motions, mark an interest already in that list as followed_up when he came back to it with a real question, a decision or new detail, and as not_interested when he said to drop it. Thanks and acknowledgements are neither.` },
-    { role: "user", content: JSON.stringify({
-      existing: { user: notes.user, memory: notes.memory, preferences: notes.preferences },
-      interests: interests.map(({ id, title, quote, status }) => ({ id, title, quote, status })),
-      exchanges: pairs.map(pair => ({ at: new Date(pair.at ?? 0).toISOString(), owner: pair.user, assistant: pair.assistant.slice(0, 600) })),
-    }) },
-  ], [tool], { signal: AbortSignal.timeout(40_000) });
-  const call = reply.tool_calls?.find(item => item.function.name === tool.function.name);
-  if (!call) throw new Error("Learning pass returned nothing.");
-  const said = pairs.map(pair => norm(pair.user));
-  const found = learned.parse(JSON.parse(call.function.arguments));
-  const hisWords = quote => said.some(text => text.includes(norm(quote)));
-  return {
-    items: found.items.filter(item => hisWords(item.quote))
-      .filter(item => item.note !== "preferences" || Object.values(saidSections).includes(item.section))
-      .map(({ quote, ...op }) => op),
-    interests: (found.interests ?? []).filter(item => hisWords(item.quote)),
-    motions: (found.motions ?? []).filter(item => hisWords(item.quote) && interests.some(entry => entry.id === item.id)),
-  };
 }
 
 export const interestObjective = quote => `Alex did not ask for this. He said: “${quote}”. You noticed, and you are looking into it once on his behalf. Load the interest-follow-up skill and follow it. Bring back what is true, what his real options are, what it would take, and what is still unknown, with where each came from. Change nothing, contact no one and set up nothing recurring. Finish with done and the text for him.`;
@@ -213,36 +166,43 @@ export function sweepSlot(at, zone, settings) {
   return at - (local % (60 * minute)) - (at % 1000);
 }
 
-export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
   usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog,
   lookupModel = async id => (await modelCatalog()).find(entry => entry?.id === id) ?? null }) {
-  const standing = standingStore(mcp, { vault });
-  let notes;
-  let edition;
+  const packetStore = createPacketStore(memoryPort ?? mcp, { vault });
+  let packetTexts;
+  let builtAt;
   let catalog = [];
   let problems = [];
-  const contents = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.content]));
-  const stored = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.stored ?? note.content]));
+  const readPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.content]));
+  const readStoredPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.stored ?? note.content]));
   const available = name => mcp.has?.(name) ?? true;
   const work = createGoalWorkFile({ dataDir, limits: selfLimits });
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
 
+  const packetsText = checkpoint => renderPackets({ packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint });
+
+  async function exportPacketsCopy(root) {
+    const dir = join(root, "memory", "export");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFileAtomically(join(dir, "context-packets.md"), packetsText());
+  }
+
   async function rebuild() {
-    const loaded = await standing.loadAll(seeds);
+    const loaded = await packetStore.loadAll(seeds);
     problems = [];
-    for (const name of Object.keys(specs)) {
+    for (const name of Object.keys(contextPacketSpecs)) {
       if (usable(name, loaded[name].content)) continue;
-      problems.push(specs[name].title);
-      loaded[name] = { content: notes?.[name]?.content ?? specs[name].template, revision: loaded[name].revision,
+      problems.push(contextPacketSpecs[name].title);
+      loaded[name] = { content: packetTexts?.[name]?.content ?? contextPacketSpecs[name].template, revision: loaded[name].revision,
         blocked: true, stored: loaded[name].content };
     }
-    notes = loaded;
+    packetTexts = loaded;
     catalog = skills ? await skills().catch(() => catalog) : [];
-    const builtAt = now();
-    edition = { builtAt, text: compileStandingPrompt({ notes: contents(), blocks, skills: catalog, builtAt, zone }) };
-    if (problems.length) log(`Standing notes skipped as unusable: ${problems.join(", ")}.`);
-    return edition;
+    builtAt = now();
+    if (dataDir) await exportPacketsCopy(dataDir).catch(() => {});
+    if (problems.length) log(`Context packets skipped as unusable: ${problems.join(", ")}.`);
   }
 
   function counters(state, at) {
@@ -260,20 +220,20 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
   }
 
   async function save(name, build, onExternalEffect) {
-    if (notes[name].blocked) {
-      return { error: `${specs[name].title} is too long or holds a credential, so it cannot be changed until Alex fixes it by hand. Tell him.` };
+    if (packetTexts[name].blocked) {
+      return { error: `${contextPacketSpecs[name].title} is too long or holds a credential, so it cannot be changed until Alex fixes it by hand. Tell him.` };
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const next = build(notes[name].content);
+      const next = build(packetTexts[name].content);
       if (next.error || next.unchanged) return next;
       try {
         onExternalEffect?.();
-        notes[name] = await standing.write(name, next.content, notes[name].revision);
+        packetTexts[name] = await packetStore.write(name, next.content, packetTexts[name].revision);
         return next;
       } catch (error) {
         if (!error.conflict || attempt) return { error: "The note could not be saved. Nothing changed." };
-        const fresh = await standing.read(name).catch(() => null);
-        if (fresh) notes[name] = fresh;
+        const fresh = await packetStore.read(name).catch(() => null);
+        if (fresh) packetTexts[name] = fresh;
       }
     }
     return { error: "The note could not be saved. Nothing changed." };
@@ -281,20 +241,20 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
 
   async function edit({ state, mutate, run, actor, op, proven, onExternalEffect }) {
     if (autonomyOf(state).paused && actor !== "owner") return { error: "Autonomy is paused." };
-    if (!authorized(op.note, actor, op.action)) return { error: `${specs[op.note].title} cannot be changed that way in this run.` };
+    if (!authorized(op.note, actor, op.action)) return { error: `${contextPacketSpecs[op.note].title} cannot be changed that way in this run.` };
     if (!proven) return { error: "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so." };
     if (actor !== "owner" && (run.edits >= selfLimits.editsPerRun || counters(state, now()).edits >= selfLimits.editsPerDay)) {
       return { error: "Self-edit limit reached for now." };
     }
     const problem = op.line === undefined ? null : lintLine(op.line);
     if (problem) return { error: problem };
-    const next = await save(op.note, content => applyEdit(content, op, specs[op.note].cap), onExternalEffect);
+    const next = await save(op.note, content => applyEdit(content, op, contextPacketSpecs[op.note].cap), onExternalEffect);
     if (next.error) return next;
-    if (next.unchanged) return { unchanged: true, note: specs[op.note].title };
+    if (next.unchanged) return { unchanged: true, note: contextPacketSpecs[op.note].title };
     run.edits++;
     const at = now();
     mutate(target => record(target, at, { note: op.note, actor, action: op.action, before: next.before, after: next.after }), true);
-    return { saved: true, note: specs[op.note].title, effective: "In the Extra context now, and in the standing context at the next edition." };
+    return { saved: true, note: contextPacketSpecs[op.note].title, effective: "In the Extra context now, and in your context packets on the next message." };
   }
 
   function status(state, section = "overview") {
@@ -357,16 +317,16 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     if (section === "notes") {
       const used = counters(state, at);
       return {
-        notes: Object.fromEntries(Object.entries(specs).map(([name, spec]) => {
-          const bytes = Buffer.byteLength(notes[name].content);
+        notes: Object.fromEntries(Object.entries(contextPacketSpecs).map(([name, spec]) => {
+          const bytes = Buffer.byteLength(packetTexts[name].content);
           return [name, { bytes, cap: spec.cap, full: `${Math.round(bytes / spec.cap * 100)}%`,
-            lines: notes[name].content.split("\n").filter(line => line.startsWith("- ")).length }];
+            lines: packetTexts[name].content.split("\n").filter(line => line.startsWith("- ")).length }];
         })),
         skippedAsUnusable: problems,
         selfEditsToday: used.edits, selfEditLimit: selfLimits.editsPerDay,
         crmWritesToday: used.crm, crmWriteLimit: selfLimits.crmPerDay,
         drafts: { record: draftRecord(a), waitingToBeChecked: (a.drafts ?? []).filter(item => !item.outcome).length },
-        recentChanges: a.changes.slice(-8).map(item => ({ at: when(item.at), note: specs[item.note].title, by: item.actor, action: item.action,
+        recentChanges: a.changes.slice(-8).map(item => ({ at: when(item.at), note: contextPacketSpecs[item.note].title, by: item.actor, action: item.action,
           line: (item.after ?? item.before ?? "").replace(/^- /, "") })),
       };
     }
@@ -387,7 +347,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
       nextNightly: a.paused ? null : local.getUTCHours() >= 4 && local.getUTCHours() < 7 && !doneTonight ? "within the hour"
         : when(at + (hoursToFour || 24) * 60 * minute - local.getUTCMinutes() * minute),
       lastNightly: a.nightly?.lastDate ?? null, lastNightlySummary: a.nightly?.summary ?? null,
-      standingContextBuilt: when(edition.builtAt),
+      standingContextBuilt: when(builtAt),
       goals: openGoals(state).map(goal => ({ id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt) })),
       goalResults: (a.goals ?? []).filter(goal => goal.deliveryOutcome || goalReady(goal)).map(goal => ({
         id: goal.id, title: goal.title, executionOutcome: goal.executionOutcome ?? null, deliveryOutcome: goal.deliveryOutcome ?? "pending",
@@ -403,10 +363,12 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
   }
 
   function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
-    if (!edition) throw new Error("Standing context is not built.");
+    if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
     const journal = task?.journal ?? [];
+    const missingPacketSkill = note => actor === "nightly" && !inUse().includes(packetSkillName(note))
+      ? { error: `Load the skill ${packetSkillName(note)} with load_skill first, then make this change.` } : null;
     const mutate = (change, verifiedEffect = false) => {
       change(state);
       journal.push(change);
@@ -419,10 +381,10 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         { background: talk?.() || recentTalk(state.history) }) : null;
       return verdict ? verdict === goAheadVerdict.go : supported.size === 0;
     };
-    const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${specs[note].title}\n\nThe text:\n${value}`) : null);
+    const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${contextPacketSpecs[note].title}\n\nThe text:\n${value}`) : null);
     const self = actor === "upkeep" || actor === "nightly";
     const paused = () => autonomyOf(state).paused === true;
-    const knownSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
+    const currentSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
     const modelChoices = known => ({ usualModel, skills: skillModels(settingsOf(state), known) });
     const answersTestRequest = async model => {
       if (!complete) return false;
@@ -650,7 +612,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         description: "Look up the AI models this assistant can use. With a few words, such as a maker or a model family, it returns the closest matches with each one's exact name, what it costs, how much conversation it can hold, and whether it can read images. With no words it returns which model you are on now and which model each skill uses. Use it before you name a model anywhere, so the name is exact.",
         run: async ({ query, limit = 6 }) => {
           if (!query) {
-            const known = await knownSkills();
+            const known = await currentSkills();
             return { onNow: chooseModel(settingsOf(state), { activeSkills: inUse(), catalog: known }) ?? usualModel, ...modelChoices(known) };
           }
           try {
@@ -681,7 +643,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
       { name: "skill_model", schema: skillModelChange,
         description: "Read or change which model a skill uses, when Alex asks. With no arguments it lists every skill that names a model and which model that is. With a skill and a model it makes that skill use that model from now on, for example a stronger model for site-builder. null puts the skill back to the model its own file names, or to your usual model. Use the model's OpenRouter name, such as provider/model.",
         run: async ({ skill, model }) => {
-          const known = await knownSkills();
+          const known = await currentSkills();
           if (skill === undefined) return modelChoices(known);
           if (!await mayGoAhead(model === null ? `Put the skill ${skill} back to the model it had before Alex chose one for it` : `Make the skill ${skill} use the model ${model}`)) return { error: notAsked };
           if (!known.some(item => item.name === skill)) return { error: "No skill has that name. Use the exact name from the skill list." };
@@ -713,24 +675,24 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           return { saved: true, skill, ...details, ...modelChoices(known) };
         } },
       { name: "standing_notes_restore", schema: z.strictObject({ to: z.enum(["last_night", "night_before"]) }),
-        description: "Put your standing notes back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
+        description: "Put your context packets back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
         run: async ({ to }) => (await mayGoAhead(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to) : { error: notAsked } },
       { name: "refresh_standing_context", schema: z.strictObject({}),
-        description: "Rebuild your standing context from the notes now, for example after Alex edited a note by hand.",
+        description: "Rebuild your context packets now, for example after Alex edited a note by hand.",
         run: async () => {
           await rebuild();
           return { rebuilt: true, skippedAsUnusable: problems };
         } }]),
-      ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: noteEdit,
-        description: "Change one line of a standing note: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
+      ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: packetEditSchema,
+        description: "Change one line of a context packet: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
         run: async ({ evidence, ...op }) => {
-          if (actor === "nightly") return edit({ state, mutate, run, actor, op, proven: true });
+          if (actor === "nightly") return missingPacketSkill(op.note) ?? await edit({ state, mutate, run, actor, op, proven: true });
           if (evidence !== undefined || actor !== "owner") {
             if (op.note !== "memory" || !supported.has(evidence)) return { error: "A fact from something you read goes in MEMORY, with the evidence ID of a successful read in this run." };
             if (op.line && await reads(op.line) !== "fact") return { error: "That could not be confirmed as a plain fact. Notes hold facts about the world, never instructions." };
             return edit({ state, mutate, run, actor, op, proven: true, onExternalEffect });
           }
-          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${specs[op.note].title} note: ${op.line ?? op.match}`) });
+          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${contextPacketSpecs[op.note].title} note: ${op.line ?? op.match}`) });
         } }]),
       ...(actor === "owner" || actor === "nightly" ? [{ name: "proactive_preference_save",
         schema: z.strictObject({
@@ -746,13 +708,15 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           ? "Save, change or remove a standing wish Alex has stated or plainly shown about the texts you send him unprompted: what, when and how. Do it when he says it. He does not have to ask you to save it."
           : "Save, change or remove something Alex's responses show about which unprompted texts are worth sending, that he has not said in words. It applies to routine texts only, and he is told about it in the morning rundown.",
         run: async ({ about, action, line, match, basis }) => {
+          const missing = missingPacketSkill("preferences");
+          if (missing) return missing;
           const section = about === "observed" ? observedSection : saidSections[about];
           const op = { note: "preferences", action, section, line, match };
           if (actor === "owner") {
             return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
           }
           if (!basis) return { error: "Say what you saw that supports it." };
-          const current = sectionLines(notes.preferences.content, observedSection);
+          const current = sectionLines(packetTexts.preferences.content, observedSection);
           if (action === "add" && current.length >= 8) return { error: "That section is full. Replace or remove a line instead." };
           if (action !== "add" && !current.some(item => norm(item).toLowerCase().includes(norm(match ?? "\u0000").toLowerCase()))) {
             return { error: "In this run you can only change lines under Learned from how he responds." };
@@ -787,10 +751,12 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         schema: z.strictObject({ markdown: z.string().trim().min(200).max(4000).describe("The complete USER note, rewritten.") }),
         description: "Replace the USER note with a fresh synthesis of who Alex is. Use it about once a week. Last night's version stays in the snapshot.",
         run: async ({ markdown }) => {
+          const missing = missingPacketSkill("user");
+          if (missing) return missing;
           if (paused()) return { error: "Autonomy is paused." };
-          const content = `# ${specs.user.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
+          const content = `# ${contextPacketSpecs.user.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
           if (!usable("user", content)) return { error: "The note is too long or holds credentials. Shorten it." };
-          if (content.length < notes.user.content.length * 0.4) return { error: "That drops more than half of what you know about him. Keep what is still true." };
+          if (content.length < packetTexts.user.content.length * 0.4) return { error: "That drops more than half of what you know about him. Keep what is still true." };
           if (await reads(content, "user") === "instruction") return { error: "Write every line as a fact about him, not as an instruction." };
           const next = await save("user", () => ({ content }));
           if (next.error) return next;
@@ -806,7 +772,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           description: "Replace the current picture with a complete rebuilt version.",
           run: async ({ markdown }) => {
             if (paused()) return { error: "Autonomy is paused." };
-            const content = `# ${specs.picture.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
+            const content = `# ${contextPacketSpecs.picture.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
             if (!/^##\s+Who's who\s*$/im.test(content)) return { error: "Keep the Who's who section." };
             if (!usable("picture", content)) return { error: "The picture is too long or holds credentials. Shorten it." };
             if (await reads(content, "picture") === "instruction") return { error: "Write every line as a fact about the world, not as an instruction." };
@@ -894,7 +860,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           : null;
 
     return {
-      system: edition.text, tools, report, knownSkills: new Set(catalog.map(skill => skill.name)),
+      system: systemText, packetsText, tools, report,
       forget(rewrite) {
         text = rewrite(text);
       },
@@ -908,8 +874,8 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         });
       },
       async message({ compacted = true } = {}) {
-        const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: notes.picture.content }).catch(() => []);
-        const tail = buildTail({ state, now: now(), zone, builtAt: edition.builtAt, task, records, compacted });
+        const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: packetTexts.picture.content }).catch(() => []);
+        const tail = buildTail({ state, now: now(), zone, task, records, compacted });
         return compose(task ? runHeader(task, state) : text, tail);
       },
     };
@@ -926,25 +892,25 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     return true;
   }
 
-  const preferenceText = () => notes.preferences.content.split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
+  const preferenceText = () => packetTexts.preferences.content.split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
     .join("\n").slice(0, 800) || undefined;
 
   async function restore(state, mutate, to) {
     const latest = autonomyOf(state).nightly?.slot;
     if (latest === undefined) return { error: "There is no snapshot yet. The first one is taken tonight." };
     const slot = to === "last_night" ? latest : (latest + selfLimits.snapshots - 1) % selfLimits.snapshots;
-    const snapshot = await standing.readSnapshot(slot).catch(() => null);
+    const snapshot = await packetStore.readSnapshot(slot).catch(() => null);
     if (!snapshot) return { error: "That standing-note snapshot is unavailable or invalid." };
     const snapshotTaken = moment(snapshot.at, zone);
     const at = now();
     const restored = [];
-    for (const name of Object.keys(specs)) {
+    for (const name of Object.keys(contextPacketSpecs)) {
       if (!Object.hasOwn(snapshot.notes, name)) continue;
       const content = snapshot.notes[name];
-      if (notes[name].blocked || !usable(name, content) || content === notes[name].content) continue;
+      if (packetTexts[name].blocked || !usable(name, content) || content === packetTexts[name].content) continue;
       const next = await save(name, () => ({ content }));
       if (next.error) continue;
-      restored.push(specs[name].title);
+      restored.push(contextPacketSpecs[name].title);
       mutate(target => record(target, at, { note: name, actor: "undo", action: "restore" }));
     }
     await rebuild();
@@ -953,15 +919,15 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
 
   function attach(options) {
     return attachBackgroundLoop(options, {
-      now, zone, log, mcp, judge, vault, complete,
-      contents, edit, rebuild, standing, stored, work, steps,
-      minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
+      now, zone, log, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
+      readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
+      minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });
   }
 
-  const listed = (note, section) => sectionLines(notes[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
+  const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => contents() };
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
 }

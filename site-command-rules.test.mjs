@@ -232,6 +232,15 @@ test("a program the rules do not know is outward whatever its arguments, apart f
   assert.equal(classify("constructor", ["status"]), "outward");
 });
 
+test("neonctl and supabase are consequential for anything but asking for their help or version", () => {
+  assert.equal(classify("neonctl", ["projects", "delete", "x"]), "outward");
+  assert.equal(classify("supabase", ["db", "reset"]), "outward");
+  for (const program of ["neonctl", "supabase"]) {
+    assert.equal(classify(program, ["--version"]), "read");
+    assert.equal(classify(program, ["--help"]), "read");
+  }
+});
+
 test("the default programs, the name pattern, the providers and the sign-in table are what the site tools rely on", () => {
   assert.deepEqual(defaultPrograms, ["git", "gh", "vercel", "netlify"]);
   for (const name of ["git", "gh", "wrangler", "aws", "7z", "g++", "python3.12", "b2", "a".repeat(40)]) assert.match(name, programName);

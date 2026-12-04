@@ -159,8 +159,8 @@ test("refreshes context after a read and completes an explicitly combined remind
       assert.equal(messages.filter(item => item.content?.includes('"label":"AA runtime context data"')).length, 1);
       if (step++ === 0) return call("google_calendar_list_events", {}, "actual");
       assert.equal(messages.at(-2).role, "tool");
-      assert.equal(JSON.parse(messages.at(-1).content).timeZone, "America/Denver");
-      assert.match(messages[0].content, /Read relevant sources/);
+      assert.equal(JSON.parse(messages.at(-1).content.split("\n\n").at(-1)).timeZone, "America/Denver");
+      assert.match(messages[1].content, /Read relevant sources/);
       assert.ok(tools.some(tool => tool.function.name === "scheduled_task_create"));
       return call("scheduled_task_create", { title: "Project review", instruction: "Join the project review",
         category: "reminder", frequency: "once", firstAt: "2026-12-01T08:45:00-07:00" });

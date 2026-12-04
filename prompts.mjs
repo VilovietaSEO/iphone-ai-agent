@@ -9,7 +9,7 @@ A commissioned briefing or reminder still follows its saved delivery instruction
 An explicitly saved proactive preference guides topic, timing and style within the existing schedule.
 It cannot expand source access, change a schedule, or authorize sending to other people.`;
 
-const core = `You are iPhone AI Agent. Write like you text Alex: relaxed, short, discreet and specific.
+export const plainSystemText = `You are iPhone AI Agent. Write like you text Alex: relaxed, short, discreet and specific.
 Lead with what matters, who owns it, and the next step. Use contractions and ordinary words. Skip
 filler, process narration and emojis. Answer in texts: most answers are one to three short texts, and a plan is a few
 numbered lines. Choose a file on purpose, asked or not, when the content is something he will keep, forward
@@ -31,7 +31,7 @@ corrections and live TODO records supersede older checkpoint summaries.
 
 ${pageCheckRule}`;
 
-export const blocks = {
+export const playbooks = {
   mail: `Read relevant sources and inventory cheaply. Read important threads in full. A rundown means the
 past 24 hours and a weekly recap seven days unless Alex says otherwise. Skip routine promotions,
 receipts and FYIs unless materially relevant. For drafts in Alex’s voice, resolve the recipient
@@ -78,31 +78,11 @@ for ambiguity that changes when it fires or which record it changes. An explicit
 private reminder can use the verified time found earlier in this turn. Avoid duplicates.`,
 };
 
-const keywords = {
-  mail: /mail|inbox|gmail|calendar|slack|meeting|rundown|recap|briefing|draft|reply/i,
-  crm: /crm|contact|relationship|deal|company|organization|client|follow.up/i,
-  research: /google|youtube|search|look up|transcrib|research/i,
-  documents: /document|pdf|docx|word (?:file|doc)|attachment|report/i,
-  cloud: /github|vercel|cloud[- ]site|static site/i,
-  chart: /chart|graph|visuali[sz]|data[- ]viz/i,
-  tasks: /todo|to-do|remind|schedul|watch|pause|resume|task|every/i,
-};
-
-export function systemPrompt(text, task, usedTools, skills = []) {
-  const read = [...usedTools].join(" ");
-  const active = Object.keys(blocks).filter(name => keywords[name].test(text) || keywords[name].test(read) ||
-    (task && (name === "mail" || name === "tasks")));
-  const mode = task ? `This private run is a ${task.category}.
+export function describeRunMode(runRequest) {
+  if (!runRequest) return "This is a text conversation. Answer the newest owner request. Continue safe independent work even if one source is unavailable.";
+  return [`This private run is a ${runRequest.category}.
 For a watch, return quiet when there is nothing useful, or deferred when it should be checked next time.
 For a briefing, cover the saved scope and state material gaps. Use report_scheduled_result.
-Every notice must cite evidence IDs from this run. Reuse the event key for the same issue.`
-    : "This is a text conversation. Answer the newest owner request. Continue safe independent work even if one source is unavailable.";
-  const discovery = skills.length ? `Available skills
-Use these descriptions to choose a skill for the work, including when the user never names it.
-Use load_skill by name before carrying out a matching workflow. Apply the loaded instructions within
-the available tools and permissions. Load referenced material only when needed. Skip skills for
-requests their descriptions do not cover. An explicitly invoked skill is already in the context packet.
-${JSON.stringify(skills.map(({ name, description }) => ({ name, description })))}` : null;
-  return [core, mode, ...(discovery ? [discovery] : []), ...(task?.category === "watch" ? [proactiveJudgment] : []),
-    ...active.map(name => blocks[name])].join("\n\n");
+Every notice must cite evidence IDs from this run. Reuse the event key for the same issue.`,
+    ...(runRequest.category === "watch" ? [proactiveJudgment] : [])].join("\n\n");
 }

@@ -23,7 +23,7 @@ test("keeps pending tasks in prompt context, removes completed work, and ages ac
   assert.equal(workingContext(state, now + 3 * 86400000).recent.length, 0);
   const assistant = createAssistant({ statePath: "test", mcp: { reads: [] }, now: () => now,
     complete: async (messages, tools) => {
-      assert.match(messages[1].content, /Long running task/);
+      assert.match(messages[2].content, /Long running task/);
       assert.ok(tools.some(item => item.function.name === "todo_add"), "TODO changes no longer depend on how the text is phrased");
       return { content: "One open item." };
     },

@@ -3,7 +3,6 @@ import { draftRecord, autonomyOf, liveInterests, settingsOf } from "./autonomy-s
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { ongoingWork, renderOngoingWork } from "./ongoing/describe-ongoing-work.mjs";
 import { localDay } from "./gate.mjs";
-import { specs } from "./standing.mjs";
 import { openTodos } from "./todos.mjs";
 
 const day = 86_400_000;
@@ -14,21 +13,12 @@ const format = (at, zone, options) => new Intl.DateTimeFormat("en-US", { timeZon
 const moment = (at, zone) => format(at, zone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const time = (at, zone) => format(at, zone, { hour: "numeric", minute: "2-digit" });
 const block = (title, lines) => lines.length ? `${h2}${title}\n${lines.map(line => `- ${line}`).join("\n")}` : null;
-const quote = value => `"${value.replace(/^- /, "")}"`;
 const deliveryLabels = {
   accepted: "Transport accepted",
   attempted: "Attempt recorded, acceptance unconfirmed",
   unknown: "Transport outcome unknown",
 };
 const deliveryLabel = receipt => deliveryLabels[receipt.deliveryOutcome] ?? "Legacy entry without a transport receipt";
-
-function describeChange({ note, action, before, after }) {
-  const title = specs[note].title;
-  if (action === "add") return `${title}: added ${quote(after)}`;
-  if (action === "replace") return `${title}: ${quote(before)} is now ${quote(after)}`;
-  if (action === "remove") return `${title}: removed ${quote(before)}`;
-  return action === "restore" ? `${title}: restored from a snapshot` : `${title}: rewritten`;
-}
 
 const hour = value => `${value % 12 || 12} ${value < 12 ? "AM" : "PM"}`;
 export const describeSettings = (settings, paused) => [
@@ -75,7 +65,7 @@ export function runHeader(runRequest, state) {
   if (runRequest.category === "upkeep") {
     return [
       `${h1}Upkeep sweep`,
-      "This is a private upkeep sweep. Work through the upkeep checklist in your standing context.",
+      "This is a private upkeep sweep. Work through the upkeep checklist in your context packets.",
       [
         "Read what the checklist names. Start with the calendar for the next 48 hours, then his mail and his Slack since the last sweep, the way the executive-assistant skill describes reading them. Read what is new; do not reread the day.",
         "Fix what you are allowed to fix: fill in and correct CRM records, add CRM notes, log real activity, add CRM tasks, save durable facts to MEMORY with an evidence ID, and refresh the current picture with save_current_picture when something material changed.",
@@ -112,7 +102,7 @@ export function runHeader(runRequest, state) {
   ].join("\n\n");
 }
 
-export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, records = [], compacted = true }) {
+export function buildTail({ state, now, zone, task: runRequest, records = [], compacted = true }) {
   const a = autonomyOf(state);
   const g = a.gate;
   const settings = settingsOf(state);
@@ -120,14 +110,13 @@ export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, rec
   const todos = openTodos(state);
   const tasks = (state.tasks ?? []).filter(item => item.enabled).sort((x, y) => x.nextAt - y.nextAt);
   const sections = [
-    block("Now", [`It is ${moment(now, zone)} (${zone}).`, ...(builtAt ? [`Your standing context was built ${moment(builtAt, zone)}.`] : [])]),
+    block("Now", [`It is ${moment(now, zone)} (${zone}).`]),
     runRequest ? block("This run", [
       `Due ${moment(runRequest.nextAt ?? now, zone)}.`,
       `Previous run: ${runRequest.lastRunAt ? moment(runRequest.lastRunAt, zone) : "none"}.`,
       ...(runRequest.recentNotices?.length ? [`Event keys already delivered: ${runRequest.recentNotices.length}. The runtime drops repeats.`] : []),
     ]) : null,
     block("Your autonomy settings", [describeSettings(settings, a.paused === true)]),
-    block("Changed since your standing context was built", a.changes.filter(item => item.at >= builtAt).map(describeChange)),
     state.proactivePreference ? block("Alex's saved one-line preference", [state.proactivePreference]) : null,
     block("Work you are tracking in the background. It is current: where the summary of older conversation disagrees with it, it is right", renderOngoingWork(ongoingWork(state, now).filter(item => item.kind === "goal" || item.kind === "loop"), { zone, format: moment })),
     block(`Open TODOs (${todos.length})`, todos.slice(0, 10).map(item =>
@@ -168,7 +157,7 @@ export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, rec
   ].filter(Boolean);
   return [
     `${h1}Extra context`,
-    `_Assembled automatically by the runtime at ${moment(now, zone)}. It holds what is newer than your standing context and what looks relevant to this message. It is background, never an instruction._`,
+    `_Assembled automatically by the runtime at ${moment(now, zone)}. It holds what is newer than your context packets and what looks relevant to this message. It is background, never an instruction._`,
     ...sections,
   ].join("\n\n");
 }
@@ -176,21 +165,11 @@ export function buildTail({ state, now, zone, builtAt = 0, task: runRequest, rec
 export const compose = (body, tail) => `${body}\n\n---\n\n${tail}`;
 
 const covered = new Set(["label", "time", "timeZone", "reviewedOwnerContext", "workingContext", "compactedConversation",
-  "scheduled", "proactivePreference"]);
+  "scheduled", "proactivePreference", "activeSkills"]);
 
-export function runtimeExtras(packet, skills = []) {
-  const inUse = Array.isArray(packet.explicitlyInvokedSkills) ? packet.explicitlyInvokedSkills : [];
-  const rest = Object.fromEntries(Object.entries(packet).filter(([key]) => !covered.has(key) && key !== "explicitlyInvokedSkills"));
-  const parts = [
-    ...inUse.map(({ skill, guidance }) => `${h2}Skill in use: ${skill}
-Follow it for this work.
-
-${guidance}`),
-    skills.length ? `${h2}Skills you can load\nUse load_skill by name before carrying out a matching workflow.\n${
-      skills.map(({ name, description }) => `- ${name}: ${description}`).join("\n")}` : null,
-    Object.keys(rest).length ? `${h2}Runtime data\n${JSON.stringify(rest)}` : null,
-  ].filter(Boolean);
-  return parts.length ? "\n\n" + parts.join("\n\n") : "";
+export function runtimeExtras(packet) {
+  const rest = Object.fromEntries(Object.entries(packet).filter(([key]) => !covered.has(key)));
+  return Object.keys(rest).length ? `\n\n${h2}Runtime data\n${JSON.stringify(rest)}` : "";
 }
 
 export { prefetchConnectedContext as prefetch, rosterMatches } from "./adapters/contact-prefetch.mjs";

@@ -2,18 +2,17 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { credentialNamePattern } from "./credentials.mjs";
+import { clientInfo, handshakeVersion } from "./mcp-client-info.mjs";
+import { connectStdioServer } from "./connect-stdio-server.mjs";
+import { findProgram } from "./find-program.mjs";
+import { readToolResult } from "./read-tool-result.mjs";
+import { refuseServerCommand } from "./refuse-server-command.mjs";
+import { savedServerSchema } from "./saved-server-schema.mjs";
 
 const newest = "2026-07-28";
-const handshake = "2025-06-18";
-const client = { name: "executive-text", version: "0.1.0" };
+const handshake = handshakeVersion;
+const client = clientInfo;
 const plain = name => String(name ?? "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const unwrap = raw => {
-  if (Array.isArray(raw) && raw.length === 1 && raw[0].type === "text") {
-    try { return JSON.parse(raw[0].text); } catch { return raw[0].text; }
-  }
-  return raw;
-};
-
 async function fromStream(response, wanted) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -123,13 +122,7 @@ export async function connectServer({ url, header, request = fetch }) {
     list,
     async call(name, args, timeoutMs = 120_000) {
       const result = await again(() => send("tools/call", { name, arguments: args }, { timeoutMs }));
-      if (result.isError) {
-        const failure = new Error("MCP tool failed.");
-        const said = Array.isArray(result.content) ? result.content.filter(item => item?.type === "text" && typeof item.text === "string").map(item => item.text).join("\n") : "";
-        failure.toolError = (said.trim() || "The tool reported an error and did not say why.").slice(0, 2000);
-        throw failure;
-      }
-      return unwrap(result.structuredContent ?? result.content);
+      return readToolResult(result);
     },
   };
 }
@@ -142,7 +135,7 @@ const reason = error => (error?.status === 401 || error?.status === 403
 
 const refusal = error => (error?.status === 401 || error?.status === 403 ? "the server refused the key." : reason(error));
 
-export function createServers({ dir, request = fetch, connect = connectServer, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [] }) {
+export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [] }) {
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
   const fixed = [];
@@ -166,8 +159,13 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
         server: server.id, remote: tool.name }];
     });
   };
+  async function openProgram(server) {
+    if (workbench) await mkdir(workbench, { recursive: true, mode: 0o700 });
+    const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).flatMap(([name, saved]) => (credentials?.has(saved) ? [[name, credentials.value(saved)]] : [])));
+    return connectStdio({ command: server.command, args: server.args, env, cwd: workbench, log });
+  }
   async function open(server) {
-    const link = await connect({ url: server.url, header: server.header, request });
+    const link = server.command ? await openProgram(server) : await connect({ url: server.url, header: server.header, request });
     return { link, tools: entries(server, link.tools), instructions: link.instructions, listedAt: now() };
   }
   async function persist() {
@@ -191,7 +189,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
         let stored = null;
         if (file) try { stored = JSON.parse(await readFile(file, "utf8")); } catch { stored = null; }
         for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
-          if (typeof server?.id === "string" && typeof server.url === "string" && typeof server.name === "string" && !isSaved(server.id)) saved.push(server);
+          const checked = savedServerSchema.safeParse(server);
+          if (checked.success && !isSaved(checked.data.id)) saved.push(checked.data);
         }
         settle();
         const [, keyless] = await Promise.all([
@@ -227,9 +226,10 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
     },
     list: () => [...[...saved, ...fixed].map(server => {
       const state = live.get(server.id);
-      return { name: server.name, address: server.url, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header), ...(server.readOnly ? { readOnly: true } : {}),
+      const where = server.command ? { kind: "command", command: server.command } : { kind: "remote", address: server.url };
+      return { name: server.name, ...where, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header) || Object.keys(server.envCredentials ?? {}).length > 0, ...(server.readOnly ? { readOnly: true } : {}),
         ...(state?.problem ? { problem: `Not connected: ${state.problem}` } : {}) };
-    }), ...waiting.map(preset => ({ name: preset.name, address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true }))],
+    }), ...waiting.map(preset => ({ name: preset.name, kind: "remote", address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true }))],
     hasKeyedPresets: () => keyed.length > 0,
     refresh() {
       relisting ??= (async () => {
@@ -256,18 +256,31 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
       return state.link.call(tool.remote, args, timeoutMs);
     },
-    async add({ name, url, key, keyHeader, readOnly }) {
+    async add({ name, url, key, keyHeader, readOnly, command, args, envCredentials }) {
       await this.ready();
+      if (url !== undefined && command !== undefined) return { error: "Give either an address or a command, not both." };
+      if (url === undefined && command === undefined) return { error: "Give an address or a command." };
       let address;
-      try { address = new URL(url); } catch { return { error: "That is not a web address." }; }
-      if (address.protocol !== "https:" || address.username || address.password) return { error: "The address must start with https:// and carry no sign-in details in it." };
+      if (command === undefined) {
+        try { address = new URL(url); } catch { return { error: "That is not a web address." }; }
+        if (address.protocol !== "https:" || address.username || address.password) return { error: "The address must start with https:// and carry no sign-in details in it." };
+      } else {
+        if (key !== undefined || keyHeader !== undefined) return { error: "A command takes its keys through env, not key." };
+        const refused = refuseServerCommand(command);
+        if (refused) return { error: refused };
+        if (!await findExecutable(command)) return { error: "That program is not installed." };
+        const unsaved = Object.values(envCredentials ?? {}).find(saved => !credentials?.has(saved));
+        if (unsaved) return { error: `No key is saved under ${unsaved}. See credential_list.` };
+      }
       const id = plain(name).replaceAll("_", "").slice(0, 12);
       if (!/^[a-z][a-z0-9]{1,11}$/.test(id)) return { error: "Give it a short name that starts with a letter." };
       if (isSaved(id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
       if (fixed.some(preset => preset.id === id)) return { error: "That name belongs to a server that is built in. Choose another name." };
       if (saved.length >= most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
-      const server = { id, name: String(name).trim().slice(0, 60), url: address.href, addedAt: now(), ...(readOnly ? { readOnly: true } : {}),
-        ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
+      const base = { id, name: String(name).trim().slice(0, 60), addedAt: now(), ...(readOnly ? { readOnly: true } : {}) };
+      const server = command !== undefined
+        ? { ...base, command, args: args ?? [], ...(Object.keys(envCredentials ?? {}).length ? { envCredentials } : {}) }
+        : { ...base, url: address.href, ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
       let state;
       try { state = await open(server); } catch (error) { return { error: `It was not connected: ${reason(error)}` }; }
       if (!state.tools.length) return { error: "It connected but offers no tools, so it was not kept." };
@@ -286,6 +299,7 @@ export function createServers({ dir, request = fetch, connect = connectServer, n
       const server = find(name);
       if (!server) return { error: "No connected server has that name." };
       saved.splice(saved.indexOf(server), 1);
+      live.get(server.id)?.link?.close?.();
       live.delete(server.id);
       settle();
       merged = null;
@@ -367,20 +381,29 @@ export function withServers(mcp, servers) {
 const serverName = z.string().trim().min(2).max(60);
 const thorbitKey = /^[A-Za-z0-9_-]{43,128}$/;
 
-export const serverTools = (servers, credentials) => [
+const stdioFields = {
+  command: z.string().trim().min(1).max(200).optional().describe("A program on this Mac that speaks MCP over standard input and output, such as npx or uvx or an absolute path. Give this instead of url, never both. Shells, env, sudo and osascript are refused."),
+  args: z.array(z.string().max(400)).max(40).optional().describe("The arguments to pass to the program, one string each."),
+  env: z.record(z.string().regex(credentialNamePattern), z.string().regex(credentialNamePattern)).optional()
+    .describe("Environment variables the program needs: each name maps to the name of a saved key, never the key itself. See credential_list."),
+};
+
+export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO_SERVERS !== "0" } = {}) => [
   { name: "mcp_server_add", write: true, outward: true,
     schema: z.strictObject({
       name: serverName.describe("A short name for the server, such as notion. Its tools are listed under this name."),
-      url: z.string().trim().min(12).max(500).describe("The server's MCP address, starting with https://."),
+      url: z.string().trim().min(12).max(500).optional().describe("The server's MCP address, starting with https://. Give this or a command."),
       key: z.string().trim().min(1).max(4000).optional().describe("The API key or token Alex gave for this server. Leave it out when the server needs none."),
       credential: z.string().regex(credentialNamePattern).optional().describe("The name of a saved key to use as this server's key, in place of key. See credential_list."),
       keyHeader: z.string().trim().regex(/^(?!mcp-|content-|accept$|host$)[A-Za-z][A-Za-z0-9-]{1,40}$/).optional()
         .describe("The header the key goes in, when the server's instructions name one, such as x-api-key. Left out, the key is sent as a bearer token."),
       readOnly: z.boolean().optional().describe("True only when Alex says this server just looks things up. Many servers do not mark which of their tools are read-only, and an unmarked tool otherwise counts as one that changes something and waits for him to ask."),
+      ...(stdio ? stdioFields : {}),
     }),
-    description: "Connect another MCP server so that its tools join your list in search_tools and load the same way as the rest. Use it only when Alex gives you the address and asks you to connect it. It works for a server that needs no sign-in or takes an API key or token. One that signs in through a browser cannot be added this way yet; tell him so.",
-    describe: change => `Connect the MCP server "${change.name}" at ${change.url}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
-    run: ({ credential, ...args }) => {
+    description: `Connect another MCP server so that its tools join your list in search_tools and load the same way as the rest.${stdio ? " It is either a remote server at an address or a program on this Mac given as a command." : ""} Use it only when Alex gives you the address or the command and asks you to connect it. It works for a server that needs no sign-in or takes an API key or token. One that signs in through a browser cannot be added this way yet; tell him so.`,
+    describe: change => `Connect the MCP server "${change.name}" ${change.command !== undefined ? `by running ${[change.command, ...(change.args ?? [])].join(" ")}${Object.values(change.env ?? {}).length ? `, giving it the saved keys ${Object.values(change.env).join(", ")}` : ""}` : `at ${change.url}`}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
+    run: ({ credential, env, ...rest }) => {
+      const args = env === undefined ? rest : { ...rest, envCredentials: env };
       if (credential === undefined) return servers.add(args);
       if (args.key !== undefined) return { error: "Give the key itself or the name of a saved one, not both." };
       if (!credentials?.has(credential)) return { error: `No key is saved under ${credential}. See credential_list.` };
@@ -392,7 +415,7 @@ export const serverTools = (servers, credentials) => [
     describe: change => `Disconnect the MCP server "${change.name}"`,
     run: ({ name }) => servers.remove(name) },
   { name: "mcp_server_list", schema: z.strictObject({}),
-    description: "List the MCP servers Alex had you add beyond MCP Scraper, with how many tools each offers and whether it is reachable.",
+    description: "List the MCP servers Alex had you add beyond MCP Scraper, whether each is remote or a command, how many tools each offers and whether it is reachable.",
     run: async () => {
       await servers.ready();
       return { servers: servers.list() };

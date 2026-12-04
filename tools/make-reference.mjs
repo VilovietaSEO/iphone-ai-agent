@@ -17,6 +17,8 @@ import { createCloud } from "../cloud.mjs";
 import { checkArguments, classify, defaultPrograms, providerOf, signIn } from "../cloud/site-command-rules.mjs";
 import { createSites, programFolders } from "../cloud/sites.mjs";
 import { createLedger } from "../ledger.mjs";
+import { chooseMemoryBackend } from "../memory/choose-memory-backend.mjs";
+import { contextPacketSpecs, packetNames, packetSkillName } from "../packets/packet-registry.mjs";
 import { scheduleTools } from "../schedules.mjs";
 import { draftSkill, loadSkill, skillCatalog, skillTools, useSkillHome } from "../skills.mjs";
 import { todoTools } from "../todos.mjs";
@@ -287,6 +289,8 @@ const keptInDataFolder = [
   ["computers/<computer-name>.key.pub", "The public half of that key: the one line the other computer keeps."],
   ["computers/connect-<computer-name>.command", "The setup file made for one computer, which you run once on that computer. It holds the public half of the key and no secret. For a Linux computer the name ends in .sh."],
   ["computers/known_hosts", "The identity each connected computer showed the first time, so a different computer at the same address is refused."],
+  ["memory/memory.db", "The assistant's notes, state and context packets, in one local database. This is the working copy. Two small files named memory.db-wal and memory.db-shm sit beside it while it is open."],
+  ["memory/export/context-packets.md", "A readable copy of the context packets, rewritten each time they are loaded. Read it, but change them by asking the assistant: this copy is never read back."],
   ["agent-runs.json", "The Codex and Claude Code runs it started: where, at which level, how each ended and the session to continue. The agents' own messages stay on the computer they ran on."],
 ];
 
@@ -396,14 +400,15 @@ async function tryOnDisk(places) {
   const skill = { description: "A sample skill that exists only to show where a saved skill is kept.", instructions: "Say what the finished work is. ".repeat(10) };
   must((await skillTools().find(tool => tool.name === "skill_save").run({ name: "sample-skill", ...skill })).saved, "a skill could not be saved");
   must((await draftSkill({ name: "sample-draft", ...skill, why: "It shows where a drafted skill is kept." })).drafted, "a skill could not be drafted");
-  const autonomy = createAutonomy({ mcp: fakeScraper(), vault: "Reference", zone: "UTC", dataDir: data, complete: async () => ({ content: "" }), modelCatalog: async () => [] });
+  const memoryPort = chooseMemoryBackend({ backend: "local", mcp: fakeScraper(), vault: "Reference", dataDir: data, paths: [] }).memoryPort;
+  const autonomy = createAutonomy({ mcp: fakeScraper(), memoryPort, vault: "Reference", zone: "UTC", dataDir: data, complete: async () => ({ content: "" }), modelCatalog: async () => [] });
   await autonomy.start();
   const goal = autonomy.session({ state: freshState(), text: "", supported: new Set(), task: { category: "goal", journal: [], goal: { id: "reference" } } });
   must((await goal.tools.find(tool => tool.name === "goal_notes_append").run({ text: "A result." })).saved, "a goal work file could not be written");
 
   const agentFacts = await tryAgents({ places, credentials, state, at });
 
-  const kept = [...new Set((await leaves(data)).map(path => keptPlaceholders.reduce((shown, [from, to]) => shown.replace(from, to), path)))];
+  const kept = [...new Set((await leaves(data)).filter(path => !/^memory\/memory\.db-(shm|wal)$/.test(path)).map(path => keptPlaceholders.reduce((shown, [from, to]) => shown.replace(from, to), path)))];
   for (const path of kept) must(keptInDataFolder.some(([known]) => known === path), `the data folder now holds ${path}, which the reference does not describe`);
   for (const [known] of keptInDataFolder) must(kept.includes(known), `the data folder no longer holds ${known}`);
   const holding = [];
@@ -726,6 +731,37 @@ function programSection({ programMap, setting }) {
     table(programMap.head, programMap.rows)];
 }
 
+const packetEditors = { owner: "you (by asking)", learn: "the assistant's learning after conversations", upkeep: "the hourly check", nightly: "the nightly tidy-up" };
+
+function packetsSection({ skills }) {
+  const rows = packetNames.map(name => {
+    const spec = contextPacketSpecs[name];
+    const skill = must(skills.find(item => item.name === packetSkillName(name)), `${name} has no skill`);
+    return [spec.title, skill.what.replace(/^Keeps the .*? context packet: /, "").replace(/^./, letter => letter.toUpperCase()), listed(Object.keys(spec.editors).map(editor => packetEditors[editor])), code(skill.name)];
+  });
+  return [heading(2, "Context packets"),
+    `A context packet is one short text the assistant reads at the start of every request: ${packetNames.length} of them, each about one thing. You can ask the assistant to read or change any of them. It changes them itself only from what you said, and each change must quote your own words.`,
+    "The second column is the first sentence of what the assistant reads about the packet, so “the owner” means you.",
+    table(["Packet", "What it holds", "Who may change it", "Its skill"], rows),
+    `Each packet has its own skill, ${code("packet-<name>")}, that holds what belongs in it and what does not.`,
+    "A request is built in this order: the system text, the packets, the earlier conversation, and your newest message. The system text holds only fixed instructions and never changes, so the start of every request stays the same and the provider can cache it. The packets come after it, from the least often changed to the most, so a change to one disturbs as little as possible."];
+}
+
+function memorySection({ setting }) {
+  return [heading(2, "Memory"),
+    `The assistant keeps its notes, its state and its context packets on this Mac first, in a local database at ${code("memory/memory.db")} inside the data folder. Nothing in a text waits on the network for them, and the assistant runs with no MCP Scraper at all.`,
+    `A readable Markdown copy of the packets and the owner context is kept under ${code("memory/export/")}. It is read-only: open it to see what the assistant knows, but change it by asking the assistant, because the copy is never read back.`,
+    `When MCP Scraper and a vault are set, the vault is a background replica. Each change is written locally first and sent to the vault in the background, so a vault outage never stops a text. If the local database is ever empty, the assistant restores it from the vault on start. If the vault and this Mac both changed a note, this Mac's version wins and the vault's version is kept under ${code("memory/conflicts/")}. Until the first copy reaches the vault, the local database is the only copy.`,
+    heading(3, "What stays in MCP Scraper"),
+    "Mail, calendar, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save stay in MCP Scraper. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.",
+    heading(3, "Looking back through the conversation"),
+    `When older conversation is compacted, the summary says when, through which exchange, that nothing was deleted, and how to read the rest. ${code("conversation_search")} finds exchanges by a few words and ${code("conversation_open")} reads one with the exchanges around it. The file tools cannot read the data folder, so the assistant goes through these two.`,
+    heading(3, "Choosing where notes are kept"),
+    `${setting("EA_MEMORY", "auto")} keeps them locally and copies them to the vault when one is set. ${setting("EA_MEMORY", "local")} never copies them. ${setting("EA_MEMORY", "scraper")} keeps them only in the vault.`,
+    heading(3, "Other tools"),
+    `Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with ${code("mcp_server_add")} and either an address or a command that runs on this Mac, or name its command-line program in ${setting("EA_SITE_PROGRAMS")}. A command that runs on this Mac asks for your approval each time it is connected, and ${setting("EA_STDIO_SERVERS", "0")} turns that off.`];
+}
+
 function settingsSection({ settings }) {
   return [heading(2, "Settings"),
     `Settings live in one file on the Mac, ${code(settingsFile)}, one to a line. Change a line, save the file and restart the assistant for it to take effect.`,
@@ -740,7 +776,7 @@ function keptSection({ setting }) {
   return [heading(2, "Where things are kept"),
     `The assistant keeps its working files in one data folder on the Mac, ${code(dataFolder)} unless ${setting("EA_DATA_DIR")} names another. Three things live elsewhere.`,
     table(["What", "Where"], [["Your settings and keys", code(settingsFile)],
-      ["The assistant's saved state and its notes about you", `The vault named in ${setting("EA_STATE_VAULT")}, in your MCP Scraper account`], ["The log", code(logFile)]]),
+      ["A background copy of the assistant's notes and state", `The vault named in ${setting("EA_STATE_VAULT")}, in your MCP Scraper account, when you set one`], ["The log", code(logFile)]]),
     heading(3, "Inside the data folder"),
     "Each of these appears the first time the assistant needs it, so a new install has only some of them.",
     table(["Path", "What it holds"], keptInDataFolder.map(([path, holds]) => [code(path), holds]))];
@@ -751,7 +787,7 @@ export async function buildReference() {
   const page = [heading(1, "What the assistant can do"),
     "Everything iPhone AI Agent can do, in one place, for the person who installed it.",
     `This page is written from the code by ${code("node tools/make-reference.mjs")}. Run that again after a change; do not edit the page by hand.`,
-    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
+    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
   const headings = page.split("\n").filter(line => /^#+ /.test(line)).map(line => slug(line.replace(/^#+ /, "")));
   must(new Set(headings).size === headings.length, "two headings have the same name");
   must(!/\bAlex\b/.test(page), "the page still uses the placeholder name for the owner");

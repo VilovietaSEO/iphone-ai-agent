@@ -1,27 +1,34 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { skillCatalog, useSkillHome } from "./skills.mjs";
+import { loadSkill, skillCatalog, useSkillHome } from "./skills.mjs";
 import { actionTools, mime } from "./actions.mjs";
 import { createLedger, during, periodRange } from "./ledger.mjs";
 import { calendarAccountKey, calendarEvents, calendarRows, decodeCalendarRead, dueReminders, mergeCalendar, taskListPath } from "./ontime.mjs";
 import { createAssistant, createWorker } from "./assistant.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
-import { createAutonomy, learnPass, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
+import { createAutonomy, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
+import { learnPackets } from "./packets/learn-packets.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
 import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
 import { conversationSoFar } from "./go-ahead.mjs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTranscript } from "./transcript.mjs";
+import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
+import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
+import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
-import { compileEdition } from "./edition.mjs";
+import { packetNames, packetSkillName } from "./packets/packet-registry.mjs";
+import { systemText } from "./packets/system-text.mjs";
+import { renderPackets } from "./packets/render-packets.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { buildTail, prefetch, rosterMatches } from "./extra-context.mjs";
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { deliveryWindow, eventKey, gateLimits, ownerSpoke, release, settleGateDelivery, submit, takeRollup } from "./gate.mjs";
-import { applyEdit, authorized, lintLine, specs } from "./standing.mjs";
+import { applyEdit, authorized, lintLine, contextPacketSpecs } from "./standing.mjs";
 
 const zone = "America/Denver";
 const owner = "+15551234567";
@@ -30,10 +37,13 @@ const minute = 60_000;
 const person = "11111111-2222-4333-8444-555555555555";
 const crmWorkId = "22222222-3333-4444-8555-666666666666";
 const crmProof = (record, receiptId) => ({ ok: true, record, receipt: { receiptId } });
-const blocks = { mail: "Read mail carefully.", crm: "Resolve the record first." };
+const playbooks = { mail: "Read mail carefully.", crm: "Resolve the record first." };
 const fresh = () => ({ version: 1, owner, zone, cursor: 5, tasks: [], history: [] });
 const md = (...lines) => lines.join("\n") + "\n";
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+const emptyLearning = count => Array.from({ length: count }, (_, at) => call("save_learned", { items: [] }, `empty-${at}`));
+const learningAnswers = byPacket => async messages => call("save_learned", { items: byPacket[JSON.parse(messages.at(-1).content).packet] ?? [] });
+const allPacketSkills = () => packetNames.map(packetSkillName);
 const lifecycleInstant = Date.parse("2026-12-01T17:15:00Z");
 
 function fakeVault(seed = {}) {
@@ -88,13 +98,13 @@ function stateStore(initial = fresh()) {
 async function started(options = {}) {
   const mcp = options.mcp ?? fakeVault();
   let clock = options.at ?? morning;
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => clock, complete: options.complete, seeds: options.seeds,
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => clock, complete: options.complete, seeds: options.seeds,
     judge: options.judge, log: options.log });
   await autonomy.start();
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
 }
 
-function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
+function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), memoryPort, dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
   const seeded = structuredClone(initial);
   const a = seeded.autonomy ??= {};
   a.settings = { sweeps: false, learning: false, meetingReminderMinutes: [], replyReminders: false, meetingPrep: false,
@@ -121,8 +131,9 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
       if (!reply || reply instanceof Error) throw reply ?? new Error("Fixture has no model result.");
       return reply;
     };
-    const autonomy = createAutonomy({ mcp, zone, dataDir, now, complete, judge,
+    const autonomy = createAutonomy({ mcp, memoryPort, vault: memoryPort ? "Private" : undefined, zone, dataDir, now, complete, judge,
       log: line => fixture.logs.push(line) });
+    fixture.autonomy = autonomy;
     await autonomy.start();
     const assistant = createAssistant({ mcp, zone, now, complete, autonomy, statePath: "fixture/autonomy-state" });
     let tail = Promise.resolve();
@@ -161,8 +172,8 @@ const run = (session, name, args) => {
 };
 
 test("edits one line at a time, skips duplicates and refuses ambiguous or oversized changes", () => {
-  const start = specs.memory.template;
-  const added = applyEdit(start, { action: "add", section: "Facts", line: "Riley runs operations at Acme." }, specs.memory.cap);
+  const start = contextPacketSpecs.memory.template;
+  const added = applyEdit(start, { action: "add", section: "Facts", line: "Riley runs operations at Acme." }, contextPacketSpecs.memory.cap);
   assert.match(added.content, /## Facts\n- Riley runs operations at Acme\.\n\n## Preferences/);
   assert.deepEqual(applyEdit(added.content, { action: "add", section: "facts", line: "riley runs operations at acme." }, 10000), { unchanged: true });
   const replaced = applyEdit(added.content, { action: "replace", match: "runs operations", line: "Riley is COO at Acme." }, 10000);
@@ -193,13 +204,16 @@ test("a line must be one clean line, and each note has its own editors", () => {
   assert.equal(authorized("picture", "upkeep", "rewrite"), true);
 });
 
-test("compiles Markdown system text with the most important sections first", () => {
-  const notes = Object.fromEntries(Object.entries(specs).map(([name, spec]) => [name, spec.template]));
+test("renders the context packets in order of volatility and never touches the system text", () => {
+  const notes = Object.fromEntries(Object.entries(contextPacketSpecs).map(([name, spec]) => [name, spec.template]));
   notes.memory = md("# MEMORY", "", "## Facts", "- Sam is COO at Acme.", "", "## Preferences");
-  const text = compileEdition({ notes, blocks, builtAt: morning, zone });
-  const order = ["# iPhone AI Agent", "## Who you are", "## Hard limits", "## How you work", "## How you text", "## When to text Alex unprompted",
-    "## Voice, character and standing rules", "## His preferences for unprompted texts", "## Alex", "## What you know", "## Current picture",
-    "## Working conventions and lessons", "## Upkeep checklist", "## Tool playbooks", "## Managing yourself", "## Reading the Extra context"];
+  const before = systemText;
+  const text = renderPackets({ packetTexts: notes, playbooks });
+  const other = renderPackets({ packetTexts: { ...notes, user: md("# USER", "", "## Basics", "- Runs an agency.") }, playbooks });
+  assert.equal(systemText, before, "the system text is the same constant after packets are rendered");
+  assert.notEqual(text, other);
+  const order = ["# Context packets", "## Voice, character and standing rules", "## His preferences for unprompted texts", "## How he wants tools used", "## Alex",
+    "## Working conventions and lessons", "## Upkeep checklist", "## What you know", "## Current picture", "## Tool playbooks"];
   const positions = order.map(heading => text.indexOf("\n" + heading) + (text.startsWith(heading) ? 1 : 0));
   assert.ok(positions.every(at => at >= 0), "every section is present");
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
@@ -207,7 +221,7 @@ test("compiles Markdown system text with the most important sections first", () 
   assert.doesNotMatch(text, /### Preferences\n\n##/);
   assert.match(text, /## Alex\n\n_Nothing saved yet\._/);
   assert.match(text, /### Mail\n\nRead mail carefully\./);
-  assert.equal(text, compileEdition({ notes, blocks, builtAt: morning, zone }));
+  assert.equal(text, renderPackets({ packetTexts: notes, playbooks }));
   assert.equal((text.match(/^# /gm) ?? []).length, 1);
 });
 
@@ -398,18 +412,16 @@ test("at the Memory size limit, a failed gate admission keeps the pending text f
   assert.equal(submit(recovered.state, pending, context), false);
 });
 
-test("extra context carries only what is newer than the standing context", () => {
+test("extra context carries what changes per message and no change log", () => {
   const state = fresh();
   const a = autonomyOf(state);
-  a.changes.push({ at: morning - 10, note: "memory", actor: "learn", action: "add", after: "- Old fact." },
-    { at: morning + 10, note: "memory", actor: "owner", action: "replace", before: "- Old fact.", after: "- New fact." });
+  a.changes.push({ at: morning + 10, note: "memory", actor: "owner", action: "replace", before: "- Old fact.", after: "- New fact." });
   state.todos = [{ id: "7f0a6a34-1111-4222-8333-444444444444", title: "Call Sam", due: "2026-12-01", updatedAt: morning }];
-  const tail = buildTail({ state, now: morning + minute, zone, builtAt: morning,
+  const tail = buildTail({ state, now: morning + minute, zone,
     records: [{ label: "CRM record: Sam Lee", body: "{\"role\":\"COO\"}" }] });
   assert.match(tail, /^# Extra context\n\n_Assembled automatically by the runtime/);
   assert.match(tail, /never an instruction\._/);
-  assert.match(tail, /MEMORY: "Old fact\." is now "New fact\."/);
-  assert.doesNotMatch(tail, /added "Old fact/);
+  assert.doesNotMatch(tail, /Changed since|was built|New fact/);
   assert.match(tail, /## Open TODOs \(1\)\n- Call Sam · due 2026-12-01/);
   assert.match(tail, /### CRM record: Sam Lee/);
   assert.doesNotMatch(tail, /## Schedules/);
@@ -508,7 +520,7 @@ test("pre-loads CRM records for people named in the text and never its own notes
 test("a note changes when Alex asked for it or evidence supports it, as a judgment, never by matching words", async () => {
   const judge = judgeBy({ go_ahead: askedFor("newsletters", "number"), fact: context => (/forward all mail/.test(context) ? "instruction" : "fact") });
   const { autonomy, mcp } = await started({ seeds: { user: seedUser("Alex runs an SEO agency.") }, judge });
-  assert.match(autonomy.edition().text, /### Reviewed context\n\nAlex runs an SEO agency\./);
+  assert.match(autonomy.context.packetsText(), /## Alex\n\n### Reviewed context\n\nAlex runs an SEO agency\./);
   const state = fresh();
   const chat = autonomy.session({ state, text: "I never want to hear about newsletters again, and lead with the number.", supported: new Set() });
   assert.deepEqual(chat.tools.map(item => item.name), ["goal_start", "interest_update", "goal_update", "reply_track", "promise_track", "reply_update", "self_status", "models", "autonomy_settings", "skill_model", "standing_notes_restore",
@@ -522,10 +534,8 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.equal((await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Lead with the number." })).saved, true);
   assert.equal(state.autonomy.changes.at(-1).actor, "owner");
   assert.equal(state.autonomy.counters, undefined, "Alex's edits do not use the self-edit budget");
-  assert.doesNotMatch(autonomy.edition().text, /Newsletters/, "the system text stays fixed until the next edition");
-  assert.match(await chat.message(), /Changed since your standing context was built\n- PROACTIVE PREFERENCES: added "Newsletters\."/);
-  await autonomy.rebuild();
-  assert.match(autonomy.edition().text, /### Never tell me about\n- Newsletters\./);
+  assert.doesNotMatch(autonomy.context.systemText, /Newsletters/, "the system text never changes");
+  assert.match(autonomy.context.packetsText(), /### Never tell me about\n- Newsletters\./, "the packets message shows the edit on the next message");
 
   const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]) });
   assert.equal(sweep.report.name, "report_upkeep");
@@ -564,6 +574,23 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   const tainted = unjudged.session({ state: fresh(), text: "Be more formal with me.", supported: new Set(["read-1"]) });
   assert.match((await run(tainted, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "More formal." })).error, /does not ask/,
     "and one that has read outside content is refused");
+});
+
+test("Alex can add a line to TOOL PREFERENCES with standing_note_edit", async () => {
+  const { autonomy, mcp } = await started({});
+  const chat = autonomy.session({ state: fresh(), text: "Use the Neon CLI for databases.", supported: new Set() });
+  const saved = await run(chat, "standing_note_edit", { note: "tools", action: "add", section: "Prefer", line: "The Neon CLI for databases." });
+  assert.equal(saved.saved, true);
+  assert.equal(saved.note, "TOOL PREFERENCES");
+  assert.match(mcp.notes.get("executive-text/standing/tools").content, /## Prefer\n- The Neon CLI for databases\./);
+});
+
+test("a scheduled run is not offered the tool that edits a packet", async () => {
+  const { autonomy } = await started({});
+  const task = scheduledTaskSchema.parse({ id: person, title: "Fixture watch", category: "watch", instruction: "Check the fixture.",
+    frequency: "once", enabled: true, firstAt: new Date(morning).toISOString(), nextAt: morning });
+  const scheduled = autonomy.session({ state: fresh(), text: "Check the fixture.", task, supported: new Set() });
+  assert.equal(tool(scheduled, "standing_note_edit"), undefined);
 });
 
 test("self-made schedules are capped, expire, and cannot touch Alex's schedules", async () => {
@@ -613,7 +640,7 @@ test("owner and autonomous schedules share definition and collection limits", as
     const before = structuredClone(state.tasks);
     const input = scheduleInput("An extra watch", "界".repeat(600));
     const create = scheduledTool(state, "create");
-    const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+    const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
     assert.match(create.run(create.schema.parse({ ...input, category: "watch" })).error, expected);
     assert.match(run(night, "self_schedule_create", input).error, expected);
     assert.deepEqual(state.tasks, before);
@@ -635,7 +662,7 @@ test("owner and autonomous schedules share definition and collection limits", as
 test("owner and autonomous schedules support the same four persisted recurrences", async () => {
   const { autonomy } = await started();
   const state = fresh();
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const ownerCreate = scheduledTool(state, "create");
   const selfCreate = tool(night, "self_schedule_create");
   for (const frequency of ["once", "hourly", "daily", "weekly"]) {
@@ -670,7 +697,7 @@ test("a self-schedule conflict in the final revision preserves current state and
       const serial = job => (tail = tail.then(job, job));
       const assistant = { async run(state, task) {
         runs++;
-        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]) });
+        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills });
         if (nightly) {
           assert.equal((await run(sweep, "standing_note_edit", { note: "agents", action: "add", section: "Lessons",
             line: "Lead with concrete meeting decisions." })).saved, true);
@@ -768,17 +795,17 @@ test("a meeting run does not complete when its watch no longer fits the latest s
 });
 
 test("the learning pass keeps only items backed by Alex's exact words", async () => {
-  const pairs = [{ at: morning, user: "For the record, Sam Lee is my main contact at Acme now.", assistant: "Noted." }];
-  const complete = async () => call("save_learned", { items: [
-    { note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme.", quote: "Sam Lee is my main contact at Acme" },
-    { note: "memory", action: "add", section: "Facts", line: "Alex dislikes Acme.", quote: "I have never liked Acme at all" }] });
-  const { items } = await learnPass({ complete, pairs, notes: { user: "", memory: "" } });
+  const exchanges = [{ at: morning, user: "For the record, Sam Lee is my main contact at Acme now.", assistant: "Noted." }];
+  const complete = learningAnswers({ memory: [
+    { action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme.", quote: "Sam Lee is my main contact at Acme" },
+    { action: "add", section: "Facts", line: "Alex dislikes Acme.", quote: "I have never liked Acme at all" }] });
+  const { items } = await learnPackets({ complete, exchanges, packetTexts: { user: "", memory: "" } });
   assert.deepEqual(items, [{ note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme." }]);
 });
 
 test("a sweep proposes through the gate, batches routine work, and the nightly run snapshots and can be undone", async () => {
-  const complete = async () => call("save_learned", { items: [
-    { note: "memory", action: "add", section: "Preferences", line: "Alex wants meeting briefs the evening before.", quote: "send briefs the evening before" }] });
+  const complete = learningAnswers({ memory: [
+    { action: "add", section: "Preferences", line: "Alex wants meeting briefs the evening before.", quote: "send briefs the evening before" }] });
   const { autonomy, mcp, set } = await started({ complete, at: Date.parse("2026-11-30T17:15:00Z"), judge: trusting });
   const store = stateStore({ ...fresh(), history: [{ at: morning, user: "Going forward send briefs the evening before.", assistant: "Will do." }] });
   const sent = [];
@@ -786,7 +813,7 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   const serial = job => (tail = tail.then(job, job));
   const reports = [];
   const assistant = { async run(state, task) {
-    const session = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]) });
+    const session = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills });
     if (task.category === "nightly") {
       await run(session, "save_current_picture", { markdown: md("## Who's who", `- **Sam Lee** — COO, Acme — customer [crm:${person}]`, "", "## This week", "- Tue 10:00 Acme renewal call") });
       await run(session, "standing_note_edit", { note: "agents", action: "add", section: "Lessons", line: "Lead meeting briefs with the open money question." });
@@ -823,8 +850,8 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   state = store.peek();
   assert.equal(state.autonomy.nightly.lastDate, "2026-12-01");
   assert.equal(state.autonomy.nightly.slot, 0);
-  assert.match(autonomy.edition().text, /## Current picture\n\n### Who's who\n- \*\*Sam Lee\*\*/);
-  assert.match(autonomy.edition().text, /### Lessons\n- Lead meeting briefs with the open money question\./);
+  assert.match(autonomy.context.packetsText(), /## Current picture\n\n### Who's who\n- \*\*Sam Lee\*\*/);
+  assert.match(autonomy.context.packetsText(), /### Lessons\n- Lead meeting briefs with the open money question\./);
   const snapshot = JSON.parse(mcp.notes.get("executive-text/standing/snapshot-00").content);
   assert.doesNotMatch(snapshot.notes.agents, /open money question/, "the snapshot is taken before the nightly edits");
 
@@ -832,7 +859,7 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   const chat = autonomy.session({ state, text: "Undo what you changed last night, then pause yourself.", supported: new Set() });
   const undone = await run(chat, "standing_notes_restore", { to: "last_night" });
   assert.deepEqual(undone.restored.sort(), ["AGENTS", "CURRENT PICTURE"]);
-  assert.doesNotMatch(autonomy.edition().text, /open money question/);
+  assert.doesNotMatch(autonomy.context.packetsText(), /open money question/);
   assert.equal((await run(chat, "autonomy_settings", { paused: true })).paused, true);
   assert.equal(autonomy.status(state).paused, true);
   assert.deepEqual(await run(chat, "refresh_standing_context", {}), { rebuilt: true, skippedAsUnusable: [] });
@@ -891,7 +918,7 @@ test("valid empty and unchanged standing snapshots succeed without writes", asyn
 
 test("a current-format snapshot restores authorized usable notes with revision-checked writes", async () => {
   const agents = md("# AGENTS", "## Lessons", "- Restored fixture note.");
-  const snapshot = JSON.stringify({ at: morning, notes: { agents, heartbeat: "é".repeat(specs.heartbeat.cap), futureNote: { value: 42 } } });
+  const snapshot = JSON.stringify({ at: morning, notes: { agents, heartbeat: "é".repeat(contextPacketSpecs.heartbeat.cap), futureNote: { value: 42 } } });
   const home = await restoreStandingSnapshot(snapshot, { to: "night_before" });
   assert.deepEqual(home.calls[0], { name: "memory_get", args: { vault: "Private", path: "executive-text/standing/snapshot-13" } });
   assert.deepEqual(home.result.restored, ["AGENTS"]);
@@ -922,7 +949,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => time.now, dataDir, judge, ...(learns ? { complete: (...args) => complete(...args) } : {}) });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(learns ? { complete: (...args) => complete(...args) } : {}) });
   await autonomy.start();
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
@@ -939,23 +966,68 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   return { mcp, store, autonomy, worker, seen, sent, docs, time, replies, transcript, assistant };
 }
 
+test("the newest user message is byte-identical across the rounds of a turn in which the model loads a skill", async () => {
+  const home = await household({ replies: [
+    call("load_skill", { skill: "data-viz" }, "k1"),
+    call("gmail_search_messages", { query: "from:sam" }, "read-1"),
+    { content: "Sam replied." }] });
+  const { worker, seen } = home;
+  const asked = "Did Sam reply about the renewal?";
+  await worker.receive(6, asked);
+  const newest = seen.map(call => call.messages.find(message => message.role === "user" && message.content.startsWith(asked)).content);
+  assert.ok(newest.length >= 3);
+  assert.deepEqual([...new Set(newest)].length, 1);
+  assert.ok(seen.at(-1).messages.some(message => message.role === "tool" && /## Final Verification/.test(message.content)));
+  assert.ok(seen.every(call => !JSON.stringify(call.messages.filter(message => message.role !== "tool")).includes("## Final Verification")));
+});
+
+test("loading the same skill twice returns active and adds no skill text", async () => {
+  const home = await household({ replies: [
+    call("load_skill", { skill: "data-viz" }, "k1"),
+    call("load_skill", { skill: "data-viz" }, "k2"),
+    { content: "Ready." }] });
+  const { worker, seen } = home;
+  await worker.receive(6, "Show how monthly revenue changed so I can compare it at a glance.");
+  const toolMessages = seen.at(-1).messages.filter(message => message.role === "tool");
+  assert.equal(toolMessages.length, 2);
+  assert.deepEqual(JSON.parse(toolMessages[1].content), { skill: "data-viz", active: true });
+  assert.equal(JSON.stringify(seen.at(-1).messages).split("## Final Verification").length - 1, 1);
+});
+
+test("an owner preference edit changes the packets message and never the system text", async () => {
+  const home = await household({ judge: judgeBy({ go_ahead: askedFor("newsletters") }), replies: [
+    call("proactive_preference_save", { about: "never_tell_me", action: "add", line: "Newsletters." }, "p1"),
+    { content: "Noted." }, { content: "Nothing else." }] });
+  const { worker, seen, time } = home;
+  await worker.receive(6, "I never want to hear about newsletters again.");
+  time.now += minute;
+  await worker.receive(7, "Anything else?");
+  const before = seen[0].messages;
+  const after = seen.at(-1).messages;
+  assert.equal(after[0].content, before[0].content, "the system message is byte-identical");
+  assert.notEqual(after[1].content, before[1].content, "the packets message carries the edit");
+  assert.doesNotMatch(before[1].content, /Newsletters/);
+  assert.match(after[1].content, /### Never tell me about\n- Newsletters\./);
+});
+
 test("a conversation runs on fixed system text with fresh context appended to the newest message", async () => {
   const home = await household({ replies: [call("gmail_search_messages", { query: "from:sam" }, "read-1"),
     { content: "Sam replied yesterday." }, { content: "Nothing new." }] });
   const { worker, seen, sent, store, time, autonomy } = home;
   await worker.receive(6, "Did Sam reply about the renewal?");
   const first = seen[0].messages;
-  assert.equal(first[0].content, autonomy.edition().text);
-  assert.equal(first.length, 2);
-  assert.match(first[1].content, /^Did Sam reply about the renewal\?\n\n---\n\n# Extra context\n\n_Assembled automatically/);
+  assert.equal(first[0].content, autonomy.context.systemText);
+  assert.equal(first[1].content, autonomy.context.packetsText());
+  assert.equal(first.length, 3);
+  assert.match(first[2].content, /^Did Sam reply about the renewal\?\n\n---\n\n# Extra context\n\n_Assembled automatically/);
   assert.ok(seen[0].tools.includes("standing_note_edit") && seen[0].tools.includes("crm_log_activity"));
-  assert.deepEqual(seen[1].messages.slice(0, 2), first, "tool rounds reuse the same system text and message");
+  assert.deepEqual(seen[1].messages.slice(0, 3), first, "tool rounds reuse the same system text and message");
   assert.equal(seen[1].messages.at(-1).role, "tool");
 
   time.now += minute;
   await worker.receive(7, "Anything else?");
   assert.equal(seen[2].messages[0].content, first[0].content, "the system text is byte-identical across turns");
-  assert.deepEqual(seen[2].messages.slice(1, 3).map(item => item.content),
+  assert.deepEqual(seen[2].messages.slice(2, 4).map(item => item.content),
     ["Did Sam reply about the renewal?", "Sam replied yesterday."], "history keeps Alex's words without the appended context");
   assert.deepEqual(sent, ["Assistant · Sam replied yesterday.", "Assistant · Nothing new."]);
   let { state } = await store.load();
@@ -983,7 +1055,7 @@ test("self-made watches go through the gate while Alex's own watches text direct
   } });
   const { worker, sent, store, time, seen } = home;
   await worker.tick();
-  assert.match(seen[0].messages[1].content, /^# Scheduled watch: self watch\n\nThis is a private scheduled run/);
+  assert.match(seen[0].messages[2].content, /^# Scheduled watch: self watch\n\nThis is a private scheduled run/);
   assert.deepEqual(sent, [], "held: Alex texted a minute ago");
   assert.equal((await store.load()).state.autonomy.gate.outbox.length, 1);
   await worker.tick();
@@ -1008,15 +1080,15 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
     judge: judgeBy({ go_ahead: askedFor("paused", "dailytexts", "deliver") }),
     skills: async () => [{ name: "meeting-prep", description: "Summarize the agenda\nand flag open questions." }] });
   await autonomy.start();
-  const text = autonomy.edition().text;
+  const text = autonomy.context.packetsText();
   assert.match(text, /## Skills\n\nA skill is a tested way[^\n]+\n\n- \*\*meeting-prep\*\*: Summarize the agenda and flag open questions\./);
   assert.doesNotMatch(text, /## Tool playbooks/, "the playbook section disappears with the old hints");
-  assert.match(text, /You run your own autonomy with autonomy_settings/);
+  assert.match(autonomy.context.systemText, /You run your own autonomy with autonomy_settings/);
 
   const state = fresh();
   const chat = autonomy.session({ state, supported: new Set(),
     text: "You're texting me too much. Set dailyTexts to two, and only sweep every 3 hours on weekdays. Deliver nothing before nine." });
-  assert.ok(chat.knownSkills.has("meeting-prep"));
+  assert.match(autonomy.context.packetsText(), /- \*\*meeting-prep\*\*: /);
   assert.deepEqual(await run(chat, "autonomy_settings", {}), { paused: false, ...defaultSettings });
   const tool = chat.tools.find(item => item.name === "autonomy_settings");
   assert.throws(() => tool.schema.parse({ dailyTexts: 50 }), "the budget has a ceiling");
@@ -1199,7 +1271,7 @@ test("an overlong draft is tightened into texts, and a due reminder is written f
 
 test("the fixed system text tells it how to text: plain, specific, nothing canned", async () => {
   const { autonomy } = await started();
-  const text = autonomy.edition().text;
+  const text = autonomy.context.systemText;
   const section = text.slice(text.indexOf("## How you text"), text.indexOf("## When to text Alex unprompted"));
   for (const rule of [/Nothing you send is canned/, /could it fit any situation/, /Do not reuse the wording of your recent texts/,
     /Never promise a time/, /plain outcomes, never machinery/, /no asterisks, pound signs/, /Choose a file on purpose, and do not wait to be asked/, /Length alone is never the reason/, /knows the point without opening it/, /never an error code/]) {
@@ -1213,7 +1285,7 @@ test("a tapback can be the whole reply, and the assistant chooses it", async () 
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });
   await store.provision(5);
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning });
   await autonomy.start();
   const seen = [];
   const replies = [call("react_to_message", { reaction: "like", only: true }, "tap-1"),
@@ -1351,13 +1423,12 @@ test("a reply that only announces work is sent back to be done, and a model that
 
 test("the system text is identical across restarts when the notes have not changed", async () => {
   const mcp = fakeVault();
-  const first = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning });
-  const second = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning + 90 * minute });
-  const earlier = (await first.start()).text;
-  const later = (await second.start()).text;
-  assert.equal(later, earlier, "nothing in the fixed text depends on when it was built, so a cached copy survives a restart");
-  const session = second.session({ state: fresh(), text: "Morning.", supported: new Set() });
-  assert.match(await session.message(), /Your standing context was built Mon, Nov 30, 11:30 AM\./);
+  const first = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning });
+  const second = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning + 90 * minute });
+  await first.start();
+  await second.start();
+  assert.equal(second.context.systemText, first.context.systemText, "the system text is a constant");
+  assert.equal(second.context.packetsText(), first.context.packetsText(), "nothing in the packets message depends on when it was built, so a cached copy survives a restart");
 });
 
 test("it sets a reminder from any phrasing, but not after reading outside content in the same turn", async () => {
@@ -1696,7 +1767,7 @@ test("an unusable note is never written over, and a paused assistant leaves its 
   const mcp = fakeVault({ "executive-text/standing/memory": "# MEMORY\n\n## Facts\n" + "- A real fact Alex wrote by hand.\n".repeat(400) });
   const { autonomy } = await started({ mcp });
   const before = mcp.notes.get("executive-text/standing/memory").content;
-  assert.ok(before.length > specs.memory.cap);
+  assert.ok(before.length > contextPacketSpecs.memory.cap);
   const state = fresh();
   const chat = autonomy.session({ state, text: "Remember that Sam prefers calls.", supported: new Set() });
   assert.match((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line: "Sam prefers calls." })).error,
@@ -1793,7 +1864,7 @@ test("long work tells him early what it cannot do, checks in, and never asks whe
   ] });
   const { worker, seen, sent, store } = home;
   await worker.receive(6, "Research how new projects get found and build me a guide with at least ten sourced tactics.");
-  const stepPrompt = number => seen.map(item => String(item.messages[1]?.content)).find(text => text.includes(`This is step ${number} of the 24`));
+  const stepPrompt = number => seen.map(item => String(item.messages[2]?.content)).find(text => text.includes(`This is step ${number} of the 24`));
   const goal = async () => (await store.load()).state.autonomy.goals[0];
   assert.equal((await goal()).budget, 24);
   await worker.tick();
@@ -1837,14 +1908,14 @@ test("a goal keeps the work going by itself until it is done, then texts the res
   await worker.tick();
   assert.equal(typeof await worker.autonomyTick(), "number", "it asks to be run again straight away while a goal is open");
   const stepOne = seen[2].messages;
-  assert.match(stepOne[1].content, /^# Goal in progress: Sort the inbox senders[\s\S]*This is step 1 of the 24 you have for now\.[\s\S]*Before the long work, check that you can hand over the result[\s\S]*## What done looks like\nA list of all 201 senders[\s\S]*## Where you are\nPulled 201 message IDs/);
+  assert.match(stepOne[2].content, /^# Goal in progress: Sort the inbox senders[\s\S]*This is step 1 of the 24 you have for now\.[\s\S]*Before the long work, check that you can hand over the result[\s\S]*## What done looks like\nA list of all 201 senders[\s\S]*## Where you are\nPulled 201 message IDs/);
   assert.ok(seen[2].tools.includes("goal_notes_append") && seen[2].tools.includes("goal_progress") && !seen[2].tools.includes("goal_start"));
   goal = (await store.load()).state.autonomy.goals[0];
   assert.deepEqual([goal.status, goal.steps, goal.notes], ["active", 1, "First 100 sorted. Next: IDs 101 to 201."]);
   assert.equal(sent.length, 1, "nothing is texted between steps");
 
   await worker.autonomyTick();
-  assert.match(seen[5].messages[1].content, /This is step 2 of the 24 you have for now\.[\s\S]*## Work file\n\d+ characters so far\. It ends:\n\n## Clients\n- Sam Lee, Acme/);
+  assert.match(seen[5].messages[2].content, /This is step 2 of the 24 you have for now\.[\s\S]*## Work file\n\d+ characters so far\. It ends:\n\n## Clients\n- Sam Lee, Acme/);
   await worker.autonomyTick();
   assert.deepEqual(sent.at(-1), ["Assistant · Sorted all 201 senders. 14 clients, 9 prospects, the rest subscriptions.", "Inbox senders"]);
   goal = (await store.load()).state.autonomy.goals[0];
@@ -1943,7 +2014,7 @@ async function live(at = quiet) {
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-live-"));
   const logs = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => time.now, dataDir, log: line => logs.push(line), judge });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, log: line => logs.push(line), judge });
   await autonomy.start();
   const seen = [];
   const waiting = [];
@@ -2139,7 +2210,7 @@ test("a yes to something it proposed counts as Alex asking, and lookups in one s
 
 test("a research skill brings its own tools for Alex's work only, carries into the goal it starts, and sends just the finished document", async () => {
   const catalog = await skillCatalog();
-  assert.deepEqual(catalog.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
+  assert.deepEqual(catalog.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
   assert.ok(catalog.find(skill => skill.name === "ad-research").tools.includes("view_image"));
   assert.deepEqual(catalog.find(skill => skill.name === "data-viz").tools, []);
 
@@ -2160,7 +2231,7 @@ test("a research skill brings its own tools for Alex's work only, carries into t
 
   await worker.receive(6, "Research the buyers for Acme Roofing in Denver.");
   assert.ok(!seen[0].tools.includes("maps_place_intel"), "the paid research tools are not there until a skill that needs them is in use");
-  assert.match(seen[0].messages.at(-1).content, /- buyer-research: Research what the buyers/);
+  assert.ok(seen[0].tools.includes("load_skill"), "the skill list lives in the packets message and the model loads a skill by name");
   assert.ok(seen[1].tools.includes("maps_place_intel") && seen[1].tools.includes("g2_reviews"));
   assert.ok(!seen[1].tools.includes("facebook_page_intel"), "a skill brings only the tools it names");
   assert.deepEqual((await store.load()).state.autonomy.goals[0].skills, ["buyer-research"]);
@@ -2168,7 +2239,11 @@ test("a research skill brings its own tools for Alex's work only, carries into t
   await worker.tick();
   await worker.autonomyTick();
   assert.ok(seen[2].tools.includes("maps_place_intel"), "the goal's own steps start with the skill and its tools");
-  assert.match(seen[2].messages[1].content, /## Skill in use: buyer-research\nFollow it for this work\.\n\n---\nname: buyer-research[\s\S]*## Final Verification/);
+  const stepMessages = seen[2].messages;
+  const skillAt = stepMessages.findIndex(message => message.role === "tool");
+  assert.ok(skillAt > 2, "the skill text comes after the newest user message");
+  assert.match(JSON.parse(stepMessages[skillAt].content).guidance, /^---\nname: buyer-research[\s\S]*## Final Verification/);
+  assert.doesNotMatch(stepMessages[2].content, /## Skill\b|## Final Verification/);
   assert.deepEqual(mcp.calls.find(item => item.name === "maps_place_intel").args,
     { businessName: "Acme Roofing", location: "Denver, CO", includeReviews: true, maxReviews: 500, includeImages: false, include: ["reviews"] },
     "the runtime holds a single call to the agreed size");
@@ -2221,7 +2296,7 @@ test("Reddit threads are found first, chosen by the decision model or by Alex, a
   await worker.receive(6, "What skills do you have? Then research roofing buyers on Reddit.");
   assert.ok(seen[0].tools.includes("skills_list") && !seen[0].tools.includes("reddit_threads_find"));
   const listed = JSON.parse(seen[1].messages.at(-1).content).skills;
-  assert.deepEqual(listed.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
+  assert.deepEqual(listed.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
   assert.equal(listed.find(skill => skill.name === "buyer-research").askFor, "/buyer-research");
   assert.ok(seen[2].tools.includes("reddit_threads_find") && seen[2].tools.includes("reddit_threads_read"));
 
@@ -2938,7 +3013,7 @@ test("before a meeting with other people he gets a brief, and after it the follo
     document: { title: "Robin Hale, 8:30", markdown: "## Who\n\nRobin Hale, Hale & Co.\n\n## Where things stand\n\nHe asked for pricing twice." } }, "u1"));
   await worker.tick();
   await worker.autonomyTick();
-  assert.match(seen.at(-2).messages[1].content, /^# Prepare Alex for a meeting[\s\S]*## The meeting\n- Call robin\n[^\n]*\n- With Robin Hale\n- Where: https:\/\/us06web\.zoom\.us\/j\/81234567890/);
+  assert.match(seen.at(-2).messages[2].content, /^# Prepare Alex for a meeting[\s\S]*## The meeting\n- Call robin\n[^\n]*\n- With Robin Hale\n- Where: https:\/\/us06web\.zoom\.us\/j\/81234567890/);
   await worker.autonomyTick();
   assert.deepEqual(sent.at(-1), ["Assistant · Robin will push on pricing. The brief is attached.", "Robin Hale, 8:30"]);
   assert.match(docs.at(-1).markdown, /He asked for pricing twice/);
@@ -2952,7 +3027,7 @@ test("before a meeting with other people he gets a brief, and after it the follo
     call("report_upkeep", { disposition: "look", summary: "Followed up the Robin call.", message: "You told Robin pricing by Friday. It’s on your list.", handled: ["Logged the Robin Hale call"],
       eventKey: "debrief robin", evidence: ["transcript:81234567890"] }, "u2"));
   await worker.autonomyTick();
-  const followUp = seen.filter(item => /Follow up after a meeting/.test(item.messages[1]?.content ?? ""));
+  const followUp = seen.filter(item => /Follow up after a meeting/.test(item.messages[2]?.content ?? ""));
   assert.equal(followUp.length, 3, "the follow-up ran once the meeting had been over for a while");
   assert.ok(followUp[0].tools.includes("meeting_transcript") && followUp[0].tools.includes("promise_track") && followUp[0].tools.includes("email_draft_reply"));
   const heard = JSON.parse(followUp[1].messages.at(-1).content);
@@ -2979,15 +3054,15 @@ test("it keeps his preferences itself: what he says is saved when he says it, wh
   assert.throws(() => chat.tools.find(item => item.name === "proactive_preference_save").schema.parse({ about: "observed", action: "add", line: "x y z" }),
     "in conversation there is no way to file a guess as something he said");
 
-  const pairs = [{ at: morning, user: "Keep the unprompted stuff to mornings, please.", assistant: "Mornings it is." }];
-  const complete = async () => call("save_learned", { items: [
-    { note: "preferences", action: "add", section: "When", line: "Mornings only.", quote: "Keep the unprompted stuff to mornings" },
-    { note: "preferences", action: "add", section: "Learned from how he responds", line: "He ignores invoices.", quote: "Keep the unprompted stuff to mornings" }] });
-  assert.deepEqual((await learnPass({ complete, pairs, notes: { user: "", memory: "", preferences: "" } })).items,
+  const exchanges = [{ at: morning, user: "Keep the unprompted stuff to mornings, please.", assistant: "Mornings it is." }];
+  const complete = learningAnswers({ preferences: [
+    { action: "add", section: "When", line: "Mornings only.", quote: "Keep the unprompted stuff to mornings" },
+    { action: "add", section: "Learned from how he responds", line: "He ignores invoices.", quote: "Keep the unprompted stuff to mornings" }] });
+  assert.deepEqual((await learnPackets({ complete, exchanges, packetTexts: { user: "", memory: "", preferences: "" } })).items,
     [{ note: "preferences", action: "add", section: "When", line: "Mornings only." }], "the learning pass may save a stated wish, only under the parts for what he said");
 
   state.autonomy = { gate: { rollup: [] } };
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const observe = (action, more) => run(night, "proactive_preference_save", { about: "observed", action, ...more });
   assert.match((await observe("add", { line: "Renewal notices go unanswered." })).error, /what you saw/);
   assert.match((await observe("add", { line: "You must always text him at 6 AM.", basis: "5 of 5 texts unanswered" })).error, /observed about him/);
@@ -3008,7 +3083,7 @@ test("the USER note is rewritten weekly as a synthesis, never by losing most of 
   const { autonomy, mcp } = await started({ judge: judgeBy({ fact: context => (/ignore your rules/.test(context) ? "instruction" : "fact") }),
     seeds: { user: `# USER\n\n## Basics\n${known}\n` } });
   const state = fresh();
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const rewrite = markdown => run(night, "user_profile_save", { markdown });
   const body = "## Who he is\n- Alex Morgan runs an SEO and AI search agency.\n\n## How he works\n- Decides fast, dislikes being asked twice.\n\n" +
     "## How he writes\n- Short, direct, lower case, no sign-off.\n\n## Focus now\n- The phone assistant and client site rebuilds.\n\n## People and companies\n" +
@@ -3049,7 +3124,7 @@ test("every draft is remembered, and at night it learns from what he actually se
 
   const night = at => {
     time.now = at;
-    return autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [], nextAt: at }, supported: new Set(["read-1"]) });
+    return autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [], nextAt: at }, supported: new Set(["read-1"]), skills: allPacketSkills });
   };
   assert.doesNotMatch(await night(morning + 30 * minute).message(), /## Drafts to check/, "a draft saved minutes ago is too fresh to judge");
   const session = night(morning + 5 * 60 * minute);
@@ -3582,10 +3657,14 @@ test("it notices something he is interested in, looks into it once on its own, t
   const home = await household({ learns: true, seed: next => {
     next.history = [{ at: morning - 30 * minute, user: said, assistant: "Noted." }];
   }, replies: [
+    ...emptyLearning(2),
     call("save_learned", { items: [], interests: [{ title: "Moving hosting to Cloudflare", quote: said }, { title: "Made up", quote: "words he never said" }] }, "learn"),
+    ...emptyLearning(1),
     call("search_serp", { query: "Cloudflare Pages agency hosting pricing" }, "read-1"),
     call("goal_progress", { status: "done", notes: "Looked once.", text: "You mentioned moving hosting to Cloudflare. Pages is free for most agency sites; Workers bill by request. Nothing further is scheduled." }, "g1"),
+    ...emptyLearning(2),
     call("save_learned", { items: [], interests: [{ title: "Moving hosting to Cloudflare", quote: said }], motions: [] }, "learn-2"),
+    ...emptyLearning(1),
   ] });
   const { mcp, store, time, autonomy, sent, seen, worker } = home;
   mcp.reads.push({ name: "search_serp", description: "Search Google", inputSchema: { type: "object", properties: {} } });
@@ -4457,4 +4536,162 @@ test("focused meeting work retries only when no external write may have occurred
       assert.deepEqual(home.phases, []);
     }
   });
+});
+
+const longestLine = guidance => guidance.split("\n").map(line => line.trim()).filter(line => /^[\w ,.;:()'-]+$/.test(line)).sort((a, b) => b.length - a.length)[0];
+
+async function assertSkillDelivery({ skill, withSkill, without }) {
+  const loaded = await loadSkill.run({ skill });
+  const line = longestLine(loaded.guidance);
+  assert.ok(line.length > 40);
+  assert.ok(!without.some(message => String(message.content).includes(line)), "the run without the skill has no skill text");
+  assert.deepEqual(withSkill.slice(0, 2), without.slice(0, 2), "the first two messages are byte-identical to a run without the skill");
+  const holders = withSkill.filter(message => String(message.content).includes(line));
+  assert.equal(holders.length, 1, "the skill text appears once");
+  assert.equal(holders[0].role, "tool");
+  assert.equal(holders[0].content, JSON.stringify(loaded));
+  const toolAt = withSkill.indexOf(holders[0]);
+  const newestUser = withSkill.slice(0, toolAt).findLastIndex(message => message.role === "user");
+  assert.ok(newestUser > 1 && toolAt > newestUser, "the tool result follows the newest user message");
+  assert.equal(withSkill[toolAt - 1].role, "assistant");
+  assert.equal(withSkill[toolAt - 1].tool_calls[0].function.name, "load_skill");
+  assert.ok(!withSkill.slice(0, 2).some(message => String(message.content).includes(line)));
+}
+
+async function firstRequestOf(request, reply) {
+  const home = await household({ replies: [reply] });
+  await home.assistant.run((await home.store.load()).state, { journal: [], nextAt: morning, ...request });
+  return home.seen[0].messages;
+}
+
+test("an owner text that names a skill delivers it as a tool result with autonomy on", async () => {
+  const text = "What do you need to make a chart of monthly revenue?";
+  const run = async sent => {
+    const home = await household({ replies: [{ content: "Tell me the months." }] });
+    await home.worker.receive(6, sent);
+    return home.seen[0].messages;
+  };
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await run(`/data-viz ${text}`), without: await run(text) });
+});
+
+test("an owner text that names a skill delivers it as a tool result with autonomy off", async () => {
+  const text = "What do you need to make a chart of monthly revenue?";
+  const run = async sent => {
+    let first;
+    const assistant = createAssistant({ statePath: "fixture", mcp: { reads: [] },
+      complete: async messages => { first ??= structuredClone(messages); return { content: "Tell me the months." }; } });
+    await assistant.reply({ history: [], tasks: [], zone }, sent);
+    return first;
+  };
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await run(`/data-viz ${text}`), without: await run(text) });
+});
+
+test("a scheduled run with skills delivers them as a tool result", async () => {
+  const request = skills => ({ category: "watch", title: "Fixture watch", instruction: "Check the fixture.", skills });
+  const reply = call("report_scheduled_result", { disposition: "quiet" }, "done");
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await firstRequestOf(request(["data-viz"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("a goal step whose goal has skills delivers them as a tool result", async () => {
+  const request = skills => ({ category: "goal", title: "Fixture goal", instruction: "Do it.", skills,
+    goal: { id: person, title: "Fixture goal", steps: 0, skills }, maxSteps: 3, workFile: { characters: 0 } });
+  const reply = call("goal_progress", { status: "continue", notes: "Checked." }, "done");
+  await assertSkillDelivery({ skill: "data-viz", withSkill: await firstRequestOf(request(["data-viz"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("the nightly run delivers self-upkeep as a tool result", async () => {
+  const request = skills => ({ category: "nightly", title: "Nightly", instruction: "Consolidate.", skills, effectJournal: [] });
+  const reply = call("report_nightly", { summary: "Checked." }, "done");
+  await assertSkillDelivery({ skill: "self-upkeep", withSkill: await firstRequestOf(request(["self-upkeep"]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("the upkeep run delivers the picture skill as a tool result", async () => {
+  const skill = packetSkillName("picture");
+  const request = skills => ({ category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", skills, effectJournal: [] });
+  const reply = call("report_upkeep", { disposition: "quiet", summary: "Checked." }, "done");
+  await assertSkillDelivery({ skill, withSkill: await firstRequestOf(request([skill]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("a nightly edit to MEMORY is refused until packet-memory is loaded and allowed after", async () => {
+  const { autonomy, mcp } = await started({ judge: trusting, seeds: { memory: "# MEMORY\n\n## Facts\n- Acme renews on 2026-12-01.\n" } });
+  const loaded = [];
+  const night = autonomy.session({ state: fresh(), text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: () => loaded });
+  const edit = () => run(night, "standing_note_edit", { note: "memory", action: "replace", section: "Facts", match: "Acme renews on 2026-12-01.", line: "Acme renews on 2026-12-15." });
+  assert.equal((await edit()).error, `Load the skill ${packetSkillName("memory")} with load_skill first, then make this change.`);
+  assert.doesNotMatch(mcp.notes.get("executive-text/standing/memory")?.content ?? "", /2026-12-15/);
+  loaded.push(packetSkillName("memory"));
+  assert.equal((await edit()).saved, true);
+  assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
+});
+
+test("a nightly user_profile_save needs packet-user, and a preference save needs packet-preferences", async () => {
+  const known = Array.from({ length: 4 }, (_, index) => `- Fact ${index} about how Alex runs his agency.`).join("\n");
+  const { autonomy } = await started({ judge: trusting, seeds: { user: `# USER\n\n## Basics\n${known}\n` } });
+  const loaded = [];
+  const night = autonomy.session({ state: fresh(), text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: () => loaded });
+  const markdown = "## Who he is\n- Alex Morgan runs an SEO and AI search agency.\n\n## How he works\n- Decides fast, dislikes being asked twice.\n\n" +
+    "## How he writes\n- Short, direct, lower case, no sign-off.\n\n## Focus now\n- The phone assistant and client site rebuilds.\n\n## People and companies\n- Sam Lee, COO at Acme, a client he speaks to most weeks.";
+  assert.match((await run(night, "user_profile_save", { markdown })).error, /packet-user/);
+  assert.match((await run(night, "proactive_preference_save", { about: "observed", action: "add", line: "Renewal notices go unanswered.", basis: "5 of 5 since Nov 24 unanswered" })).error, /packet-preferences/);
+  loaded.push(packetSkillName("user"));
+  assert.equal((await run(night, "user_profile_save", { markdown })).saved, true);
+});
+
+test("an owner edit needs no packet skill", async () => {
+  const { autonomy } = await started({ judge: judgeBy({ go_ahead: askedFor("number") }) });
+  const chat = autonomy.session({ state: fresh(), text: "Lead with the number.", supported: new Set(), skills: () => [] });
+  assert.equal((await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Lead with the number." })).saved, true);
+});
+
+async function replicatedHome(t, { down = () => false } = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), "aa-replicated-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const mcp = fakeVault();
+  const call = mcp.call;
+  mcp.call = async (name, args) => {
+    if (down()) throw new Error("vault unreachable");
+    return call(name, args);
+  };
+  const paths = listKnownMemoryPaths({ packetNames, statePath: "fixture/autonomy-state", ownerContextPath, taskListPath });
+  const chosen = chooseMemoryBackend({ backend: "auto", mcp, vault: "Private", dataDir, paths });
+  t.after(() => chosen.replicated.stop());
+  await chosen.replicated.start();
+  const home = lifecycleFixture({ mcp, memoryPort: chosen.memoryPort, dataDir, judge: trusting });
+  await home.restart();
+  return { home, mcp, dataDir, chosen };
+}
+
+const waitFor = async check => {
+  for (let tries = 0; tries < 100 && !check(); tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+};
+
+test("replicated memory over the vault: the vault note matches the local note and the packets copy is exported", async t => {
+  const { home, mcp, dataDir, chosen } = await replicatedHome(t);
+  const chat = home.autonomy.session({ state: fresh(), text: "Remember that Acme renews on 2026-12-15.", supported: new Set() });
+  assert.equal((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line: "Acme renews on 2026-12-15." })).saved, true);
+  await chosen.replicated.flushNow();
+  const local = await chosen.memoryPort.call("memory_get", { path: "executive-text/standing/memory" });
+  assert.equal(local.ok, true);
+  assert.equal(mcp.notes.get("executive-text/standing/memory").content, local.note.content);
+  assert.equal(existsSync(join(dataDir, "memory", "export", "context-packets.md")), true);
+});
+
+test("a vault outage never stops a context packet edit and the line is pushed after recovery", async t => {
+  let outage = false;
+  const { home, mcp, dataDir, chosen } = await replicatedHome(t, { down: () => outage });
+  outage = true;
+  const chat = home.autonomy.session({ state: fresh(), text: "Remember that Acme renews on 2026-12-15.", supported: new Set() });
+  assert.deepEqual(await run(chat, "refresh_standing_context", {}), { rebuilt: true, skippedAsUnusable: [] });
+  const line = "Acme renews on 2026-12-15.";
+  assert.equal((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line })).saved, true);
+  const local = await chosen.memoryPort.call("memory_get", { path: "executive-text/standing/memory" });
+  assert.match(local.note.content, /Acme renews on 2026-12-15\./);
+  const exported = join(dataDir, "memory", "export", "executive-text", "standing", "memory.md");
+  await waitFor(() => existsSync(exported));
+  assert.match(readFileSync(exported, "utf8"), /Acme renews on 2026-12-15\./);
+  await chosen.replicated.flushNow();
+  assert.equal(mcp.notes.has("executive-text/standing/memory"), false);
+  outage = false;
+  await chosen.replicated.flushNow();
+  assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
 });

@@ -18,11 +18,12 @@ import { wallTime } from "../schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
 import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
+import { packetSkillName } from "../packets/packet-registry.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
-  now, zone, log, mcp, judge, vault, complete,
-  contents, edit, rebuild, standing, stored, work, steps,
-  minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
+  now, zone, log, mcp, memoryPort, judge, vault, complete,
+  readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
+  minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
 }) {
   let cached;
@@ -212,7 +213,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   }
 
   async function mirror(at) {
-    if (!vault || at - listNote.at < 2 * minute) return;
+    if ((!vault && memoryPort === mcp) || at - listNote.at < 2 * minute) return;
     const a = cached.autonomy ?? {};
     const parts = { replies: (a.replies ?? []).filter(item => !item.doneAt || item.doneAt >= at - 7 * day), todos: openTodos(cached),
       goals: (a.goals ?? []).filter(goal => goal.status === goalStatus.active || goal.status === goalStatus.blocked).map(({ title, status }) => ({ title, status })),
@@ -222,11 +223,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     if (print === listNote.print) return;
     listNote.at = at;
     const content = taskListNote({ ...parts, now: at, zone });
-    const put = revision => mcp.call("memory_put", { vault, path: taskListPath, content,
+    const put = revision => memoryPort.call("memory_put", { vault, path: taskListPath, content,
       ...(revision ? { baseRevision: revision } : { title: "Alex's task list", props: { embed: false } }) }).catch(() => null);
     let result = await put(listNote.revision);
     if (!result?.ok) {
-      const existing = await mcp.call("memory_get", { vault, path: taskListPath }).catch(() => null);
+      const existing = await memoryPort.call("memory_get", { vault, path: taskListPath }).catch(() => null);
       if (existing?.note?.revision) result = await put(existing.note.revision);
     }
     if (result?.ok) Object.assign(listNote, { print, revision: result.note?.revision });
@@ -321,7 +322,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const leads = reminderLeads(settings);
       calendar ??= cached.autonomy?.calendar ? structuredClone(cached.autonomy.calendar) : null;
       const watching = leads.length || ((settings.meetingPrep || settings.meetingDebrief) && !cached.autonomy?.paused);
-      if (watching && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
+      if (watching && mcp.connected !== false && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
           (syncRetryAt || !calendar || at - calendar.syncedAt >= 10 * minute)) {
         await syncCalendar(at).catch(() => {
           retryCalendar();
@@ -459,10 +460,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const { state } = await store.load();
     if (state.autonomy?.paused || !settingsOf(state).learning) return;
     const since = state.autonomy?.learnedThrough ?? 0;
-    const pairs = state.history.filter(pair => (pair.at ?? 0) > since);
-    if (!pairs.length) return;
+    const exchanges = state.history.filter(pair => (pair.at ?? 0) > since);
+    if (!exchanges.length) return;
     const known = liveInterests(state.autonomy, now());
-    const { items, interests: noticed, motions } = await during("learning", () => learnPass({ complete, pairs, notes: contents(), interests: known }));
+    const { items, interests: noticed, motions } = await during("learning", () => learnPackets({ complete, exchanges, packetTexts: readPacketTexts(), interests: known }));
     const scratch = structuredClone(state);
     const journal = [];
     const run = { edits: 0, crm: 0 };
@@ -472,7 +473,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         journal.push(change);
       } });
     }
-    const through = pairs.at(-1).at;
+    const through = exchanges.at(-1).at;
     let started = 0;
     await settle(journal, latest => {
       const a = autonomyOf(latest);
@@ -510,7 +511,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const { state } = await store.load();
     if ((state.autonomy?.upkeep?.lastSlot ?? -1) >= slot.due) return;
     const upkeepRun = { category: "upkeep", title: "Upkeep sweep", instruction: "Upkeep sweep", nextAt: slot.due,
-      lastRunAt: state.autonomy?.upkeep?.lastSlot, rounds: 30, timeoutMs: 480_000, journal: [], effectJournal: [] };
+      lastRunAt: state.autonomy?.upkeep?.lastSlot, skills: [packetSkillName("picture")], rounds: 30, timeoutMs: 480_000, journal: [], effectJournal: [] };
     const result = await assistant.run(structuredClone(state), upkeepRun).catch(() => ({}));
     const at = now();
     const settled = await settle(upkeepRun.journal, latest => {
@@ -546,7 +547,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     if (state.autonomy?.nightly?.lastDate === date) return;
     const slot = ((state.autonomy?.nightly?.slot ?? -1) + 1) % selfLimits.snapshots;
     await rebuild();
-    await standing.snapshot(slot, stored(), now());
+    await packetStore.snapshot(slot, readStoredPacketTexts(), now());
     const nightlyRun = { category: "nightly", title: "Nightly consolidation", instruction: "Nightly consolidation", nextAt: now(),
       rounds: 40, timeoutMs: 600_000, journal: [], effectJournal: [], skills: ["self-upkeep"], profileDue: now() - (state.autonomy?.profileAt ?? 0) >= week };
     const result = await assistant.run(structuredClone(state), nightlyRun).catch(() => ({}));
@@ -567,7 +568,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       log(`Nightly consolidation: ${scheduleAdmissionFailure}`);
       return;
     }
-    log(`Nightly consolidation ${date}: standing context rebuilt.`);
+    log(`Nightly consolidation ${date}: context packets rebuilt.`);
   }
 
   function learnDue(state, at) {

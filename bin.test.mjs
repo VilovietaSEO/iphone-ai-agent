@@ -31,3 +31,12 @@ test("the package is publishable and ships its entry point", () => {
   assert.ok(pkg.files.includes("bin"));
   assert.ok(pkg.files.includes("install.sh"));
 });
+
+test("the packed files include no test file", () => {
+  const run = spawnSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8", cwd: new URL("./", import.meta.url).pathname });
+  assert.equal(run.status, 0);
+  const files = JSON.parse(run.stdout)[0].files.map(file => file.path);
+  assert.deepEqual(files.filter(path => path.endsWith(".test.mjs")), []);
+  assert.ok(files.includes("memory/choose-memory-backend.mjs"));
+  assert.ok(files.includes("packets/render-packets.mjs"));
+});
