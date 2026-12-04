@@ -24,7 +24,7 @@
   <a href="docs/t-mobile-prepaid.md#find-an-iphone-around-100">Find a used iPhone</a> · <a href="docs/spare-mac.md#give-the-agent-its-own-imessage-address">Set up iMessage</a>
 </p>
 
-Text it from your iPhone to get a calendar and inbox rundown, set a reminder, or ask it to watch for a change and text you when it has an update. An always-on Mac runs the assistant and replies through Messages. OpenRouter supplies the model. MCP Scraper supplies connected tools and a private Memory vault for assistant state.
+iPhone AI Agent is a self-hosted AI agent and personal AI assistant for iPhone: an AI that texts you over iMessage. Text it from your iPhone to get a calendar and inbox rundown, set a reminder, or ask it to watch for a change and text you when it has an update. An always-on Mac runs the assistant and replies through Messages. OpenRouter supplies the model. MCP Scraper supplies connected tools and a private Memory vault for assistant state.
 
 <h2 align="center">Integrations</h2>
 
