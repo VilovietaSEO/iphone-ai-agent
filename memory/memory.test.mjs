@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
 import { flushOutbox } from "./flush-outbox.mjs";
+import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -279,4 +280,84 @@ test("flush outbox: an empty outbox makes no replica call", async () => {
   const fixture = createFlushFixture(async () => ({ ok: true, note: { path: "x.md", revision: 1 } }));
   assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 0 });
   assert.equal(fixture.calls.length, 0);
+});
+
+const createReconcileFixture = () => {
+  const database = openMemoryDatabase({ file: temporaryDatabase().file });
+  const localMemory = createSqliteMemory({ database });
+  const ledger = createReplicationLedger({ database });
+  const replicaMemory = createReferencePort();
+  const replicaCalls = [];
+  const reachable = { value: true };
+  const replica = { call: async (name, args) => {
+    replicaCalls.push(name);
+    if (!reachable.value) throw new Error("offline");
+    return replicaMemory.call(name, args);
+  } };
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  const paths = ["n/one", "n/two", "n/three"];
+  const reconcile = () => reconcileWithReplica({ localMemory, ledger, replicaMemory: replica, vault: "Private", paths, conflictsDir });
+  return { localMemory, ledger, replicaMemory, reachable, replicaCalls, conflictsDir, reconcile };
+};
+
+const localText = async (fixture, path) => (await fixture.localMemory.call("memory_get", { path })).note?.content;
+
+test("reconcile: an empty local database restores every known path the replica has", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  await fixture.replicaMemory.call("memory_put", { path: "n/two", content: "second" });
+  assert.deepEqual(await fixture.reconcile(), { reachable: true });
+  assert.equal(await localText(fixture, "n/one"), "first");
+  assert.equal(await localText(fixture, "n/two"), "second");
+  assert.equal(await localText(fixture, "n/three"), undefined);
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 1);
+  assert.equal(fixture.ledger.pending().length, 0);
+});
+
+test("reconcile: a replica changed behind our back with nothing pending is pulled", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  await fixture.reconcile();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "edited in the vault", baseRevision: 1 });
+  await fixture.reconcile();
+  assert.equal(await localText(fixture, "n/one"), "edited in the vault");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 2);
+});
+
+test("reconcile: both changed keeps the local version and saves the replica's text under conflicts", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  await fixture.reconcile();
+  const local = await fixture.localMemory.call("memory_put", { path: "n/one", content: "local edit" });
+  fixture.ledger.enqueue("n/one", local.note.revision);
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "vault edit", baseRevision: 1 });
+  await fixture.reconcile();
+  assert.equal(await localText(fixture, "n/one"), "local edit");
+  const [kept] = readdirSync(fixture.conflictsDir);
+  assert.match(kept, /^n-one-.*\.md$/);
+  assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault edit");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 2);
+  assert.equal(fixture.ledger.pending().length, 1);
+});
+
+test("reconcile: an unreachable replica returns reachable false and changes nothing", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.localMemory.call("memory_put", { path: "n/one", content: "local only" });
+  fixture.reachable.value = false;
+  assert.deepEqual(await fixture.reconcile(), { reachable: false });
+  assert.equal(fixture.ledger.pending().length, 0);
+  assert.deepEqual(fixture.ledger.knownPaths(), []);
+  assert.equal((await fixture.localMemory.call("memory_get", { path: "n/one" })).note.revision, 1);
+});
+
+test("reconcile: a second reconcile makes no local write", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  await fixture.localMemory.call("memory_put", { path: "n/two", content: "only here" });
+  await fixture.reconcile();
+  const revisions = async () => [await fixture.localMemory.call("memory_get", { path: "n/one" }), await fixture.localMemory.call("memory_get", { path: "n/two" })].map(result => result.note.revision);
+  const before = await revisions();
+  await fixture.reconcile();
+  assert.deepEqual(await revisions(), before);
+  assert.deepEqual(fixture.ledger.pending().map(row => row.path), ["n/two"]);
 });
