@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -155,4 +156,44 @@ test("note export: the file has mode 600 and its folders mode 700", async () => 
   await settle();
   assert.equal(statSync(join(dir, "executive-text/owner-context-v1.md")).mode & 0o777, 0o600);
   assert.equal(statSync(join(dir, "executive-text")).mode & 0o777, 0o700);
+});
+
+test("replication ledger: a second enqueue of a path leaves one row with the newer revision", () => {
+  const ledger = createReplicationLedger({ database: openMemoryDatabase({ file: temporaryDatabase().file }) });
+  ledger.enqueue("a/note", 1);
+  ledger.enqueue("a/note", 2);
+  assert.deepEqual(ledger.pending().map(({ path, queuedRevision }) => ({ path, queuedRevision })), [{ path: "a/note", queuedRevision: 2 }]);
+});
+
+test("replication ledger: acknowledging an older queued revision keeps the newer row and records the replica revision", () => {
+  const ledger = createReplicationLedger({ database: openMemoryDatabase({ file: temporaryDatabase().file }) });
+  ledger.enqueue("a/note", 1);
+  ledger.enqueue("a/note", 2);
+  ledger.acknowledge("a/note", 1, 7);
+  assert.equal(ledger.pending().length, 1);
+  assert.equal(ledger.replicaRevisionOf("a/note"), 7);
+  ledger.acknowledge("a/note", 2, 8);
+  assert.equal(ledger.pending().length, 0);
+  assert.equal(ledger.replicaRevisionOf("a/missing"), undefined);
+});
+
+test("replication ledger: known paths list every path in the replica state and the outbox", () => {
+  const ledger = createReplicationLedger({ database: openMemoryDatabase({ file: temporaryDatabase().file }) });
+  ledger.recordReplicaRevision("b/recorded", 3);
+  ledger.enqueue("a/queued", 1);
+  ledger.noteAttempt("a/queued");
+  assert.deepEqual(ledger.knownPaths(), ["a/queued", "b/recorded"]);
+  assert.equal(ledger.pending()[0].attempts, 1);
+});
+
+test("replication ledger: the ledger survives closing and reopening the database", () => {
+  const { file } = temporaryDatabase();
+  const first = openMemoryDatabase({ file });
+  const ledger = createReplicationLedger({ database: first });
+  ledger.enqueue("a/note", 4);
+  ledger.recordReplicaRevision("a/other", 9);
+  first.close();
+  const reopened = createReplicationLedger({ database: openMemoryDatabase({ file }) });
+  assert.equal(reopened.pending()[0].queuedRevision, 4);
+  assert.equal(reopened.replicaRevisionOf("a/other"), 9);
 });
