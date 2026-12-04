@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { createSqliteMemory } from "./create-sqlite-memory.mjs";
+import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
+import { validateMemoryPath } from "./validate-memory-path.mjs";
 
 function createReferencePort({ honorsBaseRevision = true } = {}) {
   const notes = new Map();
@@ -36,4 +42,84 @@ test("a port that ignores baseRevision fails the stale-revision test and only th
   }
   assert.equal(failed.length, 1);
   assert.match(failed[0], /old revision is a conflict/);
+});
+
+const temporaryDatabase = () => {
+  const directory = mkdtempSync(join(tmpdir(), "memory-test-"));
+  return { directory, file: join(directory, "memory", "memory.db") };
+};
+
+const createSqlitePort = options => {
+  const { file } = temporaryDatabase();
+  return createSqliteMemory({ database: openMemoryDatabase({ file }), ...options });
+};
+
+runMemoryPortContract({ test, assert, createPort: () => createSqlitePort() });
+
+test("sqlite memory: an invalid path is refused, including a parent segment", async () => {
+  const port = createSqlitePort();
+  for (const path of ["../escape", "a/../b", "a b", "", "a//b", "x/".repeat(7)]) {
+    assert.deepEqual(await port.call("memory_put", { path, content: "x" }), { ok: false, error: "invalid path" });
+  }
+  assert.deepEqual(validateMemoryPath("executive-text/standing/soul"), { ok: true });
+});
+
+test("sqlite memory: the database is in WAL mode, at version 1, with file mode 600", () => {
+  const { file } = temporaryDatabase();
+  const database = openMemoryDatabase({ file });
+  assert.equal(database.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
+  assert.equal(database.prepare("PRAGMA user_version").get().user_version, 1);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(dirname(file)).mode & 0o777, 0o700);
+  database.exec("PRAGMA user_version = 2");
+  database.close();
+  assert.throws(() => openMemoryDatabase({ file }), /newer version/);
+});
+
+test("sqlite memory: a row that fails its schema is reported as unreadable", async () => {
+  const { file } = temporaryDatabase();
+  const database = openMemoryDatabase({ file });
+  database.exec("insert into notes(path, content, revision, updated_at) values ('bad/row', 'x', 1, 1)");
+  database.exec("PRAGMA ignore_check_constraints = 1");
+  database.exec("update notes set revision = 0 where path = 'bad/row'");
+  const port = createSqliteMemory({ database });
+  assert.deepEqual(await port.call("memory_get", { path: "bad/row" }), { ok: false, error: "memory row unreadable" });
+});
+
+test("sqlite memory: content over the limit is refused", async () => {
+  const port = createSqlitePort();
+  const result = await port.call("memory_put", { path: "big/note", content: "a".repeat(200_001) });
+  assert.deepEqual(result, { ok: false, error: "note too large" });
+  assert.deepEqual(await port.call("memory_get", { path: "big/note" }), { ok: false, error: "note not found" });
+});
+
+test("sqlite memory: two connections to the same file see each other's committed writes", async () => {
+  const { file } = temporaryDatabase();
+  const first = createSqliteMemory({ database: openMemoryDatabase({ file }) });
+  const second = createSqliteMemory({ database: openMemoryDatabase({ file }) });
+  await first.call("memory_put", { path: "shared/note", content: "from first" });
+  assert.equal((await second.call("memory_get", { path: "shared/note" })).note.content, "from first");
+  await second.call("memory_put", { path: "shared/note", content: "from second", baseRevision: 1 });
+  assert.equal((await first.call("memory_get", { path: "shared/note" })).note.revision, 2);
+});
+
+test("sqlite memory: afterWrite runs once per successful put and not on a conflict", async () => {
+  const written = [];
+  const port = createSqlitePort({ afterWrite: entry => written.push(entry) });
+  await port.call("memory_put", { path: "hook/note", content: "one" });
+  await port.call("memory_put", { path: "hook/note", content: "two", baseRevision: 1 });
+  await port.call("memory_put", { path: "hook/note", content: "three", baseRevision: 1 });
+  assert.deepEqual(written, [
+    { path: "hook/note", content: "one", revision: 1 },
+    { path: "hook/note", content: "two", revision: 2 },
+  ]);
+});
+
+test("sqlite memory: a throwing afterWrite does not fail the put", async () => {
+  const lines = [];
+  const port = createSqlitePort({ afterWrite: () => { throw new Error("disk full"); }, log: line => lines.push(line) });
+  const result = await port.call("memory_put", { path: "hook/throws", content: "kept" });
+  assert.equal(result.ok, true);
+  assert.equal((await port.call("memory_get", { path: "hook/throws" })).note.content, "kept");
+  assert.equal(lines.some(line => line.includes("kept")), false);
 });
