@@ -16,7 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTranscript } from "./transcript.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
-import { compileEdition } from "./edition.mjs";
+import { systemText } from "./packets/system-text.mjs";
+import { renderPackets } from "./packets/render-packets.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { buildTail, prefetch, rosterMatches } from "./extra-context.mjs";
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
@@ -193,13 +194,16 @@ test("a line must be one clean line, and each note has its own editors", () => {
   assert.equal(authorized("picture", "upkeep", "rewrite"), true);
 });
 
-test("compiles Markdown system text with the most important sections first", () => {
+test("renders the context packets in order of volatility and never touches the system text", () => {
   const notes = Object.fromEntries(Object.entries(contextPacketSpecs).map(([name, spec]) => [name, spec.template]));
   notes.memory = md("# MEMORY", "", "## Facts", "- Sam is COO at Acme.", "", "## Preferences");
-  const text = compileEdition({ notes, blocks: playbooks, builtAt: morning, zone });
-  const order = ["# iPhone AI Agent", "## Who you are", "## Hard limits", "## How you work", "## How you text", "## When to text Alex unprompted",
-    "## Voice, character and standing rules", "## His preferences for unprompted texts", "## Alex", "## What you know", "## Current picture",
-    "## Working conventions and lessons", "## Upkeep checklist", "## Tool playbooks", "## Managing yourself", "## Reading the Extra context"];
+  const before = systemText;
+  const text = renderPackets({ packetTexts: notes, playbooks });
+  const other = renderPackets({ packetTexts: { ...notes, user: md("# USER", "", "## Basics", "- Runs an agency.") }, playbooks });
+  assert.equal(systemText, before, "the system text is the same constant after packets are rendered");
+  assert.notEqual(text, other);
+  const order = ["# Context packets", "## Voice, character and standing rules", "## His preferences for unprompted texts", "## How he wants tools used", "## Alex",
+    "## Working conventions and lessons", "## Upkeep checklist", "## What you know", "## Current picture", "## Tool playbooks"];
   const positions = order.map(heading => text.indexOf("\n" + heading) + (text.startsWith(heading) ? 1 : 0));
   assert.ok(positions.every(at => at >= 0), "every section is present");
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
@@ -207,7 +211,7 @@ test("compiles Markdown system text with the most important sections first", () 
   assert.doesNotMatch(text, /### Preferences\n\n##/);
   assert.match(text, /## Alex\n\n_Nothing saved yet\._/);
   assert.match(text, /### Mail\n\nRead mail carefully\./);
-  assert.equal(text, compileEdition({ notes, blocks: playbooks, builtAt: morning, zone }));
+  assert.equal(text, renderPackets({ packetTexts: notes, playbooks }));
   assert.equal((text.match(/^# /gm) ?? []).length, 1);
 });
 

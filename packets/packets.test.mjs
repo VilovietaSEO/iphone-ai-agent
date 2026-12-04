@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { packetNames, packetSkillName } from "./packet-registry.mjs";
+import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
+import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
 
 test("systemText is a non-empty string", () => {
@@ -14,4 +15,45 @@ test("systemText holds no packet, playbook or connection wording", () => {
 
 test("systemText names every packet skill", () => {
   for (const name of packetNames) assert.ok(systemText.includes(packetSkillName(name)), name);
+});
+
+const texts = () => Object.fromEntries(packetNames.map(name => [name, contextPacketSpecs[name].template]));
+const sectionOf = (text, heading) => text.split("\n## ").find(part => part.startsWith(heading));
+
+test("headings appear in packetNames order", () => {
+  const text = renderPackets({ packetTexts: texts() });
+  const positions = packetNames.map(name => text.indexOf(`## ${contextPacketSpecs[name].heading}\n`));
+  assert.ok(positions.every(at => at >= 0));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+});
+
+test("identical inputs give identical output and one changed packet changes only its section", () => {
+  const packetTexts = texts();
+  const text = renderPackets({ packetTexts });
+  assert.equal(text, renderPackets({ packetTexts }));
+  const changed = renderPackets({ packetTexts: { ...packetTexts, memory: "# MEMORY\n\n## Facts\n- Sam is COO.\n" } });
+  assert.notEqual(text, changed);
+  for (const name of packetNames.filter(other => other !== "memory")) {
+    const heading = contextPacketSpecs[name].heading;
+    assert.equal(sectionOf(text, heading), sectionOf(changed, heading), name);
+  }
+  assert.match(changed, /- Sam is COO\./);
+});
+
+test("an empty packet renders as nothing saved yet", () => {
+  assert.match(renderPackets({ packetTexts: { user: "# USER\n\n## Basics\n" } }), /## Alex\n\n_Nothing saved yet\._/);
+});
+
+test("with no packet texts only the three trailing sections render", () => {
+  const text = renderPackets({ skills: [{ name: "meeting-prep", description: "Prepares a meeting." }], playbooks: { mail: "Read mail." }, checkpoint: "## Earlier in this conversation\n\nSummary." });
+  const headings = text.split("\n").filter(line => /^## /.test(line));
+  assert.deepEqual(headings, ["## Skills", "## Tool playbooks", "## Earlier in this conversation"]);
+  assert.match(text, /- \*\*meeting-prep\*\*: Prepares a meeting\./);
+});
+
+test("a checkpoint with the compaction note is rendered last and unchanged", () => {
+  const checkpoint = "## Earlier in this conversation\n\n_Older turns were compacted. Nothing was deleted. Use conversation_search and conversation_open to read them._\n\nSummary.";
+  const text = renderPackets({ packetTexts: texts(), playbooks: { mail: "Read mail." }, checkpoint });
+  assert.ok(text.trimEnd().endsWith(checkpoint));
+  assert.equal(text.split("## Earlier in this conversation").length - 1, 1);
 });
