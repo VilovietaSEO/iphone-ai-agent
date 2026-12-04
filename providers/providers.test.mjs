@@ -220,3 +220,17 @@ test("completion router does not echo an unknown provider value", async () => {
   const complete = createCompletionRouter({ defaultProvider: "openrouter", clients: {} });
   await assert.rejects(complete([], [], { provider: "fixture-secret" }), { message: "The selected model provider is not configured." });
 });
+
+test("a forced tool choice is sent to Venice and its fallback cache count is kept", async () => {
+  const toolChoice = { type: "function", function: { name: "report_choice" } };
+  const complete = createCompletionClient({ providerId: "venice", model: "fixture", key: "fixture-key",
+    request: async (url, { body }) => {
+      assert.deepEqual(JSON.parse(body).tool_choice, toolChoice);
+      return { ok: true, json: async () => ({
+        choices: [{ finish_reason: "stop", message: { content: "fixture" } }],
+        usage: { prompt_tokens: 1_833, cache_read_input_tokens: 1_792 }, cost: { usd: 0.01 },
+      }) };
+    } });
+  const result = await complete([], [toolChoice], { toolChoice });
+  assert.deepEqual(readProviderUsage("venice", result.usage), { promptTokens: 1_833, completionTokens: 0, cachedTokens: 1_792, cost: 0.01 });
+});

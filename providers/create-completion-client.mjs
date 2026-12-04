@@ -16,7 +16,7 @@ function numericFields(record, fields, valid) {
 
 function completionUsage(record) {
   if (!isRecord(record)) return undefined;
-  const usage = numericFields(record, ["prompt_tokens", "input_tokens", "output_tokens", "completion_tokens"], tokenCount);
+  const usage = numericFields(record, ["prompt_tokens", "input_tokens", "output_tokens", "completion_tokens", "cache_read_input_tokens"], tokenCount);
   for (const [field, metric] of [
     ["prompt_tokens_details", "cached_tokens"], ["input_tokens_details", "cached_tokens"],
     ["completion_tokens_details", "reasoning_tokens"], ["output_tokens_details", "reasoning_tokens"],
@@ -36,14 +36,14 @@ function usageOf(providerId, result) {
 
 const incompleteCompletion = () => new Error("Assistant model did not complete its turn.");
 
-function requestBody({ descriptor, model, messages, maxTokens, effort, tools }) {
+function requestBody({ descriptor, model, messages, maxTokens, effort, tools, toolChoice }) {
   const openRouter = descriptor.id === provider.openrouter;
   const floor = descriptor.reasoningBudget;
   const budget = maxTokens !== undefined && maxTokens < floor ? floor : maxTokens;
   return {
     model, ...(openRouter ? { reasoning: { effort, exclude: true } } : {}), messages, max_tokens: budget, temperature: 0.2,
     ...descriptor.extraBody,
-    ...(tools.length ? { ...(openRouter ? { provider: { require_parameters: true } } : {}), tools } : {}),
+    ...(tools.length ? { ...(openRouter ? { provider: { require_parameters: true } } : {}), tools, tool_choice: toolChoice } : {}),
   };
 }
 
@@ -56,12 +56,13 @@ async function readDetail(response, key) {
   }
 }
 
-async function failedRequest(response, key) {
+async function failedRequest(response, key, providerId) {
   if (!Number.isInteger(response?.status) || response.status < 100 || response.status > 599) {
     throw new Error("Assistant model unavailable.");
   }
   const error = new Error(`Assistant model unavailable (HTTP ${response.status}).`);
   error.status = response.status;
+  error.providerId = providerId;
   error.detail = await readDetail(response, key);
   throw error;
 }
@@ -81,7 +82,7 @@ function validMessage(finish, message) {
 
 export function createCompletionClient({ providerId, key, model, request = fetch, onUsage, onRetry }) {
   const descriptor = providerDescriptors[providerId];
-  return async (messages, tools, { signal, model: chosen, maxTokens: requested } = {}) => {
+  return async (messages, tools, { signal, model: chosen, maxTokens: requested, toolChoice } = {}) => {
     for (const [maxTokens, effort] of [[requested, "medium"], [131_072, "low"]]) {
       const timeout = AbortSignal.timeout(120_000);
       const began = Date.now();
@@ -89,9 +90,9 @@ export function createCompletionClient({ providerId, key, model, request = fetch
         method: "POST", redirect: "error",
         headers: { authorization: "Bearer " + key, "content-type": "application/json" },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        body: JSON.stringify(requestBody({ descriptor, model: chosen ?? model, messages, maxTokens, effort, tools })),
+        body: JSON.stringify(requestBody({ descriptor, model: chosen ?? model, messages, maxTokens, effort, tools, toolChoice })),
       });
-      if (response?.ok !== true) await failedRequest(response, key);
+      if (response?.ok !== true) await failedRequest(response, key, providerId);
       let result;
       try {
         result = await response.json();

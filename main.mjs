@@ -14,6 +14,7 @@ import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./jev.mjs";
+import { createChoiceJudge } from "./permission/create-choice-judge.mjs";
 import { createLedger, during } from "./ledger.mjs";
 import { createTranscript } from "./transcript.mjs";
 import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
@@ -380,8 +381,9 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       for (const call of reply?.tool_calls ?? []) tried.push(call.function?.name);
       return reply;
     };
-    const judge = config.judgeEnabled && keys.openrouter ? createJudge({ key: keys.openrouter, log,
-      onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) }) : undefined;
+    const judge = !config.judgeEnabled ? undefined : descriptor.decisionsEndpoint && keys.openrouter
+      ? createJudge({ key: keys.openrouter, log, onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) })
+      : createChoiceJudge({ complete: (...args) => during("decisions", () => answer(...args)), log });
     const limit = config.transcriptEnabled ? await readCompactionLimit({
       limit: config.compactAt, model, catalog: configuredModels.catalogs[descriptor.id], log,
     }) : config.compactAt;
