@@ -47,6 +47,7 @@
     "providers",
     "skills",
     "tools",
+    ".env.example",
     "install.sh",
     "CHANGELOG.md",
     "LICENSE",
