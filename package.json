@@ -42,7 +42,9 @@
     "docs",
     "history",
     "imessage",
+    "memory",
     "ongoing",
+    "packets",
     "preview",
     "skills",
     "tools",
@@ -52,8 +54,12 @@
     "README.md",
     "!connections/*.test.mjs",
     "!history/*.test.mjs",
+    "!memory/*.test.mjs",
+    "!memory/run-memory-port-contract.mjs",
+    "!packets/*.test.mjs",
     "!ongoing/*.test.mjs",
     "!preview/*.test.mjs",
+    "!tools/*.test.mjs",
     "!tools/report-test-coverage.mjs"
   ],
   "publishConfig": {
