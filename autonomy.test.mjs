@@ -12,10 +12,14 @@ import { learnPackets } from "./packets/learn-packets.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
 import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
 import { conversationSoFar } from "./go-ahead.mjs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTranscript } from "./transcript.mjs";
+import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
+import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
+import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
 import { packetNames, packetSkillName } from "./packets/packet-registry.mjs";
 import { systemText } from "./packets/system-text.mjs";
@@ -100,7 +104,7 @@ async function started(options = {}) {
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
 }
 
-function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
+function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), memoryPort, dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
   const seeded = structuredClone(initial);
   const a = seeded.autonomy ??= {};
   a.settings = { sweeps: false, learning: false, meetingReminderMinutes: [], replyReminders: false, meetingPrep: false,
@@ -127,8 +131,9 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
       if (!reply || reply instanceof Error) throw reply ?? new Error("Fixture has no model result.");
       return reply;
     };
-    const autonomy = createAutonomy({ mcp, zone, dataDir, now, complete, judge,
+    const autonomy = createAutonomy({ mcp, memoryPort, vault: memoryPort ? "Private" : undefined, zone, dataDir, now, complete, judge,
       log: line => fixture.logs.push(line) });
+    fixture.autonomy = autonomy;
     await autonomy.start();
     const assistant = createAssistant({ mcp, zone, now, complete, autonomy, statePath: "fixture/autonomy-state" });
     let tail = Promise.resolve();
@@ -4636,4 +4641,57 @@ test("an owner edit needs no packet skill", async () => {
   const { autonomy } = await started({ judge: judgeBy({ go_ahead: askedFor("number") }) });
   const chat = autonomy.session({ state: fresh(), text: "Lead with the number.", supported: new Set(), skills: () => [] });
   assert.equal((await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Lead with the number." })).saved, true);
+});
+
+async function replicatedHome(t, { down = () => false } = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), "aa-replicated-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const mcp = fakeVault();
+  const call = mcp.call;
+  mcp.call = async (name, args) => {
+    if (down()) throw new Error("vault unreachable");
+    return call(name, args);
+  };
+  const paths = listKnownMemoryPaths({ packetNames, statePath: "fixture/autonomy-state", ownerContextPath, taskListPath });
+  const chosen = chooseMemoryBackend({ backend: "auto", mcp, vault: "Private", dataDir, paths });
+  t.after(() => chosen.replicated.stop());
+  await chosen.replicated.start();
+  const home = lifecycleFixture({ mcp, memoryPort: chosen.memoryPort, dataDir, judge: trusting });
+  await home.restart();
+  return { home, mcp, dataDir, chosen };
+}
+
+const waitFor = async check => {
+  for (let tries = 0; tries < 100 && !check(); tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+};
+
+test("replicated memory over the vault: the vault note matches the local note and the packets copy is exported", async t => {
+  const { home, mcp, dataDir, chosen } = await replicatedHome(t);
+  const chat = home.autonomy.session({ state: fresh(), text: "Remember that Acme renews on 2026-12-15.", supported: new Set() });
+  assert.equal((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line: "Acme renews on 2026-12-15." })).saved, true);
+  await chosen.replicated.flushNow();
+  const local = await chosen.memoryPort.call("memory_get", { path: "executive-text/standing/memory" });
+  assert.equal(local.ok, true);
+  assert.equal(mcp.notes.get("executive-text/standing/memory").content, local.note.content);
+  assert.equal(existsSync(join(dataDir, "memory", "export", "context-packets.md")), true);
+});
+
+test("a vault outage never stops a standing note edit and the line is pushed after recovery", async t => {
+  let outage = false;
+  const { home, mcp, dataDir, chosen } = await replicatedHome(t, { down: () => outage });
+  outage = true;
+  const chat = home.autonomy.session({ state: fresh(), text: "Remember that Acme renews on 2026-12-15.", supported: new Set() });
+  assert.deepEqual(await run(chat, "refresh_standing_context", {}), { rebuilt: true, skippedAsUnusable: [] });
+  const line = "Acme renews on 2026-12-15.";
+  assert.equal((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line })).saved, true);
+  const local = await chosen.memoryPort.call("memory_get", { path: "executive-text/standing/memory" });
+  assert.match(local.note.content, /Acme renews on 2026-12-15\./);
+  const exported = join(dataDir, "memory", "export", "executive-text", "standing", "memory.md");
+  await waitFor(() => existsSync(exported));
+  assert.match(readFileSync(exported, "utf8"), /Acme renews on 2026-12-15\./);
+  await chosen.replicated.flushNow();
+  assert.equal(mcp.notes.has("executive-text/standing/memory"), false);
+  outage = false;
+  await chosen.replicated.flushNow();
+  assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
 });
