@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const settings = join(process.env.AA_CONFIG_DIR || join(homedir(), ".config", "aa-personal-assistant"), "env");
 
 const help = `iPhone AI Agent ${version}
 
@@ -20,7 +22,13 @@ Guide: https://github.com/VilovietaSEO/iphone-ai-agent/blob/main/docs/getting-st
 
 const commands = {
   install: () => spawnSync("bash", [join(root, "install.sh")], { stdio: "inherit" }).status ?? 1,
-  start: () => spawnSync(process.execPath, [join(root, "main.mjs")], { stdio: "inherit" }).status ?? 1,
+  start: () => {
+    if (!existsSync(settings)) {
+      console.error("No settings found. Run iphone-ai-agent install first.");
+      return 1;
+    }
+    return spawnSync(process.execPath, [`--env-file=${settings}`, join(root, "main.mjs"), "run"], { stdio: "inherit" }).status ?? 1;
+  },
   version: () => (console.log(version), 0),
 };
 

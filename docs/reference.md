@@ -452,7 +452,7 @@ When you text the assistant a key, a token or a password, it saves the value und
 - **What a program prints is blanked.** If a command or any other tool gives back a saved value, the assistant is shown `[NAME]` in its place, and the log is written the same way.
 - **Which names a program can be given.** `site_command` can hand a saved value to the one program it runs, as an environment variable of the same name, when the name ends in `_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD` or `_ID`. For any other name it answers: “Only a saved name that ends in _KEY, _TOKEN, _SECRET, _PASSWORD or _ID can be given to a program, because other names can change how a program runs. Save it under such a name.” A name that is not saved stops the command before it runs.
 - **A key changes nothing about permission.** A command that is given a saved key is still sorted and asked about as above.
-- **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as `FAL_KEY` switches on the image tools at once. The assistant's own two keys, `OPENROUTER_API_KEY` and `MCP_SCRAPER_API_KEY`, are read from the settings file at start, so saving a copy of either changes nothing.
+- **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as `FAL_KEY` switches on the image tools at once. The assistant reads its model provider and MCP Scraper keys from settings at startup.
 - **How long a value can be.** Asked to save something as short as a four-digit code, it answers: “A value is 8 to 4000 characters.”
 
 ### Running Codex or Claude Code
@@ -584,6 +584,14 @@ When older conversation is compacted, the summary says when, through which excha
 
 Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with `mcp_server_add` and either an address or a command that runs on this Mac, or name its command-line program in `EA_SITE_PROGRAMS`. A command that runs on this Mac asks for your approval each time it is connected, and `EA_STDIO_SERVERS=0` turns that off.
 
+## Model providers
+
+`EA_PROVIDER` selects OpenRouter, Venice or xfield. OpenRouter is the default. Set `OPENROUTER_API_KEY`, `VENICE_API_KEY` or `XFIELD_API_KEY` for the provider you use.
+
+`EA_MODEL` accepts a name on the default provider or a qualified name such as `venice:glm-5-3-flash-uncensored`. Skill model overrides can select their own configured provider. The assistant lowers its compaction threshold when the model catalog reports a smaller context window.
+
+OpenRouter provides fallback transcription for recordings without a transcript. Venice provides account balance and the assistant records local usage for all providers. xfield's catalog works with the supplied key and needs credits for live completions. See [setup and switching providers](getting-started.md#model-providers).
+
 ## Settings
 
 Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one to a line. Change a line, save the file and restart the assistant for it to take effect.
@@ -594,7 +602,10 @@ Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one
 | --- | --- | --- |
 | `EA_OWNER_NUMBER` | Your own mobile number in international format, such as +15555550100. The assistant answers texts from this number and nobody else. | Empty |
 | `EA_OWNER_NAME` | Your first name. The assistant uses it when it talks about you and to you. | Empty |
-| `OPENROUTER_API_KEY` | OpenRouter key. The model, Meta Muse Ember, is called through OpenRouter. Get one at https://openrouter.ai/keys | Empty |
+| `OPENROUTER_API_KEY` | OpenRouter key when using OpenRouter, the default provider. Get one at https://openrouter.ai/keys | Empty |
+| `EA_PROVIDER` | Model provider: openrouter (default), venice or xfield. | `openrouter` |
+| `VENICE_API_KEY` | Set a Venice inference key when choosing Venice. | Empty |
+| `XFIELD_API_KEY` | Set an xfield key when choosing xfield. | Empty |
 
 ### Recommended settings
 
@@ -620,8 +631,8 @@ Remove the leading "# " to use one.
 | `EA_DATA_DIR` | Folder for the assistant's notes database, the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
 | `EA_STATE_PATH` | The note inside the vault that holds the assistant's state. | `executive-text/worker-state-v1` |
 | `IMESSAGE_OPENROUTER_KEY` | A separate OpenRouter key for the assistant, used in place of OPENROUTER_API_KEY. | Empty |
-| `EA_MODEL` | The assistant's usual model. Any OpenRouter model that supports tool calling. A skill can name a different one for its own work. | Empty |
-| `EA_COMPACT_AT_TOKENS` | Prompt size at which the conversation is compacted in the background. | `170000` |
+| `EA_MODEL` | The usual tool-capable model. Use a bare name with EA_PROVIDER or provider:model to choose a provider. | Empty |
+| `EA_COMPACT_AT_TOKENS` | Maximum prompt size before background compaction. A smaller model window lowers this limit. | `170000` |
 | `EA_TRANSCRIPT` | 0 turns the full transcript off and keeps a short rolling history. | `0` |
 | `EA_JUDGE` | 0 turns off the small decision model and uses cautious defaults. | `0` |
 | `EA_LOG_USAGE` | 1 logs token counts for every model call. | `1` |
@@ -631,9 +642,9 @@ Remove the leading "# " to use one.
 | `EA_SITE_PROGRAMS` | Programs the site tools may run, by name. The default is git,gh,vercel,netlify. Add any other program installed on this Mac. You can also text the assistant to add one. | `git,gh,vercel,netlify` |
 | `EA_SITES` | 0 removes the site-building tools. | `0` |
 | `EA_FILES` | 0 removes the tools that search, list and read files on this Mac. | `0` |
-| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture, or frames of the video, to your model on OpenRouter. | `0` |
+| `EA_MEDIA` | 0 stops the assistant from looking at pictures and videos you text it. Each look sends the picture or video frames to the selected model, which must support image input. | `0` |
 | `EA_VOICE` | 0 stops the assistant from reading voice messages you send it. It reads the transcription your iPhone makes, which is already on this Mac. | `0` |
-| `EA_VOICE_TRANSCRIBE` | 0 keeps the sound of a voice message on this Mac. Without it, a voice message that arrives with no transcription is sent to OpenRouter to be transcribed, billed to your OpenRouter key. | `0` |
+| `EA_VOICE_TRANSCRIBE` | 0 keeps the sound of a voice message on this Mac. If Apple supplies no transcription, an OpenRouter key enables remote transcription. | `0` |
 | `EA_VOICE_MODEL` | The OpenRouter transcription model used when a voice message arrives with no transcription. | `openai/whisper-large-v3-turbo` |
 | `EA_AGENTS` | 1 lets the assistant run Codex or Claude Code when you text it to, on this Mac or on a computer you connect, in the folders you allow. | `1` |
 | `EA_THORBIT` | 0 removes the Thorbit offer, data and Reviews tools and the Thorbit skill. | `0` |

@@ -116,7 +116,7 @@ If a tapback does not arrive, the log says why:
 | `EA_VOICE` | `0` | Stops it reading voice messages. |
 | `EA_VOICE_TRANSCRIBE` | `0` | Keeps the sound of a voice message on the Mac. A voice message that arrives with no transcription is then not read. |
 
-Looking at a picture sends it to your model on OpenRouter, billed to your key. A video is sampled every two seconds, up to 60 frames by default, so a two-minute video is about 60 pictures. See [pictures and videos](getting-started.md#pictures-and-videos).
+Looking at a picture sends it to your selected model and bills your provider account. The model needs to support image input. A video is sampled every two seconds, up to 60 frames by default, so a two-minute video is about 60 pictures. See [pictures and videos](getting-started.md#pictures-and-videos).
 
 ### Working without being asked
 

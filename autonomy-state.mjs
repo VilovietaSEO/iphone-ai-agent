@@ -2,7 +2,7 @@ import { calendarSchema, trackedCommitmentSchema } from "./ontime.mjs";
 import { z } from "zod";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { goalSchema } from "./autonomy/goals/goal.mjs";
-import { modelPattern } from "./model-choice.mjs";
+import { modelReferencePattern } from "./model-choice.mjs";
 
 const at = z.number().int().nonnegative();
 const key = z.string().length(64);
@@ -21,7 +21,7 @@ const outboxItem = z.strictObject({
   document: z.strictObject({ title: z.string().min(1).max(100), markdown: z.string().min(1).max(8000) }).optional(),
 });
 
-export const modelName = z.string().regex(modelPattern);
+export const modelName = z.string().regex(modelReferencePattern);
 export const skillName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 export const modelsSchema = z.strictObject({
   skills: z.record(skillName, modelName).refine(chosen => Object.keys(chosen).length <= 12, "At most 12 skills can have their own model.").optional(),

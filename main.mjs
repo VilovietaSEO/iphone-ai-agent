@@ -14,6 +14,7 @@ import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./jev.mjs";
+import { createChoiceJudge } from "./permission/create-choice-judge.mjs";
 import { createLedger, during } from "./ledger.mjs";
 import { createTranscript } from "./transcript.mjs";
 import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
@@ -38,7 +39,9 @@ import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
 import { memoryBackend } from "./memory/memory-port.mjs";
 import { hasSavedNotes, restoreFailedMessage } from "./memory/saved-notes.mjs";
 import { readMemorySetting } from "./memory/read-memory-setting.mjs";
-import { defaultOpenRouterModel, openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
+import { createAccountUsageReader } from "./providers/create-account-usage-reader.mjs";
+import { createProviderModels, readCompactionLimit, readModelConfiguration } from "./providers/configure-provider-models.mjs";
+import { readProviderUsage } from "./providers/read-provider-usage.mjs";
 import { modelPattern } from "./model-choice.mjs";
 import { seedSchedules, startLocalTimer } from "./schedules.mjs";
 import { macMessages, ownerRoute } from "./messages.mjs";
@@ -68,16 +71,10 @@ function readRuntimeConfig(env, argv) {
   if (!["check", "check-model", "provision", "run", "try-task"].includes(mode)) {
     throw new SetupError("Use check, check-model, provision, run, or try-task.");
   }
-  const modelKey = env.IMESSAGE_OPENROUTER_KEY || env.OPENROUTER_API_KEY;
   const runsAssistant = mode === "run" || mode === "try-task";
-  if ((mode === "check-model" || runsAssistant) && !modelKey?.trim()) {
-    throw new SetupError("Configure IMESSAGE_OPENROUTER_KEY or OPENROUTER_API_KEY.");
-  }
-  const chosenModel = env.EA_MODEL?.trim() || undefined;
-  if ((mode === "check-model" || runsAssistant) && chosenModel && !modelPattern.test(chosenModel)) {
-    throw new SetupError("EA_MODEL must be an OpenRouter model name such as provider/model.");
-  }
-  if (mode === "check-model") return { mode, modelKey, model: chosenModel };
+  const modelConfig = readModelConfiguration(env, { required: mode === "check-model" || runsAssistant });
+  if (modelConfig.error) throw new SetupError(modelConfig.error);
+  if (mode === "check-model") return { mode, modelConfig };
 
   const scraperKey = env.MCP_SCRAPER_API_KEY?.trim() || undefined;
   const memorySetting = readMemorySetting(env);
@@ -137,7 +134,7 @@ function readRuntimeConfig(env, argv) {
     throw new SetupError("EA_VOICE_MODEL must be an OpenRouter transcription model name such as provider/model.");
   }
   return {
-    ...state, modelKey, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
@@ -147,7 +144,6 @@ function readRuntimeConfig(env, argv) {
     logUsage: env.EA_LOG_USAGE === "1",
     tapbacksEnabled: env.EA_TAPBACK === "1",
     judgeEnabled: env.EA_JUDGE !== "0",
-    model: chosenModel,
     sitesEnabled: env.EA_SITES !== "0",
     filesEnabled: env.EA_FILES !== "0",
     voiceEnabled: env.EA_VOICE !== "0",
@@ -211,10 +207,14 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
 
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
   const config = readRuntimeConfig(process.env, process.argv);
-  const { mode, backend, zone, path, modelKey, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
-  const model = config.model ?? defaultOpenRouterModel;
+  const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
+  const { model, descriptor, keys } = modelConfig ?? {};
+  if (descriptor) {
+    const safeModel = Object.values(keys).filter(Boolean).reduce((name, key) => name.split(key).join("[key]"), model);
+    log(`Model: ${descriptor.label} ${safeModel}.`);
+  }
   if (mode === "check-model") {
-    const complete = openRouter(modelKey, model);
+    const { complete } = createProviderModels(modelConfig);
     const name = "report_ready";
     const tools = [{ type: "function", function: {
       name, description: "Report readiness.", parameters: z.toJSONSchema(readinessArguments, { io: "input" }),
@@ -358,13 +358,20 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const refused = new Set();
     const spent = { calls: 0, promptTokens: 0, cost: 0 };
     useOwnerName(config.namer.text);
-    const answer = config.namer.complete(openRouter(modelKey, model, fetch, (usage, ms, used) => {
-      spent.calls += 1;
-      spent.promptTokens += usage?.prompt_tokens ?? 0;
-      spent.cost += Number(usage?.cost) || 0;
-      ledger.record({ model: used ?? model, usage, ms });
-      if (config.logUsage && usage?.prompt_tokens) log(`Model call: ${usage.prompt_tokens} prompt tokens, ${usage.prompt_tokens_details?.cached_tokens ?? 0} read from cache, ${usage.completion_tokens ?? 0} out, ${((ms ?? 0) / 1000).toFixed(1)}s.`);
-    }, (allowance, usage) => log(`The model stopped for length after ${usage?.completion_tokens ?? "an unknown number of"} output tokens${allowance ? ` with a ${allowance} allowance` : " with no cap set"}.`)));
+    const configuredModels = createProviderModels(modelConfig, {
+      onUsage: (providerId, usage, ms, used) => {
+        const { promptTokens, completionTokens, cachedTokens, cost } = readProviderUsage(providerId, usage);
+        spent.calls += 1;
+        spent.promptTokens += promptTokens;
+        spent.cost += cost ?? 0;
+        const ledgerUsage = usage && { ...usage, ...((usage.cache_read_input_tokens !== undefined && !usage.prompt_tokens_details)
+          ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}) };
+        ledger.record({ model: providerId === "openrouter" ? used : `${providerId}:${used}`, usage: ledgerUsage, ms });
+        if (config.logUsage && promptTokens) log(`Model call: ${promptTokens} prompt tokens, ${cachedTokens} read from cache, ${completionTokens} out, ${((ms ?? 0) / 1000).toFixed(1)}s.`);
+      },
+      onRetry: (allowance, usage) => log(`The model stopped for length after ${usage?.completion_tokens ?? "an unknown number of"} output tokens${allowance ? ` with a ${allowance} allowance` : " with no cap set"}.`),
+    });
+    const answer = config.namer.complete(configuredModels.complete);
     const complete = mode !== "try-task" ? answer : async (...args) => {
       for (const item of Array.isArray(args[0]) ? args[0] : []) {
         if (item?.role !== "tool" || typeof item.content !== "string" || !item.content.startsWith('{"error"')) continue;
@@ -374,21 +381,25 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       for (const call of reply?.tool_calls ?? []) tried.push(call.function?.name);
       return reply;
     };
-    const judge = config.judgeEnabled ? createJudge({ key: modelKey, log,
-      onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) }) : undefined;
-    const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit: config.compactAt }) : undefined;
+    const judge = !config.judgeEnabled ? undefined : descriptor.decisionsEndpoint && keys.openrouter
+      ? createJudge({ key: keys.openrouter, log, onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) })
+      : createChoiceJudge({ complete: (...args) => during("decisions", () => answer(...args)), log });
+    const limit = config.transcriptEnabled ? await readCompactionLimit({
+      limit: config.compactAt, model, catalog: configuredModels.catalogs[descriptor.id], log,
+    }) : config.compactAt;
+    const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit }) : undefined;
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
     const autonomy = config.autonomyEnabled ? createAutonomy({
       mcp, memoryPort, vault, complete, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
-      dataDir, usualModel: model,
+      dataDir, defaultProvider: descriptor.id, usualModel: model, modelCatalogs: configuredModels.catalogs,
     }) : undefined;
     if (autonomy) await autonomy.start();
-    const transcribe = config.voiceTranscribes ? createTranscriber({ key: modelKey, model: config.voiceModel,
+    const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: openRouterAccountUsage(modelKey), zone, log,
+    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log,
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
@@ -423,7 +434,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       process.exitCode = 1;
       stop();
     };
-    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe }) : undefined;
+    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe, missingOpenRouterKey: config.voiceTranscribes && !keys.openrouter }) : undefined;
     const intake = createMessagesIntake({
       cursor: state.cursor,
       signal: abort.signal,

@@ -29,7 +29,7 @@ export const launchAgent = (label, command) => `<?xml version="1.0" encoding="UT
 </plist>
 `;
 
-const names = ["EA_OWNER_NUMBER", "EA_OWNER_NAME", "EA_OWNER_ABOUT", "OPENROUTER_API_KEY", "MCP_SCRAPER_API_KEY", "FAL_KEY", "EA_AGENTS", "EA_STATE_VAULT", "EA_TIME_ZONE", "IMSG_BIN"];
+const names = ["EA_OWNER_NUMBER", "EA_OWNER_NAME", "EA_OWNER_ABOUT", "EA_PROVIDER", "OPENROUTER_API_KEY", "VENICE_API_KEY", "XFIELD_API_KEY", "MCP_SCRAPER_API_KEY", "FAL_KEY", "EA_AGENTS", "EA_STATE_VAULT", "EA_TIME_ZONE", "IMSG_BIN"];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === "--launch-agent") {

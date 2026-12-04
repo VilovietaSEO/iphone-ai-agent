@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 export const credentialNamePattern = /^[A-Z][A-Z0-9_]{1,63}$/;
-const settingsOnly = ["OPENROUTER_API_KEY", "MCP_SCRAPER_API_KEY"];
+const settingsOnly = ["OPENROUTER_API_KEY", "VENICE_API_KEY", "XFIELD_API_KEY", "MCP_SCRAPER_API_KEY"];
 const settingsNote = "The assistant's own model and MCP Scraper keys are read from the settings file at start, so this saved copy does not change them.";
 const badName = "A name is 2 to 64 characters: capital letters, digits and underscores, starting with a letter, such as FAL_KEY.";
 const badValue = "A value is 8 to 4000 characters.";

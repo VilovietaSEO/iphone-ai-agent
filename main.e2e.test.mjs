@@ -180,6 +180,10 @@ function reject(reason) {
 }
 globalThis.fetch = async (url, init) => {
   record("request");
+  if (init?.method === undefined && url === "https://api.venice.ai/api/v1/models" && config.catalog) {
+    record("model-catalog");
+    return Response.json({ data: config.catalog });
+  }
   if (init?.method !== "POST") return reject("method");
   let body;
   try { body = JSON.parse(init.body); } catch { return reject("body"); }
@@ -237,7 +241,7 @@ globalThis.fetch = async (url, init) => {
     record("save", { cursor: next.cursor, historyReply: next.history.at(-1)?.assistant });
     return payload({ ok: true, note: { path: args.path, revision: nextRevision } });
   }
-  if (url === "https://openrouter.ai/api/v1/chat/completions" &&
+  if (url === (config.completionAddress ?? "https://openrouter.ai/api/v1/chat/completions") &&
       init.headers.authorization === "Bearer " + (config.expectedModelKey ?? ${JSON.stringify(modelKey)})) {
     if (config.readinessCall) {
       const tool = body.tools?.[0];
@@ -245,7 +249,7 @@ globalThis.fetch = async (url, init) => {
       if (body.tools?.length !== 1 || tool.type !== "function" || tool.function.name !== "report_ready" ||
           parameters?.type !== "object" || parameters.additionalProperties !== false ||
           Object.keys(parameters.properties ?? { missing: true }).length !== 0) return reject("readiness schema");
-      record("readiness", { model: body.model });
+      record("readiness", { model: body.model, url });
       return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [config.readinessCall] } }] });
     }
     if (config.previewRundown) {
@@ -845,4 +849,57 @@ test("startup distinguishes invalid state, unavailable lookup and unconfirmed pr
   assert.equal(tagged(mismatch.seen, "save").length, 1);
   assert.equal(tagged(mismatch.seen, "load").length, 2);
   assert.equal((await fixture.memory()).cursor, null);
+});
+
+test("the CLI refuses an unknown model provider before making a request", async t => {
+  const fixture = await setup(t);
+  const run = await fixture.start({ mode: "check-model", env: { EA_PROVIDER: "bogus" } });
+  const { seen, stderr } = await run.finish({ code: 1 });
+  assert.match(stderr, /EA_PROVIDER must be openrouter, venice or xfield/);
+  assert.equal(tagged(seen, "request").length, 0);
+});
+
+test("the CLI names the required key for the selected provider", async t => {
+  const fixture = await setup(t);
+  const run = await fixture.start({ mode: "check-model", env: { EA_PROVIDER: "venice" } });
+  const { seen, stderr } = await run.finish({ code: 1 });
+  assert.match(stderr, /Configure VENICE_API_KEY to use Venice/);
+  assert.equal(tagged(seen, "request").length, 0);
+});
+
+test("the CLI checks Venice on its default model and logs no selected key", async t => {
+  const fixture = await setup(t);
+  const completionAddress = "https://api.venice.ai/api/v1/chat/completions";
+  const readinessCall = { id: "fixture-ready", type: "function", function: { name: "report_ready", arguments: "{}" } };
+  const run = await fixture.start({ mode: "check-model", completionAddress, readinessCall, expectedModelKey: fallbackKey,
+    env: { EA_PROVIDER: "venice", VENICE_API_KEY: fallbackKey } });
+  const { seen, stderr } = await run.finish();
+  assert.equal(tagged(seen, "readiness")[0].url, completionAddress);
+  assert.equal(tagged(seen, "readiness")[0].model, "deepseek-v4-1-flash-uncensored");
+  assert.match(stderr, /Model: Venice deepseek-v4-1-flash-uncensored/);
+  assert.ok(!stderr.includes(fallbackKey));
+});
+
+test("a provider prefix in EA_MODEL overrides the default provider", async t => {
+  const fixture = await setup(t);
+  const completionAddress = "https://api.venice.ai/api/v1/chat/completions";
+  const readinessCall = { id: "fixture-ready", type: "function", function: { name: "report_ready", arguments: "{}" } };
+  const run = await fixture.start({ mode: "check-model", completionAddress, readinessCall, expectedModelKey: fallbackKey,
+    env: { EA_MODEL: "venice:glm-5-3-flash-uncensored", VENICE_API_KEY: fallbackKey } });
+  const { seen } = await run.finish();
+  assert.equal(tagged(seen, "readiness")[0].url, completionAddress);
+  assert.equal(tagged(seen, "readiness")[0].model, "glm-5-3-flash-uncensored");
+});
+
+test("the worker lowers compaction limits only when its active model has a smaller window", async t => {
+  const fixture = await setup(t);
+  const env = { EA_PROVIDER: "venice", VENICE_API_KEY: fallbackKey, EA_TRANSCRIPT: "1" };
+  const model = "deepseek-v4-1-flash-uncensored";
+  for (const [context, adjusted] of [[131_072, true], [1_000_000, false]]) {
+    const run = await fixture.start({ env, catalog: [{ id: model, type: "text", context_length: context }] });
+    await run.until(seen => tagged(seen, "watch").length === 1);
+    const { stderr, seen } = await run.finish({ stop: true });
+    assert.equal(tagged(seen, "model-catalog").length, 1);
+    assert.equal(/sets the compaction limit to 91750 tokens/.test(stderr), adjusted);
+  }
 });
