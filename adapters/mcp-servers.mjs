@@ -2,18 +2,13 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { credentialNamePattern } from "./credentials.mjs";
+import { clientInfo, handshakeVersion } from "./mcp-client-info.mjs";
+import { readToolResult } from "./read-tool-result.mjs";
 
 const newest = "2026-07-28";
-const handshake = "2025-06-18";
-const client = { name: "executive-text", version: "0.1.0" };
+const handshake = handshakeVersion;
+const client = clientInfo;
 const plain = name => String(name ?? "").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const unwrap = raw => {
-  if (Array.isArray(raw) && raw.length === 1 && raw[0].type === "text") {
-    try { return JSON.parse(raw[0].text); } catch { return raw[0].text; }
-  }
-  return raw;
-};
-
 async function fromStream(response, wanted) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -123,13 +118,7 @@ export async function connectServer({ url, header, request = fetch }) {
     list,
     async call(name, args, timeoutMs = 120_000) {
       const result = await again(() => send("tools/call", { name, arguments: args }, { timeoutMs }));
-      if (result.isError) {
-        const failure = new Error("MCP tool failed.");
-        const said = Array.isArray(result.content) ? result.content.filter(item => item?.type === "text" && typeof item.text === "string").map(item => item.text).join("\n") : "";
-        failure.toolError = (said.trim() || "The tool reported an error and did not say why.").slice(0, 2000);
-        throw failure;
-      }
-      return unwrap(result.structuredContent ?? result.content);
+      return readToolResult(result);
     },
   };
 }
