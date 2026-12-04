@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { assistantText, tapbackFailureReason } from "./messages.mjs";
 import { maxSettledOwnerRows, nextOccurrence, scheduleTools, startLocalTimer, stateSchema } from "./schedules.mjs";
 import { createTranscript } from "./transcript.mjs";
 import { validateDiscoveredArguments } from "./mcp-arguments.mjs";
+import { useSkillHome } from "./skills.mjs";
 
 const owner = "+15551234567";
 const zone = "America/Denver";
@@ -507,6 +508,30 @@ test("MCP accepts tool results only from JSON-RPC 2.0 response objects", async (
 
   toolEnvelope = id => ({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid fixture arguments." } });
   await assert.rejects(read(), { message: "MCP Scraper request failed.", toolError: "Invalid fixture arguments." });
+});
+
+test("naming a manual skill does not change the packets message", async () => {
+  const home = join(await mkdtemp(join(tmpdir(), "aa-skills-")), "skills");
+  await mkdir(join(home, "manual-only"), { recursive: true });
+  await writeFile(join(home, "manual-only", "SKILL.md"), "---\nname: manual-only\ndescription: A skill that runs only when it is named.\ndisable-model-invocation: true\n---\nDo the thing.\n");
+  useSkillHome(home);
+  try {
+    const packets = [];
+    const assistant = createAssistant({
+      mcp: { reads: [] }, statePath: "ea/state",
+      complete: async messages => {
+        packets.push(messages.filter(message => message.role === "system").map(message => message.content).join("\n"));
+        return { content: "Ready." };
+      },
+    });
+    await assistant.reply(initialState(), "Hello");
+    await assistant.reply(initialState(), "/manual-only Hello");
+    assert.equal(packets.length, 2);
+    assert.equal(packets[0], packets[1]);
+    assert.doesNotMatch(packets[1], /manual-only/);
+  } finally {
+    useSkillHome(null);
+  }
 });
 
 test("places reviewed owner context in the separate runtime packet", async () => {

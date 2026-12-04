@@ -660,7 +660,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     let standingMessage = session ? await session.message({ compacted: !transcriptCheckpoint }) : null;
     const turnContext = () => buildContextMessages(session
       ? { systemText: session.system, packetsText: session.packetsText(transcriptCheckpoint) }
-      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks(), skills: availableSkills, checkpoint: transcriptCheckpoint }) });
+      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks(), skills: catalog.filter(skill => !skill.manual), checkpoint: transcriptCheckpoint }) });
     const rounds = runRequest?.rounds ?? (runRequest?.category === "briefing" ? 30 : runRequest ? 20 : 40);
     const scheduleEffect =name => name.startsWith("scheduled_task_") && name !== "scheduled_task_list";
     const todoEffect = name => name.startsWith("todo_") && name !== "todo_list";

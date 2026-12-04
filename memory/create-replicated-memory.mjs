@@ -4,8 +4,9 @@ import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
 
 const shutdownWaitMs = 5000;
 
-export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log = () => {}, flushDelayMs = 2000, retryMs = 60000, now = Date.now }) {
+export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log = () => {}, flushDelayMs = 2000, retryMs = 60000, maxWaitMs = 10000, now = Date.now }) {
   let timer;
+  let maxTimer;
   let running;
   let stopped = false;
   const reconciled = new Set();
@@ -14,6 +15,17 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   const clearTimer = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
+  };
+
+  const clearMaxTimer = () => {
+    if (maxTimer !== undefined) clearTimeout(maxTimer);
+    maxTimer = undefined;
+  };
+
+  const startMaxTimer = () => {
+    if (stopped || maxTimer !== undefined) return;
+    maxTimer = setTimeout(() => { maxTimer = undefined; clearTimer(); void flush(); }, maxWaitMs);
+    maxTimer.unref?.();
   };
 
   const schedule = (delay, { replace }) => {
@@ -36,6 +48,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   };
 
   const flush = () => {
+    clearMaxTimer();
     running ??= reconcileUnread()
       .then(async reachable => {
         const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, conflictsDir, log, allowed: path => reconciled.has(path), now, nextTry });
@@ -51,6 +64,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     if (name === memoryTool.put && result.ok === true) {
       ledger.enqueue(result.note.path.replace(/\.md$/, ""), result.note.revision);
       schedule(flushDelayMs, { replace: true });
+      startMaxTimer();
     }
     return result;
   }
@@ -61,10 +75,13 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     has: name => localMemory.has(name),
     async start() {
       stopped = false;
-      await flush();
+      const hasNotes = (await Promise.all(paths.map(path => localMemory.call(memoryTool.get, { path })))).some(result => result.ok === true);
+      const first = flush();
+      if (!hasNotes) await first;
     },
     async flushNow() {
       clearTimer();
+      clearMaxTimer();
       nextTry.clear();
       let waiting;
       const limit = new Promise(resolve => { waiting = setTimeout(resolve, shutdownWaitMs); });
@@ -74,6 +91,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     stop() {
       stopped = true;
       clearTimer();
+      clearMaxTimer();
     },
   };
 }

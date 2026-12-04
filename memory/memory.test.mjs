@@ -564,6 +564,37 @@ test("replicated memory: nothing is pushed until a reconcile has read the path, 
   memory.stop();
 });
 
+test("replicated memory: steady writes are still flushed ten seconds after the first one", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory, replicaCalls } = createReplicatedFixture(createReferencePort());
+  await memory.call("memory_put", { path: "n/one", content: "write 0" });
+  for (let write = 1; write <= 6; write += 1) {
+    t.mock.timers.tick(1500);
+    await memory.call("memory_put", { path: "n/one", content: `write ${write}` });
+  }
+  await drain();
+  assert.equal(replicaCalls.length, 0);
+  t.mock.timers.tick(1000);
+  await drain();
+  assert.ok(replicaCalls.length > 0);
+  memory.stop();
+});
+
+test("replicated memory: start returns at once when the local database has notes and waits for a restore when it is empty", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = { call: () => new Promise(() => {}) };
+  const filled = createReplicatedFixture(slow);
+  await filled.memory.call("memory_put", { path: "n/one", content: "local" });
+  await filled.memory.start();
+  filled.memory.stop();
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path: "n/one", content: "from the vault" });
+  const empty = createReplicatedFixture({ call: async (name, args) => { await new Promise(resolve => setImmediate(resolve)); return vault.call(name, args); } });
+  await empty.memory.start();
+  assert.equal((await empty.memory.call("memory_get", { path: "n/one" })).note.content, "from the vault");
+  empty.memory.stop();
+});
+
 const packetNameList = ["soul", "preferences", "tools", "user", "agents", "heartbeat", "memory", "picture"];
 
 test("known memory paths: eight packets, fourteen snapshot slots and the three given paths in order", () => {
@@ -615,6 +646,11 @@ test("choose backend: scraper returns the vault port and local never replicates"
   const local = chooseFixture({ backend: "local" });
   assert.equal(local.chosen.kind, "local");
   assert.equal(local.chosen.replicated, undefined);
+});
+
+test("choose backend: scraper never opens the local database", () => {
+  const { dataDir } = chooseFixture({ backend: "scraper" });
+  assert.equal(existsSync(join(dataDir, "memory", "memory.db")), false);
 });
 
 test("choose backend: the chosen kind is logged once", () => {

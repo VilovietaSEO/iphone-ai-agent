@@ -12,19 +12,23 @@ const exportedPath = path => path === ownerContextPath || /^executive-text\/stan
 
 export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log = () => {} }) {
   const memoryDir = join(dataDir, "memory");
-  const database = openMemoryDatabase({ file: join(memoryDir, "memory.db") });
-  const exportDir = join(memoryDir, "export");
-  const localMemory = createSqliteMemory({
-    database,
-    log,
-    afterWrite: ({ path, content }) => exportedPath(path) ? writeNoteExport({ dir: exportDir, path, content }) : undefined,
-  });
+  const openLocal = () => {
+    const database = openMemoryDatabase({ file: join(memoryDir, "memory.db") });
+    const exportDir = join(memoryDir, "export");
+    const localMemory = createSqliteMemory({
+      database,
+      log,
+      afterWrite: ({ path, content }) => exportedPath(path) ? writeNoteExport({ dir: exportDir, path, content }) : undefined,
+    });
+    return { database, localMemory };
+  };
   const chosen = (memoryPort, kind, replicated) => {
     log(`Notes are kept with the ${kind} memory.`);
     return { memoryPort, kind, replicated };
   };
-  if (backend === memoryBackend.local) return chosen(localMemory, memoryKind.local);
   if (backend === memoryBackend.scraper) return chosen(createVaultMemory({ mcp, vault }), memoryKind.scraper);
+  const { database, localMemory } = openLocal();
+  if (backend === memoryBackend.local) return chosen(localMemory, memoryKind.local);
   if (mcp.connected === false || typeof vault !== "string" || !vault.trim()) return chosen(localMemory, memoryKind.local);
   const replicated = createReplicatedMemory({
     localMemory,
