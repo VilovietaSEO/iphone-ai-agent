@@ -7,6 +7,7 @@ import { connectStdioServer } from "./connect-stdio-server.mjs";
 import { shortestHidableSecret } from "./hide-secrets.mjs";
 import { findProgram } from "./find-program.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
+import { quoteCommandLine } from "./quote-command-line.mjs";
 import { refuseServerCommand } from "./refuse-server-command.mjs";
 import { savedServerSchema } from "./saved-server-schema.mjs";
 
@@ -419,7 +420,7 @@ export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO
       ...(stdio ? stdioFields : {}),
     }),
     description: `Connect another MCP server so that its tools join your list in search_tools and load the same way as the rest.${stdio ? " It is either a remote server at an address or a program on this Mac given as a command." : ""} Use it only when Alex gives you the address or the command and asks you to connect it. It works for a server that needs no sign-in or takes an API key or token. One that signs in through a browser cannot be added this way yet; tell him so.`,
-    describe: change => `Connect the MCP server "${change.name}" ${change.command !== undefined ? `by running ${[change.command, ...(change.args ?? [])].join(" ")}${Object.values(change.env ?? {}).length ? `, giving it the saved keys ${Object.values(change.env).join(", ")}` : ""}` : `at ${change.url}`}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
+    describe: change => `Connect the MCP server "${change.name}" ${change.command !== undefined ? `by running ${quoteCommandLine(change.command, change.args)}${Object.values(change.env ?? {}).length ? `, giving it the saved keys ${Object.values(change.env).join(", ")}` : ""}` : `at ${change.url}`}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
     run: ({ credential, env, ...rest }) => {
       const args = env === undefined ? rest : { ...rest, envCredentials: env };
       if (credential === undefined) return servers.add(args);

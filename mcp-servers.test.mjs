@@ -177,3 +177,10 @@ test("a saved command server comes back after a restart with its key resolved fr
   assert.deepEqual(opened.at(-1).env, { NOTES_TOKEN: "secret-value-1" });
   assert.deepEqual([opened.at(-1).command, opened.at(-1).args], [process.execPath, ["server.js"]]);
 });
+
+test("the approval text quotes each argument so an argument with spaces or a newline reads as one", () => {
+  const [add] = serverTools(createServers({}));
+  const text = add.describe({ name: "Local", command: "npx", args: ["-y", "two words", "line\nbreak", 'say "hi"', ""] });
+  assert.match(text, /^Connect the MCP server "Local" by running npx -y "two words" "line\\nbreak" "say \\"hi\\"" ""/);
+  assert.equal(text.includes("\n"), false);
+});
