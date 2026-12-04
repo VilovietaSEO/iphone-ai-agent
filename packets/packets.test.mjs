@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { skillCatalog } from "../skills.mjs";
+import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
@@ -85,4 +86,14 @@ test("the packet names and the packet skill folders match", async () => {
 test("self-upkeep names every packet skill", async () => {
   const text = await readFile(new URL("self-upkeep/SKILL.md", skillsDir), "utf8");
   for (const name of packetNames) assert.ok(text.includes(packetSkillName(name)), name);
+});
+
+test("the context messages have the given roles and contents", () => {
+  const messages = buildContextMessages({ systemText: "rules", packetsText: "packets" });
+  assert.deepEqual(messages, [{ role: "system", content: "rules" }, { role: contextMessageRole, content: "packets" }]);
+});
+
+test("the first context message is the same for two different packets texts", () => {
+  const first = buildContextMessages({ systemText, packetsText: "one" })[0];
+  assert.deepEqual(first, buildContextMessages({ systemText, packetsText: "two" })[0]);
 });
