@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { skillCatalog } from "../skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
+import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
@@ -96,4 +97,33 @@ test("the context messages have the given roles and contents", () => {
 test("the first context message is the same for two different packets texts", () => {
   const first = buildContextMessages({ systemText, packetsText: "one" })[0];
   assert.deepEqual(first, buildContextMessages({ systemText, packetsText: "two" })[0]);
+});
+
+const loaded = (skill, resource = "SKILL.md") => ({ skill, resource, guidance: `Guidance for ${skill}.` });
+
+test("no loaded skills give no messages", () => {
+  assert.deepEqual(buildSkillToolMessages([]), []);
+});
+
+test("one loaded skill gives one assistant call and one tool message with the same id", () => {
+  const messages = buildSkillToolMessages([loaded("meeting-prep")]);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, "assistant");
+  assert.equal(messages[0].content, null);
+  assert.equal(messages[0].tool_calls.length, 1);
+  assert.equal(messages[0].tool_calls[0].function.name, "load_skill");
+  assert.equal(messages[1].role, "tool");
+  assert.equal(messages[1].tool_call_id, messages[0].tool_calls[0].id);
+  assert.equal(messages[1].content, JSON.stringify(loaded("meeting-prep")));
+});
+
+test("two loaded skills are sorted by name", () => {
+  const messages = buildSkillToolMessages([loaded("zeta"), loaded("alpha", "references/a.md")]);
+  assert.deepEqual(messages[0].tool_calls.map(call => call.id), ["skill-alpha-references/a.md", "skill-zeta"]);
+  assert.deepEqual(messages.slice(1).map(message => message.tool_call_id), ["skill-alpha-references/a.md", "skill-zeta"]);
+});
+
+test("equal input gives equal bytes", () => {
+  const input = [loaded("zeta"), loaded("alpha")];
+  assert.equal(JSON.stringify(buildSkillToolMessages(input)), JSON.stringify(buildSkillToolMessages([...input].reverse())));
 });
