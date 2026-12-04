@@ -4,6 +4,7 @@ import test from "node:test";
 import { skillCatalog } from "../skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
+import { keepSupportedItems } from "./keep-supported-items.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
@@ -126,4 +127,28 @@ test("two loaded skills are sorted by name", () => {
 test("equal input gives equal bytes", () => {
   const input = [loaded("zeta"), loaded("alpha")];
   assert.equal(JSON.stringify(buildSkillToolMessages(input)), JSON.stringify(buildSkillToolMessages([...input].reverse())));
+});
+
+const exchanges = [{ at: 1, user: "I always want Neon over a script for databases.", assistant: "Noted." }];
+const item = (section, quote = "Neon over a script") => ({ action: "add", section, line: "He prefers Neon.", quote });
+const keep = (packetName, items) => keepSupportedItems({ packetName, parsedReply: { items }, exchanges });
+
+test("an item whose quote is not in his words is dropped", () => {
+  assert.equal(keep("tools", [item("Prefer", "something he never said")]).items.length, 0);
+  assert.equal(keep("tools", [item("Prefer")]).items.length, 1);
+});
+
+test("a preferences item with a section outside the four is dropped", () => {
+  assert.equal(keep("preferences", [item("Prefer")]).items.length, 0);
+  assert.equal(keep("preferences", [item("Never tell me about")]).items.length, 1);
+});
+
+test("a tools item with an unknown section is dropped", () => {
+  assert.equal(keep("tools", [item("Tell me about")]).items.length, 0);
+  assert.equal(keep("tools", [item("Accounts and programs")]).items.length, 1);
+});
+
+test("the code stamps note on every kept item", () => {
+  assert.deepEqual(keep("memory", [item("Facts")]).items.map(kept => kept.note), ["memory"]);
+  assert.equal("quote" in keep("memory", [item("Facts")]).items[0], false);
 });
