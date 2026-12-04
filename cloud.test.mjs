@@ -129,7 +129,7 @@ test("keeps chart labels as text and includes all values and a PNG control", () 
 
 test("advertises skill descriptions, loads the full selected skill, and exposes its chart tool", async () => {
   const catalog = await skillCatalog();
-  assert.equal(catalog.length, 36);
+  assert.equal(catalog.length, 39);
   let round = 0;
   const state = { history: [], tasks: [], zone: "America/Denver" };
   const assistant = createAssistant({ statePath: "fixture", mcp: { reads: [] },
