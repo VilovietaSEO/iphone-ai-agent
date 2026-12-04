@@ -3,7 +3,7 @@ import { chmod, copyFile, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { chartHtml, chartSchema } from "../chart.mjs";
+import { chartHtml, chartSchema } from "../charts/chart.mjs";
 import MarkdownIt from "markdown-it";
 import {
   Document, ExternalHyperlink, HeadingLevel, LevelFormat, Packer, Paragraph,

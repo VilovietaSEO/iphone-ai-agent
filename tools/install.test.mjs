@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { ownerNamer } from "../assistant/owner-name.mjs";
+import { ensureOwnerContext, ownerContextPath } from "../adapters/memory-store.mjs";
+import { loadSkill, skillCatalog, useOwnerName } from "../skill-system/skills.mjs";
+import { fillSettings, launchAgent } from "./write-settings.mjs";
+
+test("the owner's name is a setting: instructions and tools use it, and nothing he was sent is rewritten", async () => {
+  let seen;
+  const model = async (messages, tools) => { seen = { messages, tools }; return { content: "ok" }; };
+  const sam = ownerNamer(" Sam ");
+  await sam.complete(model)([{ role: "system", content: "Text Alex when it matters. Alex's day starts at 8." }, { role: "system", content: "Earlier, Alex asked." },
+    { role: "user", content: "Forwarded from Alex Lee at Acme" }, { role: "tool", content: "{\"from\":\"Alex Lee\"}" }],
+  [{ type: "function", function: { name: "ask", description: "Ask Alex.", parameters: { type: "object", properties: { note: { type: "string", description: "What Alex said." } } } } }]);
+  assert.match(seen.messages[0].content, /^Text Sam when it matters\. Sam's day starts at 8\.\n\nThe person you work for is Sam\./);
+  assert.equal(seen.messages[1].content, "Earlier, Sam asked.", "the note about the name is added once");
+  assert.equal(seen.messages[2].content, "Forwarded from Alex Lee at Acme", "a real person named Alex in his mail keeps their name");
+  assert.equal(seen.messages[3].content, "{\"from\":\"Alex Lee\"}");
+  assert.deepEqual([seen.tools[0].function.description, seen.tools[0].function.parameters.properties.note.description], ["Ask Sam.", "What Sam said."]);
+  assert.equal(seen.tools[0].function.name, "ask");
+
+  const same = ownerNamer(undefined);
+  assert.equal(same.name, "Alex");
+  assert.equal(same.complete(model), model, "with no name set nothing is wrapped or changed");
+  assert.throws(() => ownerNamer("Sam; rm -rf"), /plain first name/);
+  assert.equal(ownerNamer("Zoë").name, "Zoë");
+
+  useOwnerName(sam.text);
+  try {
+    assert.match((await loadSkill.run({ skill: "executive-assistant" })).guidance, /Sam/);
+    assert.doesNotMatch((await loadSkill.run({ skill: "executive-assistant" })).guidance, /\bAlex\b/);
+    assert.ok((await skillCatalog()).every(skill => !/\bAlex\b/.test(skill.description)));
+  } finally {
+    useOwnerName(null);
+  }
+});
+
+test("provisioning writes a starter owner note only when the vault has none", async () => {
+  const notes = new Map();
+  const calls = [];
+  const mcp = { async call(name, args) {
+    calls.push(name);
+    if (name === "memory_get") return notes.has(args.path) ? { ok: true, note: { path: `${args.path}.md`, content: notes.get(args.path) } } : { ok: false, error: "note not found" };
+    notes.set(args.path, args.content);
+    return { ok: true, revision: 1 };
+  } };
+  assert.equal(await ensureOwnerContext(mcp, "Private", "The owner's name is Sam."), "created");
+  assert.equal(notes.get(ownerContextPath), "The owner's name is Sam.");
+  assert.equal(await ensureOwnerContext(mcp, "Private", "Something else."), "existing");
+  assert.equal(notes.get(ownerContextPath), "The owner's name is Sam.", "an existing note is never overwritten");
+  assert.equal(calls.filter(name => name === "memory_put").length, 1);
+  await assert.rejects(ensureOwnerContext({ call: async () => ({ ok: false, error: "vault not found" }) }, "Missing", "x"), /could not be checked/);
+});
+
+test("the example settings file lists every setting the program reads, and the installer fills it in safely", async () => {
+  const example = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+  const source = await readFile(new URL("../main.mjs", import.meta.url), "utf8");
+  const read = new Set([...source.matchAll(/\benv\.([A-Z][A-Z_]{3,})/g), ...source.matchAll(/rowId\("([A-Z_]+)"/g)].map(match => match[1]));
+  assert.ok(read.size >= 18);
+  for (const name of read) assert.match(example, new RegExp(`^(?:# )?${name}=`, "m"), `${name} is missing from .env.example`);
+  assert.doesNotMatch(example, /sk-or-|@gmail\.com/, "the example carries no real key or address");
+  assert.deepEqual([...new Set(example.match(/\+\d{8,}/g))], ["+15555550100"], "the only phone number in it is the made-up example");
+
+  const filled = fillSettings(example, { EA_OWNER_NUMBER: "+15555550100", EA_OWNER_NAME: "Sam", EA_OWNER_ABOUT: "I run a \"small\" studio.\nTwo people.",
+    OPENROUTER_API_KEY: "key-one", MCP_SCRAPER_API_KEY: "key-two", EA_STATE_VAULT: "My Assistant", EA_TIME_ZONE: "America/Chicago", IMSG_BIN: "" });
+  assert.match(filled, /^EA_OWNER_NUMBER=\+15555550100$/m);
+  assert.match(filled, /^EA_STATE_VAULT="My Assistant"$/m);
+  assert.match(filled, /^EA_OWNER_ABOUT="I run a  small  studio\. Two people\."$/m, "an optional line is switched on, on one line, with nothing that could break out of the quotes");
+  assert.match(filled, /^EA_TIME_ZONE=America\/Chicago$/m);
+  assert.match(filled, /^# IMSG_BIN=\/opt\/homebrew\/bin\/imsg$/m, "a setting left empty stays as the example had it");
+  assert.equal(filled.split("\n").length, example.split("\n").length);
+
+  const agent = launchAgent("com.aa-personal-assistant", "/Users/sam/My <Stuff>/tools/start.command");
+  assert.match(agent, /<string>\/usr\/bin\/open<\/string><string>-a<\/string><string>Terminal<\/string><string>\/Users\/sam\/My &lt;Stuff&gt;\/tools\/start\.command<\/string>/);
+
+  for (const file of ["install.sh", "tools/start.command"]) {
+    assert.equal((await stat(new URL(`../${file}`, import.meta.url))).mode & 0o100, 0o100, `${file} is executable by its owner`);
+    execFileSync("/bin/bash", ["-n", fileURLToPath(new URL(`../${file}`, import.meta.url))]);
+  }
+});

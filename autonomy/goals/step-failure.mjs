@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { credentialFree } from "../../standing.mjs";
+import { credentialFree } from "../../packets/check-packet-usable.mjs";
 
 export const failureReason = Object.freeze({ timedOut: "timed_out", stepError: "step_error", noReport: "no_report", waitExpired: "wait_expired" });
 

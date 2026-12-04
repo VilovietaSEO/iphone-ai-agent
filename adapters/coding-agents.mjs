@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } 
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
-import { autonomyOf } from "../autonomy-state.mjs";
+import { autonomyOf } from "../autonomy/autonomy-state.mjs";
 import { launchAgent } from "../tools/write-settings.mjs";
 import { placeOf, within, withRealPaths } from "./local-files.mjs";
 import { createTailscale, tailscaleAddress, tailscalePlaces } from "./tailscale.mjs";

@@ -1,6 +1,6 @@
 # History
 
-How the assistant looks back through its conversation with the owner. The conversation itself is kept by [`transcript.mjs`](../transcript.mjs); this folder holds the parts that read it.
+How the assistant looks back through its conversation with the owner. The conversation itself is kept by [`create-transcript.mjs`](create-transcript.mjs).
 
 ## What the assistant can do
 
@@ -13,6 +13,11 @@ The assistant is told to start with `exchange` and widen only when it needs more
 
 | File | Its one job |
 | --- | --- |
+| [`create-transcript.mjs`](create-transcript.mjs) | Stores conversation exchanges and commits compaction. |
+| [`create-transcript.test.mjs`](create-transcript.test.mjs) | Covers stored conversation, compaction, and replay. |
+| [`compaction.mjs`](compaction.mjs) | Builds bounded summaries and redacts credentials in archived text. |
+| [`compaction.test.mjs`](compaction.test.mjs) | Covers redaction and compaction behavior. |
+| [`history.test.mjs`](history.test.mjs) | Covers reading and summarizing stored history. |
 | [`describe-exchange.mjs`](describe-exchange.mjs) | Gives an exchange its id, date, short title and one-line summary, and reads an id back into a sequence number. |
 | [`find-exchanges.mjs`](find-exchanges.mjs) | Matches the query's words against titles, then summaries, then the full text, and ranks the result. No model and no embeddings. |
 | [`open-exchanges.mjs`](open-exchanges.mjs) | Cuts a window of exchanges around an id within a character budget. |
@@ -35,7 +40,9 @@ When older conversation is compacted, the checkpoint heading carries a note sayi
 ## Tests
 
 ```sh
-node --test history/history.test.mjs transcript.test.mjs
+node --test history/history.test.mjs history/create-transcript.test.mjs history/compaction.test.mjs
 ```
+
+The folder layout is covered by decision [016](../docs/decisions/016-the-repository-root-holds-only-the-composition-root.md).
 
 The decisions behind this design are [006](../docs/decisions/006-the-conversation-is-searched-by-short-titles-and-opened-by-window.md) and [007](../docs/decisions/007-compaction-says-it-happened-and-large-reads-ask-twice.md).

@@ -4,7 +4,7 @@ Files the tests read. Nothing here is used when the assistant runs.
 
 | File | What it is | Used by |
 | --- | --- | --- |
-| `five-seconds.mov` | A five-second test pattern, 320 by 180, with a computer voice saying "Order the shingles on Friday and call the supplier." | [`../media-messages.test.mjs`](../media-messages.test.mjs) |
+| `five-seconds.mov` | A five-second test pattern, 320 by 180, with a computer voice saying "Order the shingles on Friday and call the supplier." | [`../imessage/media-messages.test.mjs`](../imessage/media-messages.test.mjs) |
 
 The video holds nothing personal. The picture is ffmpeg's built-in test pattern and the voice is the Mac's `say` command. It was made with:
 

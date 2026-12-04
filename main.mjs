@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { createAutonomy, seedUser } from "./autonomy.mjs";
-import { createCloud } from "./cloud.mjs";
+import { createAutonomy, seedUser } from "./autonomy/create-autonomy.mjs";
+import { createCloud } from "./cloud/create-cloud.mjs";
 import { createSites } from "./cloud/sites.mjs";
 import { createImageTools } from "./adapters/fal-images.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
@@ -8,30 +8,31 @@ import { createCredentials } from "./adapters/credentials.mjs";
 import { createCodingAgents } from "./adapters/coding-agents.mjs";
 import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
-import { ownerNamer } from "./owner-name.mjs";
-import * as prompts from "./prompts.mjs";
-import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skills.mjs";
+import { ownerNamer } from "./assistant/owner-name.mjs";
+import * as prompts from "./packets/plain-prompt.mjs";
+import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
-import { createJudge } from "./jev.mjs";
+import { createJudge } from "./permission/create-judge.mjs";
 import { createChoiceJudge } from "./permission/create-choice-judge.mjs";
-import { createLedger, during } from "./ledger.mjs";
-import { createTranscript } from "./transcript.mjs";
+import { createLedger, during } from "./ledger/create-ledger.mjs";
+import { createTranscript } from "./history/create-transcript.mjs";
 import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { summarizeCheckpoint } from "./compaction.mjs";
-import { createToolbox } from "./toolbox.mjs";
+import { summarizeCheckpoint } from "./history/compaction.mjs";
+import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { z } from "zod";
-import { createAssistant } from "./assistant.mjs";
+import { createAssistant } from "./assistant/create-assistant.mjs";
+import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { createWorker } from "./imessage/worker.mjs";
 import { connectScraper } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
 import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
 import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
-import { taskListPath } from "./ontime.mjs";
+import { taskListPath } from "./autonomy/on-time.mjs";
 import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
@@ -42,9 +43,9 @@ import { readMemorySetting } from "./memory/read-memory-setting.mjs";
 import { createAccountUsageReader } from "./providers/create-account-usage-reader.mjs";
 import { createProviderModels, readCompactionLimit, readModelConfiguration } from "./providers/configure-provider-models.mjs";
 import { readProviderUsage } from "./providers/read-provider-usage.mjs";
-import { modelPattern } from "./model-choice.mjs";
-import { seedSchedules, startLocalTimer } from "./schedules.mjs";
-import { macMessages, ownerRoute } from "./messages.mjs";
+import { modelPattern } from "./models/model-choice.mjs";
+import { seedSchedules, startLocalTimer } from "./autonomy/schedules.mjs";
+import { macMessages, ownerRoute } from "./imessage/mac-messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
@@ -157,52 +158,6 @@ function readRuntimeConfig(env, argv) {
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
   };
-}
-
-export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail }) {
-  let hasBaseline = cursor !== null;
-  const admitted = new Set();
-  async function receiveWatchEvent(watchEvent) {
-    if (signal.aborted) return "stopped";
-    if (!hasBaseline) {
-      try {
-        await baseline(watchEvent.id);
-        hasBaseline = true;
-      } catch {
-        fail("Messages worker settlement failed. Restart to resume unfinished work.");
-        return "work-failed";
-      }
-    }
-    let routed = route(watchEvent);
-    if (routed !== null && typeof routed !== "string") routed = await routed.find().catch(() => null);
-    if (routed === null) return "rejected";
-    if (signal.aborted) return "stopped";
-    let verified;
-    try {
-      verified = await verifyChat(watchEvent.chat_id);
-    } catch {
-      if (signal.aborted) return "stopped";
-      fail("Messages chat verification unavailable. Restart to resume unfinished work.");
-      return "verification-unavailable";
-    }
-    if (!verified) return "rejected";
-    if (signal.aborted) return "stopped";
-    const text = typeof routed === "string" ? routed : await routed.text().catch(() => null);
-    if (typeof text !== "string" || !text) return "rejected";
-    if (signal.aborted) return "stopped";
-
-    const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
-    const work = admit(admittedOwnerMessage).then(() => {
-      if (!signal.aborted) wakeTimers();
-    }).catch(error => {
-      if (signal.aborted && error?.name === "AbortError") return;
-      fail("Messages worker settlement failed. Restart to resume unfinished work.");
-    });
-    admitted.add(work);
-    void work.then(() => { admitted.delete(work); }, () => { admitted.delete(work); });
-    return "admitted";
-  }
-  return { receiveWatchEvent, settled: () => Promise.all([...admitted]) };
 }
 
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {

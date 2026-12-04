@@ -1,9 +1,9 @@
-import { autonomyOf } from "../autonomy-state.mjs";
+import { autonomyOf } from "../autonomy/autonomy-state.mjs";
 import { budgetEnd, stepLimits } from "../autonomy/goals/goal-pace.mjs";
 import { goalKind, goalStatus } from "../autonomy/goals/goal.mjs";
 import { describeFailure } from "../autonomy/goals/step-failure.mjs";
-import { openReplies } from "../ontime.mjs";
-import { openTodos } from "../todos.mjs";
+import { openReplies } from "../autonomy/on-time.mjs";
+import { openTodos } from "../autonomy/todos.mjs";
 import { ongoingWorkSchema, workKind, workStatus } from "./ongoing-work.mjs";
 
 const goalStatusOf = (goal, now) => {

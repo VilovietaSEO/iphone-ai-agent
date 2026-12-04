@@ -7,7 +7,7 @@ import { buildSkillToolMessages } from "../packets/build-skill-tool-messages.mjs
 import { contextPacketSpecs, packetNames, packetSkillName } from "../packets/packet-registry.mjs";
 import { renderPackets } from "../packets/render-packets.mjs";
 import { systemText } from "../packets/system-text.mjs";
-import { loadSkill } from "../skills.mjs";
+import { loadSkill } from "../skill-system/skills.mjs";
 
 export const scenarios = Object.freeze(["basic", "tool-call", "packets", "skill-result", "skill-tools"]);
 export const cacheGranularity = 128;

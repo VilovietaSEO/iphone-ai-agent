@@ -56,4 +56,4 @@ If the built file will not run on a Mac, the assistant runs `video-frames.swift`
 - It opens what macOS itself can play, which includes the `.mov` and `.mp4` files an iPhone records.
 - It does not read the sound. The assistant transcribes that separately.
 
-The code that calls it is [`../watch-video.mjs`](../watch-video.mjs), and [`../../media-messages.test.mjs`](../../media-messages.test.mjs) runs it against the sample video.
+The code that calls it is [`../watch-video.mjs`](../watch-video.mjs), and [`../media-messages.test.mjs`](../media-messages.test.mjs) runs it against the sample video.

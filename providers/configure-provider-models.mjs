@@ -1,4 +1,4 @@
-import { createModelCatalog, validModelId } from "../model-choice.mjs";
+import { createModelCatalog, validModelId } from "../models/model-choice.mjs";
 import { createCompletionClient } from "./create-completion-client.mjs";
 import { createCompletionRouter } from "./create-completion-router.mjs";
 import { parseModelReference } from "./parse-model-reference.mjs";

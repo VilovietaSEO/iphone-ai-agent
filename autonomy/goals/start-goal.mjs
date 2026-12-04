@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { autonomyOf } from "../../autonomy-state.mjs";
+import { autonomyOf } from "../autonomy-state.mjs";
 import { goalKind, goalStatus, runningGoals } from "./goal.mjs";
 import { beginWait, goalWaitRequestSchema } from "./goal-wait.mjs";
 
