@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
 import { flushOutbox } from "./flush-outbox.mjs";
 import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
+import { createReplicatedMemory } from "./create-replicated-memory.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
@@ -129,14 +130,16 @@ test("sqlite memory: a throwing afterWrite does not fail the put", async () => {
   assert.equal(lines.some(line => line.includes("kept")), false);
 });
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+const until = async condition => {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt += 1) await new Promise(resolve => setTimeout(resolve, 10));
+};
 
 test("note export: the file holds the exact bytes of the note", async () => {
   const dir = join(mkdtempSync(join(tmpdir(), "memory-export-")), "export");
   const content = "# SOUL\n\n- é — “quoted”\n";
   const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir, ...entry }) });
   await port.call("memory_put", { path: "executive-text/standing/soul", content });
-  await settle();
+  await until(() => existsSync(join(dir, "executive-text/standing/soul.md")));
   assert.equal(readFileSync(join(dir, "executive-text/standing/soul.md"), "utf8"), content);
 });
 
@@ -146,7 +149,7 @@ test("note export: a failing write is logged and does not fail the put", async (
   const lines = [];
   const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir: blocker, ...entry }), log: line => lines.push(line) });
   const result = await port.call("memory_put", { path: "executive-text/standing/soul", content: "private words" });
-  await settle();
+  await until(() => lines.some(line => line.includes("after-write step failed")));
   assert.equal(result.ok, true);
   assert.equal(lines.some(line => line.includes("after-write step failed")), true);
   assert.equal(lines.some(line => line.includes("private words")), false);
@@ -156,7 +159,7 @@ test("note export: the file has mode 600 and its folders mode 700", async () => 
   const dir = join(mkdtempSync(join(tmpdir(), "memory-export-")), "export");
   const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir, ...entry }) });
   await port.call("memory_put", { path: "executive-text/owner-context-v1", content: "x" });
-  await settle();
+  await until(() => existsSync(join(dir, "executive-text/owner-context-v1.md")));
   assert.equal(statSync(join(dir, "executive-text/owner-context-v1.md")).mode & 0o777, 0o600);
   assert.equal(statSync(join(dir, "executive-text")).mode & 0o777, 0o700);
 });
@@ -360,4 +363,69 @@ test("reconcile: a second reconcile makes no local write", async () => {
   await fixture.reconcile();
   assert.deepEqual(await revisions(), before);
   assert.deepEqual(fixture.ledger.pending().map(row => row.path), ["n/two"]);
+});
+
+const createReplicatedFixture = (replicaPort, options = {}) => {
+  const database = openMemoryDatabase({ file: temporaryDatabase().file });
+  const localMemory = createSqliteMemory({ database });
+  const ledger = createReplicationLedger({ database });
+  const replicaCalls = [];
+  const replicaMemory = { call: (name, args) => { replicaCalls.push(name); return replicaPort.call(name, args); } };
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  const memory = createReplicatedMemory({ localMemory, ledger, replicaMemory, vault: "Private", paths: ["n/one"], conflictsDir, ...options });
+  return { memory, ledger, replicaCalls };
+};
+
+runMemoryPortContract({ test, assert, createPort: () => createReplicatedFixture(createReferencePort()).memory });
+
+const drain = async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+
+test("replicated memory: a put returns at once when the replica never answers", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory, replicaCalls } = createReplicatedFixture({ call: () => new Promise(() => {}) });
+  const result = await memory.call("memory_put", { path: "n/one", content: "now" });
+  assert.equal(result.ok, true);
+  t.mock.timers.tick(2000);
+  await drain();
+  assert.equal(replicaCalls.length, 1);
+  assert.equal((await memory.call("memory_get", { path: "n/one" })).note.content, "now");
+  memory.stop();
+});
+
+test("replicated memory: a get never calls the replica", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory, replicaCalls } = createReplicatedFixture(createReferencePort());
+  await memory.call("memory_get", { path: "n/one" });
+  await memory.call("memory_put", { path: "n/one", content: "text" });
+  await memory.call("memory_get", { path: "n/one" });
+  assert.deepEqual(replicaCalls, []);
+  memory.stop();
+});
+
+test("replicated memory: a put is pushed after the debounce and the queue drains after an outage", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const replica = createReferencePort();
+  const outage = { down: false };
+  const { memory, ledger, replicaCalls } = createReplicatedFixture({
+    call: (name, args) => outage.down ? Promise.reject(new Error("offline")) : replica.call(name, args),
+  });
+  await memory.call("memory_put", { path: "n/one", content: "first" });
+  t.mock.timers.tick(1999);
+  await drain();
+  assert.equal(replicaCalls.length, 0);
+  t.mock.timers.tick(1);
+  await drain();
+  assert.equal((await replica.call("memory_get", { path: "n/one" })).note.content, "first");
+  assert.equal(ledger.pending().length, 0);
+  outage.down = true;
+  await memory.call("memory_put", { path: "n/one", content: "second" });
+  t.mock.timers.tick(2000);
+  await drain();
+  assert.equal(ledger.pending().length, 1);
+  outage.down = false;
+  t.mock.timers.tick(60000);
+  await drain();
+  assert.equal((await replica.call("memory_get", { path: "n/one" })).note.content, "second");
+  assert.equal(ledger.pending().length, 0);
+  memory.stop();
 });
