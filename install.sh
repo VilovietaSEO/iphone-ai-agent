@@ -58,17 +58,20 @@ chmod 700 "$config_dir"
 if [ -f "$env_file" ]; then
   say "Keeping the settings already in $env_file."
 else
-  say "I will ask five things. Keys are not shown as you paste them."
+  say "I will ask up to eight things, and you can skip the optional ones. Keys are not shown as you paste them."
   owner_number=$(ask "Your mobile number, in international format (such as +15555550100):")
   owner_name=$(ask "Your first name:")
   owner_about=$(ask "In a sentence or two, who you are and what you do (optional):")
   openrouter_key=$(ask_secret "Your OpenRouter key:")
-  scraper_key=$(ask_secret "Your MCP Scraper key:")
+  scraper_key=$(ask_secret "Your MCP Scraper key (recommended: it adds mail, calendar, CRM, memory search and web research; press return to skip):")
   fal_key=$(ask_secret "A FAL key for generating images (optional, press return to skip):")
   agents_answer=$(ask "Let the assistant run Codex or Claude Code for you, on this Mac or one you connect (y/N):")
   agents_on=""
   if [ "$agents_answer" = "y" ] || [ "$agents_answer" = "Y" ]; then agents_on=1; fi
-  state_vault=$(ask "The name of the private MCP Scraper vault for the assistant's notes:")
+  state_vault=""
+  if [ -n "$scraper_key" ]; then
+    state_vault=$(ask "The name of the private MCP Scraper vault for the assistant's notes:")
+  fi
   zone=$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##' || true)
   [ -n "$zone" ] || zone="America/Denver"
   cp "$here/.env.example" "$env_file"
@@ -84,8 +87,8 @@ run() { (cd "$here" && node --env-file="$env_file" main.mjs "$@"); }
 step "Checking the model key"
 run check-model || fail "The OpenRouter key did not work. Fix OPENROUTER_API_KEY in $env_file and run this again."
 
-step "Setting up the assistant's saved state in your vault"
-run provision || fail "The saved state could not be created. Check MCP_SCRAPER_API_KEY and that the vault named in EA_STATE_VAULT exists, then run this again."
+step "Setting up the assistant's saved state"
+run provision || fail "The saved state could not be created. Run this again, or check the key and vault name if you gave them."
 run check || fail "The saved state could not be read back. Run this again in a minute."
 
 step "Permission to read and send texts"
