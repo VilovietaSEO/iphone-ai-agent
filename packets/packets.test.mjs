@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { skillCatalog } from "../skills.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
@@ -56,4 +58,31 @@ test("a checkpoint with the compaction note is rendered last and unchanged", () 
   const text = renderPackets({ packetTexts: texts(), playbooks: { mail: "Read mail." }, checkpoint });
   assert.ok(text.trimEnd().endsWith(checkpoint));
   assert.equal(text.split("## Earlier in this conversation").length - 1, 1);
+});
+
+const skillsDir = new URL("../skills/", import.meta.url);
+const nineHeadings = ["Purpose", "What belongs here", "What does not belong", "Evidence", "When Alex asks for a change", "When reviewing automatically", "Output", "Limits"];
+
+test("the skill catalog lists a skill for every packet", async () => {
+  const names = (await skillCatalog()).map(skill => skill.name);
+  for (const name of packetNames) assert.ok(names.includes(packetSkillName(name)), name);
+});
+
+test("every packet skill has the nine headings in order", async () => {
+  for (const name of packetNames) {
+    const text = await readFile(new URL(`${packetSkillName(name)}/SKILL.md`, skillsDir), "utf8");
+    const headings = text.split("\n").filter(line => /^#{1,2} /.test(line));
+    assert.match(headings[0], new RegExp(`^# Packet: ${contextPacketSpecs[name].title}$`));
+    assert.deepEqual(headings.slice(1), nineHeadings.map(heading => `## ${heading}`), name);
+  }
+});
+
+test("the packet names and the packet skill folders match", async () => {
+  const folders = (await readdir(skillsDir)).filter(name => name.startsWith("packet-")).sort();
+  assert.deepEqual(folders, packetNames.map(packetSkillName).sort());
+});
+
+test("self-upkeep names every packet skill", async () => {
+  const text = await readFile(new URL("self-upkeep/SKILL.md", skillsDir), "utf8");
+  for (const name of packetNames) assert.ok(text.includes(packetSkillName(name)), name);
 });
