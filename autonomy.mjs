@@ -167,7 +167,7 @@ export function sweepSlot(at, zone, settings) {
 }
 
 export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
-  usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog,
+  usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog.openrouter,
   lookupModel = async id => (await modelCatalog()).find(entry => entry?.id === id) ?? null }) {
   const packetStore = createPacketStore(memoryPort ?? mcp, { vault });
   let packetTexts;

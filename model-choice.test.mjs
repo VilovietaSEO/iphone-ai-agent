@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chooseModel, matchModels, modelPattern, openRouterModelCatalog, refusedByProvider, skillModels } from "./model-choice.mjs";
+import { chooseModel, createModelCatalog, describeModel, matchModels, modelPattern, refusedByProvider, skillModels } from "./model-choice.mjs";
 import { memoryStore, openRouter } from "./integrations.mjs";
 import { createAssistant, createWorker } from "./assistant.mjs";
 import { createAutonomy } from "./autonomy.mjs";
@@ -391,7 +391,7 @@ test("the live model list is read from OpenRouter once and kept for six hours, a
   const time = { now: morning };
   const asked = [];
   let answer = () => ({ ok: true, json: async () => ({ data: [...openRouterList(), null, { name: "No id" }] }) });
-  const catalog = openRouterModelCatalog({ now: () => time.now, request: async (url, options) => { asked.push([url, options.signal instanceof AbortSignal, options.redirect]); return answer(); } });
+  const catalog = createModelCatalog({ providerId: "openrouter", now: () => time.now, request: async (url, options) => { asked.push([url, options.signal instanceof AbortSignal, options.redirect]); return answer(); } });
   assert.equal((await catalog()).length, 6, "entries with no id are dropped");
   time.now += 6 * 60 * minute - 1;
   await catalog();
@@ -410,4 +410,34 @@ test("skill model references choose an explicit provider or keep the default pro
   assert.deepEqual(chooseModel({}, { activeSkills, catalog }), { provider: "venice", model: "glm-5-3-flash-uncensored" });
   const settings = { models: { skills: { writing: "qwen-3.8-27b-uncensored" } } };
   assert.deepEqual(chooseModel(settings, { activeSkills, catalog, defaultProvider: "xfield" }), { provider: "xfield", model: "qwen-3.8-27b-uncensored" });
+});
+
+test("Venice lists online text models and reports capability, context and actual per-million prices", async () => {
+  const entry = { id: "venice-text", type: "text", context_length: 1_000_000, model_spec: {
+    name: "Venice Text", pricing: { input: { usd: 0.2 } },
+    capabilities: { supportsFunctionCalling: true, supportsReasoning: true, supportsVision: true },
+  } };
+  const catalog = createModelCatalog({ providerId: "venice", key: "fixture", request: async (url, options) => {
+    assert.equal(url, "https://api.venice.ai/api/v1/models");
+    assert.equal(options.headers.authorization, "Bearer fixture");
+    return { ok: true, json: async () => ({ data: [entry, { ...entry, type: "image" }, { ...entry, model_spec: { offline: true } }] }) };
+  } });
+  const models = await catalog();
+  assert.equal(models.length, 1);
+  assert.deepEqual(models[0].supported_parameters, ["tools"]);
+  assert.equal(models[0].supports_reasoning, true);
+  assert.deepEqual(describeModel(models[0]), { id: "venice-text", name: "Venice Text", contextLength: 1_000_000, promptPerMillion: 0.2, completionPerMillion: null, readsImages: true });
+});
+
+test("xfield lists only text output models and keeps the OpenRouter-shaped data", async () => {
+  const entry = listed("a-text-model", "Text", 800, { architecture: { output_modalities: ["text"], input_modalities: ["text"] } });
+  const catalog = createModelCatalog({ providerId: "xfield", request: async () =>
+    ({ ok: true, json: async () => ({ data: [entry, { ...entry, architecture: { output_modalities: ["image"] } }, { ...entry, architecture: {} }] }) }) });
+  assert.deepEqual(await catalog(), [entry]);
+});
+
+test("a provider without a catalog reports an empty list and a note without calling the network", async () => {
+  const catalog = createModelCatalog({ providerId: "other", request: () => assert.fail("unexpected request") });
+  assert.deepEqual(await catalog(), []);
+  assert.match(catalog.note, /no model catalog/);
 });

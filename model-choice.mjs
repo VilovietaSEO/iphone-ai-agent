@@ -1,5 +1,6 @@
 import { parseModelReference } from "./providers/parse-model-reference.mjs";
-import { provider } from "./providers/provider-descriptors.mjs";
+import { normalizeModelEntry } from "./providers/normalize-model-entry.mjs";
+import { provider, providerDescriptors } from "./providers/provider-descriptors.mjs";
 
 export const modelPattern = /^[a-z0-9][A-Za-z0-9._-]{0,60}\/[a-z0-9][A-Za-z0-9._:-]{0,80}$/;
 export const smallContext = 200_000;
@@ -31,20 +32,29 @@ export function skillModels(settings, catalog = []) {
 
 export const refusedByProvider = error => error?.code === "PROVIDER_NOT_CONFIGURED" || Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499 && error.status !== 429;
 
-export function openRouterModelCatalog({ request = fetch, now = Date.now, keepMs = 6 * 3_600_000 } = {}) {
+export function createModelCatalog({ providerId, key, request = fetch, now = Date.now, keepMs = 6 * 3_600_000 } = {}) {
+  const descriptor = Object.hasOwn(providerDescriptors, providerId) ? providerDescriptors[providerId] : undefined;
+  if (!descriptor?.catalog) {
+    return Object.assign(async () => [], { note: "This provider has no model catalog." });
+  }
+  const openRouter = providerId === provider.openrouter;
   let kept;
   return async () => {
     if (kept && now() - kept.at < keepMs) return kept.models;
-    const response = await request("https://openrouter.ai/api/v1/models?output_modalities=all", { redirect: "error", signal: AbortSignal.timeout(15_000) });
-    if (response?.ok !== true) throw new Error("OpenRouter's model list is unavailable.");
+    const response = await request(`${descriptor.baseUrl}/models${openRouter ? "?output_modalities=all" : ""}`, {
+      ...(key && !openRouter ? { headers: { authorization: "Bearer " + key } } : {}),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    const unavailable = () => new Error(`${descriptor.label}'s model list is unavailable.`);
+    if (response?.ok !== true) throw unavailable();
     const listed = (await response.json())?.data;
-    if (!Array.isArray(listed)) throw new Error("OpenRouter's model list is unavailable.");
-    kept = { at: now(), models: listed.filter(item => item && typeof item === "object" && typeof item.id === "string") };
+    if (!Array.isArray(listed)) throw unavailable();
+    kept = { at: now(), models: listed.map(entry => normalizeModelEntry(providerId, entry)).filter(Boolean) };
     return kept.models;
   };
 }
 
-export const sharedModelCatalog = openRouterModelCatalog();
+export const sharedModelCatalog = Object.freeze({ openrouter: createModelCatalog({ providerId: provider.openrouter }) });
 export const callsTools = entry => Array.isArray(entry?.supported_parameters) && entry.supported_parameters.includes("tools");
 
 const perMillion = price => {
