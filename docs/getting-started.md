@@ -12,7 +12,7 @@ Once it is running, [the reference](reference.md) lists everything you can ask i
 - **Messages signed in on that Mac with an Apple Account that is not the one on your phone.** You text the assistant the way you would text a person, so it needs its own iMessage address. A second Apple Account with its own email address works.
 - **Node 24 or newer.** `brew install node` installs it.
 - **Google Chrome**, if you want the assistant to send PDF files. Everything else works without it.
-- **An OpenRouter account and key.** The model is called through OpenRouter and you pay OpenRouter for what it uses. Create a key at https://openrouter.ai/keys
+- **An account and key for your model provider.** OpenRouter is the default. Venice and xfield are also available. Your provider bills for model calls.
 - **An MCP Scraper account and key (recommended, not required).** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and it holds a background copy of the assistant's notes. Without it the assistant still runs, keeps its notes on the Mac, and works with the other tools you connect. Create a key at https://mcpscraper.dev
 
 ## Before you install
@@ -39,9 +39,23 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for your mobile number, your first name and your OpenRouter key, and, if you have one, your MCP Scraper key and the name of the vault. It also offers to take a FAL key for generating images, which you can skip. It saves them in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up the assistant's saved state, and offers to start the assistant every time you log in.
+The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for your mobile number, your first name and your model provider's key. You can also supply an MCP Scraper key and vault name or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 
 Running it again is safe. It keeps the settings you already have.
+
+## Model providers
+
+Choose a provider in the installer or edit `~/.config/aa-personal-assistant/env` and restart the assistant.
+
+| `EA_PROVIDER` | Key setting | Default model |
+| --- | --- | --- |
+| `openrouter` | `OPENROUTER_API_KEY` or `IMESSAGE_OPENROUTER_KEY` | `meta/muse-ember` |
+| `venice` | `VENICE_API_KEY` | `deepseek-v4-1-flash-uncensored` |
+| `xfield` | `XFIELD_API_KEY` | `qwen-3.8-27b-uncensored` |
+
+`EA_MODEL` selects a specific model. Use a bare model name with the chosen provider, or use a qualified name such as `venice:glm-5-3-flash-uncensored`. To switch back, set `EA_PROVIDER=openrouter`, remove `EA_MODEL` or set it to an OpenRouter model, and restart with a valid OpenRouter key.
+
+OpenRouter supplies the fallback transcription for voice messages. With Venice or xfield as your model provider, you can keep an OpenRouter key in settings for transcription. xfield requires credits for completions. Its catalog has been verified and live replies and tool calls are still unverified. The xfield spending report shows the assistant's local usage totals.
 
 ## Permissions macOS will ask for
 
@@ -72,7 +86,7 @@ You can talk instead of typing. Hold the microphone button in Messages, say what
 
 A transcription can mishear a name or a number, so the assistant knows the words came from a voice message and will check with you when something looks off.
 
-If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant sends the recording to OpenRouter to be transcribed, on the same key it already uses. OpenRouter bills that to your account at the transcription model's price, which is small. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
+If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant can send the recording to OpenRouter when an OpenRouter key is set. OpenRouter bills your account at the transcription model's price. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
 
 
 ## Pictures and videos
@@ -81,7 +95,7 @@ Text the assistant a picture or a video, with or without words, and it looks bef
 
 A video is sampled on your Mac, one frame every two seconds, and its sound is transcribed. By default the assistant looks at up to 60 frames, so a long video is spread out to cover all of it. The frames are looked at all at once, in parallel, so a long video takes about as long as a short one. You can ask it to look closer ("go frame by frame through the first ten seconds").
 
-Each look sends the picture, or the frames, to your model on OpenRouter, billed to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
+Each look sends the picture or frames to your selected model. It needs to support image input. The model provider bills the requests to your key. A video costs more than a picture because it is many pictures. To turn this off, set `EA_MEDIA=0`.
 
 
 ## Read receipts, tapbacks and typing dots

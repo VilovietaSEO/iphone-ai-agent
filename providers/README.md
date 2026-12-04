@@ -12,6 +12,10 @@ Which service answers the assistant's model calls. OpenRouter is the default; Ve
 | [`read-provider-usage.mjs`](read-provider-usage.mjs) | Turns a provider's usage object into prompt, completion and cached tokens and a cost, or `null` when there is none. |
 | [`explain-provider-failure.mjs`](explain-provider-failure.mjs) | One plain sentence for a failed call, naming the provider. OpenRouter keeps its original wording. |
 | [`create-completion-client.mjs`](create-completion-client.mjs) | Makes the `complete(messages, tools, options)` function for one provider: posts to its address, applies its fixed fields and reasoning budget, retries a length stop once, parses the reply and reports usage. The key goes only in the `authorization` header. |
+| [`create-completion-router.mjs`](create-completion-router.mjs) | Routes a completion to the selected provider's configured client. |
+| [`configure-provider-models.mjs`](configure-provider-models.mjs) | Resolves the configured model and builds completion clients and model catalogs. |
+| [`create-account-usage-reader.mjs`](create-account-usage-reader.mjs) | Reads account usage or balance when the provider offers it. |
+| [`normalize-model-entry.mjs`](normalize-model-entry.mjs) | Adapts model catalog entries for lookup, model selection and the compaction limit. |
 | [`providers.test.mjs`](providers.test.mjs) | The tests for this folder. |
 
-The reasons are in [decision 018](../docs/decisions/018-the-assistant-can-run-on-more-than-one-model-provider.md). No key is ever stored here.
+See [Model providers](../docs/getting-started.md#model-providers) for setup and [decision 018](../docs/decisions/018-the-assistant-can-run-on-more-than-one-model-provider.md) for provider API evidence.

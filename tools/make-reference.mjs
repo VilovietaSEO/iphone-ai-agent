@@ -689,7 +689,7 @@ function permissionSection({ classes, keys, agentFacts, generalQuestion, closedM
       `- **What a program prints is blanked.** If a command or any other tool gives back a saved value, the assistant is shown ${code(keys.printedMarker)} in its place, and the log is written the same way.`,
       `- **Which names a program can be given.** ${code("site_command")} can hand a saved value to the one program it runs, as an environment variable of the same name, when the name ends in ${passedEndings.slice(0, -1).map(code).join(", ")} or ${code(passedEndings.at(-1))}. For any other name it answers: ${quoted(keys.notGiven)} A name that is not saved stops the command before it runs.`,
       "- **A key changes nothing about permission.** A command that is given a saved key is still sorted and asked about as above.",
-      `- **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as ${setting("FAL_KEY")} switches on the image tools at once. The assistant's own two keys, ${setting("OPENROUTER_API_KEY")} and ${setting("MCP_SCRAPER_API_KEY")}, are read from the settings file at start, so saving a copy of either changes nothing.`,
+      `- **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as ${setting("FAL_KEY")} switches on the image tools at once. The assistant reads its model provider and MCP Scraper keys from settings at startup.`,
       `- **How long a value can be.** Asked to save something as short as a four-digit code, it answers: ${quoted(keys.tooShort)}`].join("\n"),
     heading(3, "Running Codex or Claude Code"),
     `With ${setting("EA_AGENTS", 1)} the assistant can start Codex or Claude Code in a folder, on this Mac or on a computer you connected. An agent runs only in a folder you allowed, at one of three levels. A run may use less than its folder's level and never more. Each agent is started inside that folder with the brief on its standard input.`,
@@ -762,6 +762,13 @@ function memorySection({ setting }) {
     `Neon, Supabase and other tools are reachable, but not as storage. Ask the assistant to connect one as an MCP server, with ${code("mcp_server_add")} and either an address or a command that runs on this Mac, or name its command-line program in ${setting("EA_SITE_PROGRAMS")}. A command that runs on this Mac asks for your approval each time it is connected, and ${setting("EA_STDIO_SERVERS", "0")} turns that off.`];
 }
 
+function modelProvidersSection({ setting }) {
+  return [heading(2, "Model providers"),
+    `${setting("EA_PROVIDER")} selects OpenRouter, Venice or xfield. OpenRouter is the default. Set ${setting("OPENROUTER_API_KEY")}, ${setting("VENICE_API_KEY")} or ${setting("XFIELD_API_KEY")} for the provider you use.`,
+    `${setting("EA_MODEL")} accepts a name on the default provider or a qualified name such as ${code("venice:glm-5-3-flash-uncensored")}. Skill model overrides can select their own configured provider. The assistant lowers its compaction threshold when the model catalog reports a smaller context window.`,
+    `OpenRouter provides fallback transcription for recordings without a transcript. Venice provides account balance and the assistant records local usage for all providers. xfield's catalog works with the supplied key and needs credits for live completions. See [setup and switching providers](getting-started.md#model-providers).`];
+}
+
 function settingsSection({ settings }) {
   return [heading(2, "Settings"),
     `Settings live in one file on the Mac, ${code(settingsFile)}, one to a line. Change a line, save the file and restart the assistant for it to take effect.`,
@@ -787,7 +794,7 @@ export async function buildReference() {
   const page = [heading(1, "What the assistant can do"),
     "Everything iPhone AI Agent can do, in one place, for the person who installed it.",
     `This page is written from the code by ${code("node tools/make-reference.mjs")}. Run that again after a change; do not edit the page by hand.`,
-    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
+    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
   const headings = page.split("\n").filter(line => /^#+ /.test(line)).map(line => slug(line.replace(/^#+ /, "")));
   must(new Set(headings).size === headings.length, "two headings have the same name");
   must(!/\bAlex\b/.test(page), "the page still uses the placeholder name for the owner");
