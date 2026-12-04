@@ -20,7 +20,7 @@ const offered = {
   [ownDoor]: [{ name: "list_sites", description: "Every site.", annotations: reads }, { name: "run_query", description: "Run a query." }],
 };
 const refuse = () => { throw new Error("A test reached for the network."); };
-const waitingFor = preset => ({ name: preset.name, address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true });
+const waitingFor = preset => ({ name: preset.name, kind: "remote", address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true });
 const folder = () => mkdtemp(join(tmpdir(), "aa-thorbit-"));
 const savedIn = async dir => JSON.parse(await readFile(join(dir, "servers.json"), "utf8")).servers;
 
@@ -59,7 +59,7 @@ test("with the presets the offer server is live after start, and the two keyed s
   assert.deepEqual(servers.list(), [], "nothing is listed before the saved file has been read");
   await servers.ready();
   assert.deepEqual(servers.catalog().map(tool => [tool.name, tool.kind]), [["thorbitoffer__get_offer", "read"], ["thorbitoffer__start_checkout", "write"]]);
-  assert.deepEqual(servers.list(), [{ name: "Thorbit offer", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews), waitingFor(data)]);
+  assert.deepEqual(servers.list(), [{ name: "Thorbit offer", kind: "remote", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews), waitingFor(data)]);
   assert.deepEqual(servers.notes(), ["Tools from the Thorbit offer server begin with thorbitoffer__."]);
   assert.deepEqual(thorbit.seen, [offer.url], "a server that needs a key is not contacted until there is one");
   assert.deepEqual(await servers.call("thorbitoffer__get_offer", {}), { ran: "get_offer", with: {} });
@@ -135,7 +135,7 @@ test("forgetting the key removes both keyed servers from the Mac and they wait f
   assert.deepEqual(await servers.forgetKey(), { removed: [] });
   await servers.connectKey(key);
   assert.deepEqual(await servers.forgetKey(), { removed: ["Thorbit Reviews", "Thorbit data"] });
-  assert.deepEqual(servers.list(), [{ name: "Thorbit offer", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews), waitingFor(data)]);
+  assert.deepEqual(servers.list(), [{ name: "Thorbit offer", kind: "remote", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews), waitingFor(data)]);
   assert.deepEqual(servers.catalog().map(tool => tool.name), ["thorbitoffer__get_offer", "thorbitoffer__start_checkout"]);
   await assert.rejects(servers.call("thorbitdata__list_sites", {}), /unavailable/);
   assert.equal(await readFile(join(dir, "servers.json"), "utf8"), JSON.stringify({ version: 1, servers: [] }), "the key is gone from the saved file");
@@ -152,8 +152,8 @@ test("a saved server with the id thorbitdata is kept, and the preset with that i
   const thorbit = fakeThorbit();
   const servers = thorbit.start(dir);
   await servers.ready();
-  const kept = { name: "thorbitdata", address: ownDoor, prefix: "thorbitdata__", tools: 2, usesKey: true };
-  assert.deepEqual(servers.list(), [kept, { name: "Thorbit offer", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews)]);
+  const kept = { name: "thorbitdata", kind: "remote", address: ownDoor, prefix: "thorbitdata__", tools: 2, usesKey: true };
+  assert.deepEqual(servers.list(), [kept, { name: "Thorbit offer", kind: "remote", address: offer.url, prefix: "thorbitoffer__", tools: 2, usesKey: false }, waitingFor(reviews)]);
   assert.deepEqual(servers.catalog().filter(tool => tool.server === "thorbitdata").map(tool => tool.name), ["thorbitdata__list_sites", "thorbitdata__run_query"]);
 
   const connected = await servers.connectKey(key);

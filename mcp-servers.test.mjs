@@ -125,5 +125,55 @@ test("the tools for managing servers never show a key", async () => {
   assert.ok(add.schema.safeParse({ name: "Pages", url: "https://pages.example/mcp", key: "k-123", keyHeader: "x-api-key" }).success);
   assert.equal(add.schema.safeParse({ name: "Pages", url: "https://pages.example/mcp", key: "k", keyHeader: "mcp-session-id" }).success, false);
   await add.run({ name: "Pages", url: "https://pages.example/mcp", key: "k-123", keyHeader: "x-api-key" });
-  assert.deepEqual((await list.run({})).servers, [{ name: "Pages", address: "https://pages.example/mcp", prefix: "pages__", tools: 2, usesKey: true }]);
+  assert.deepEqual((await list.run({})).servers, [{ name: "Pages", kind: "remote", address: "https://pages.example/mcp", prefix: "pages__", tools: 2, usesKey: true }]);
+});
+
+const programTools = [{ name: "lookUp", description: "Look a record up.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }];
+const fakeProgram = (opened = []) => async options => {
+  opened.push(options);
+  return { tools: programTools, instructions: null, list: async () => programTools, call: async name => ({ ran: name }), close() {} };
+};
+const savedKeys = { has: name => name === "NOTES_KEY", value: () => "secret-value-1" };
+
+test("a command server's tools are listed as its id and the tool name", async () => {
+  const servers = createServers({ connectStdio: fakeProgram() });
+  const added = await servers.add({ name: "Local", command: process.execPath, args: ["server.js"] });
+  assert.deepEqual([added.connected, added.reads], ["Local", ["local__look_up"]]);
+  assert.deepEqual(servers.catalog().map(tool => [tool.name, tool.kind]), [["local__look_up", "read"]]);
+  assert.deepEqual(await servers.call("local__look_up", {}), { ran: "lookUp" });
+  assert.deepEqual((await serverTools(servers)[2].run({})).servers.map(item => [item.kind, item.command]), [["command", process.execPath]]);
+});
+
+test("giving both an address and a command is refused, and so is a command when stdio servers are switched off", async () => {
+  const servers = createServers({ connectStdio: fakeProgram(), request: newestServer() });
+  assert.equal((await servers.add({ name: "Both", url: "https://pages.example/mcp", command: process.execPath })).error, "Give either an address or a command, not both.");
+  assert.equal((await servers.add({ name: "Neither" })).error, "Give an address or a command.");
+  assert.equal((await servers.add({ name: "Missing", command: "no-such-program-here" })).error, "That program is not installed.");
+  assert.equal(serverTools(servers)[0].schema.safeParse({ name: "Local", command: "npx" }).success, true);
+  assert.equal(serverTools(servers, undefined, { stdio: false })[0].schema.safeParse({ name: "Local", command: "npx" }).success, false);
+  assert.match(serverTools(servers)[0].describe({ name: "Local", command: "npx", args: ["-y", "notes"] }), /^Connect the MCP server "Local" by running npx -y notes/);
+});
+
+test("a shell, env, sudo, osascript or a relative path as the command is refused", async () => {
+  const servers = createServers({ connectStdio: fakeProgram() });
+  for (const command of ["sh", "bash", "zsh", "fish", "env", "sudo", "osascript", "/bin/sh", "./server.js", "bin/server"]) {
+    assert.match((await servers.add({ name: "Local", command })).error, /cannot be used|absolute path/, command);
+  }
+  assert.deepEqual(servers.catalog(), []);
+});
+
+test("a saved command server comes back after a restart with its key resolved from the saved credential and never written to the file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aa-servers-"));
+  const opened = [];
+  const servers = createServers({ dir, connectStdio: fakeProgram(opened), credentials: savedKeys });
+  await servers.add({ name: "Local", command: process.execPath, args: ["server.js"], envCredentials: { NOTES_TOKEN: "NOTES_KEY" } });
+  assert.equal((await servers.add({ name: "Other", command: process.execPath, envCredentials: { NOTES_TOKEN: "UNSAVED" } })).error, "No key is saved under UNSAVED. See credential_list.");
+  const file = await readFile(join(dir, "servers.json"), "utf8");
+  assert.match(file, /NOTES_KEY/);
+  assert.doesNotMatch(file, /secret-value-1/);
+  const later = createServers({ dir, connectStdio: fakeProgram(opened), credentials: savedKeys });
+  await later.ready();
+  assert.deepEqual(later.catalog().map(tool => tool.name), ["local__look_up"]);
+  assert.deepEqual(opened.at(-1).env, { NOTES_TOKEN: "secret-value-1" });
+  assert.deepEqual([opened.at(-1).command, opened.at(-1).args], [process.execPath, ["server.js"]]);
 });

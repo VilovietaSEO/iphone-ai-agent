@@ -334,9 +334,9 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
-    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [] });
     const credentials = createCredentials({ dataDir });
     await credentials.ready();
+    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials });
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
       workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read }) : undefined;

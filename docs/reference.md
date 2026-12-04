@@ -269,7 +269,7 @@ Each is offered in a conversation only, never in background work.
 | --- | --- | --- |
 | `mcp_server_add` | Connect another MCP server so that its tools join your list in `search_tools` and load the same way as the rest. | As above. |
 | `mcp_server_remove` | Disconnect an MCP server the owner had you add. | As above. |
-| `mcp_server_list` | List the MCP servers the owner had you add beyond MCP Scraper, with how many tools each offers and whether it is reachable. | As above. |
+| `mcp_server_list` | List the MCP servers the owner had you add beyond MCP Scraper, whether each is remote or a command, how many tools each offers and whether it is reachable. | As above. |
 | `thorbit_connect` | Connect this assistant to Thorbit with the key Thorbit gave the account owner. | Removed by `EA_THORBIT=0`. |
 | `thorbit_disconnect` | Forget the Thorbit key and remove the Thorbit data and Reviews tools. | Removed by `EA_THORBIT=0`. |
 

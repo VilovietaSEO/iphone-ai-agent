@@ -498,7 +498,7 @@ test("an MCP server is connected with a saved key by its name, and giving both a
   const connected = await add.run(add.schema.parse({ ...pages, credential: "PAGES_KEY" }));
   assert.deepEqual([connected.connected, connected.tools, connected.reads], ["Pages", 1, ["pages__search_pages"]]);
   assert.ok(keysSent.length >= 2 && keysSent.every(sent => sent === pagesKey), "the saved value is what the server is sent");
-  assert.deepEqual((await list.run({})).servers, [{ name: "Pages", address: "https://pages.example/mcp", prefix: "pages__", tools: 1, usesKey: true }]);
+  assert.deepEqual((await list.run({})).servers, [{ name: "Pages", kind: "remote", address: "https://pages.example/mcp", prefix: "pages__", tools: 1, usesKey: true }]);
   assert.ok(!JSON.stringify([connected, await list.run({})]).includes(pagesKey));
   assert.equal((await serverTools(createServers({ request }))[0].run({ ...pages, credential: "PAGES_KEY" })).error, "No key is saved under PAGES_KEY. See credential_list.", "without a store of saved keys a name finds nothing");
 });
