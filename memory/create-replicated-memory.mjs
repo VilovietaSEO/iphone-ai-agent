@@ -38,7 +38,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   const flush = () => {
     running ??= reconcileUnread()
       .then(async reachable => {
-        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, log, allowed: path => reconciled.has(path), now, nextTry });
+        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, conflictsDir, log, allowed: path => reconciled.has(path), now, nextTry });
         if (remaining > 0 || !reachable) schedule(retryMs, { replace: false });
       })
       .catch(() => log("The vault push stopped on an unexpected result; notes stay queued."))

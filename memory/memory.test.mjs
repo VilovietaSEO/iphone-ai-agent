@@ -326,10 +326,30 @@ test("flush outbox: a failed note waits, doubling up to ten minutes, before it i
   assert.equal(await waitUntilTried(), 600_000);
 });
 
-test("flush outbox: a conflict leaves the note queued", async () => {
+test("flush outbox: a conflict keeps the vault text under conflicts, records its revision and the local version is pushed in the same flush", async () => {
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path: "n/conflict", content: "vault edit" });
+  const lines = [];
+  const fixture = createFlushFixture((name, args) => vault.call(name, args));
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  fixture.ledger.recordReplicaRevision("n/conflict", 0);
+  await fixture.write("n/conflict", "local edit");
+  const replicaMemory = { call: (name, args) => vault.call(name, args) };
+  const result = await flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory, vault: "Private", conflictsDir, log: line => lines.push(line) });
+  assert.deepEqual(result, { pushed: 1, remaining: 0 });
+  assert.equal((await vault.call("memory_get", { path: "n/conflict" })).note.content, "local edit");
+  const [kept] = readdirSync(conflictsDir);
+  assert.equal(readFileSync(join(conflictsDir, kept), "utf8"), "vault edit");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/conflict"), 2);
+  assert.deepEqual(lines, ["1 note(s) changed in the vault and here; the local versions were kept."]);
+});
+
+test("flush outbox: a conflict that cannot be resolved leaves the note queued", async () => {
   const fixture = createFlushFixture(async () => ({ ok: false, conflict: true }));
   await fixture.write("n/conflict", "text");
-  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 1 });
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  const result = await flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory: { call: async () => ({ ok: false, conflict: true }) }, vault: "Private", conflictsDir });
+  assert.deepEqual(result, { pushed: 0, remaining: 1 });
   assert.equal(fixture.ledger.replicaRevisionOf("n/conflict"), undefined);
 });
 
