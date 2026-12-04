@@ -1,4 +1,4 @@
-import { saidSections } from "../standing.mjs";
+import { saidSections } from "./packet-registry.mjs";
 import { toolPreferenceSections } from "./packet-registry.mjs";
 
 const norm = value => value.replace(/\s+/g, " ").trim().toLowerCase();

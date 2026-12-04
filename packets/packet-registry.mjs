@@ -3,6 +3,7 @@ const page = (title, sections) => [`# ${title}`, ...Object.entries(sections)
   .map(([name, lines]) => [`## ${name}`, ...lines.map(line => `- ${line}`)].join("\n"))].join("\n\n") + "\n";
 
 export const observedSection = "Learned from how he responds";
+export const saidSections = { tell_me: "Tell me about", never_tell_me: "Never tell me about", when: "When", how: "How" };
 export const ruleSections = { allow: "Go ahead without asking", ask: "Always ask first" };
 export const learnedSection = "Learned go-aheads";
 export const toolPreferenceSections = Object.freeze({ prefer: "Prefer", avoid: "Avoid", works: "What works and what does not", accounts: "Accounts and programs" });

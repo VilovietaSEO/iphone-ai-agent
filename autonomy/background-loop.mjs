@@ -6,7 +6,7 @@ import {
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
   taskListPath, urgency,
 } from "../ontime.mjs";
-import { credentialFree } from "../standing.mjs";
+import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
   deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
   setUpkeepMeetings, settleGateDelivery, submit, takeRollup,

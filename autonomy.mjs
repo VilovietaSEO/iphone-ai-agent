@@ -28,9 +28,14 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, modelReference, sharedModelCatalog, skillModels, smallContext, validModelId } from "./model-choice.mjs";
 import { parseModelReference } from "./providers/parse-model-reference.mjs";
 import { provider, providerDescriptors } from "./providers/provider-descriptors.mjs";
-import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
+import { defaultOpenRouterModel } from "./providers/provider-descriptors.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editablePacketNames, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, contextPacketSpecs, createPacketStore, usable } from "./standing.mjs";
+import { applyEdit } from "./packets/apply-packet-edit.mjs";
+import { authorized, credentialFree, usable } from "./packets/check-packet-usable.mjs";
+import { editablePacketNames, learnedSection, observedSection, ruleSections, saidSections, contextPacketSpecs } from "./packets/packet-registry.mjs";
+import { lintLine } from "./packets/lint-packet-line.mjs";
+import { sectionLines } from "./packets/read-section-lines.mjs";
+import { createPacketStore } from "./packets/create-packet-store.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;

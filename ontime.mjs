@@ -38,7 +38,6 @@ export const trackedCommitmentSchema = z.strictObject({
   thread: z.string().max(300).optional(), draft: z.boolean().optional(), doneAt: at.optional(),
   kind: z.enum(["promise", "owed"]).optional(), due: at.optional(),
 });
-export { trackedCommitmentSchema as replySchema };
 export const maxReplies = 30;
 export const taskListPath = "executive-text/task-list";
 

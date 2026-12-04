@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import { actionTools } from "./actions.mjs";
-import { connectScraper } from "./integrations.mjs";
+import { connectScraper } from "./adapters/mcp-client.mjs";
 
 const connected = { connectionId: "example" };
 const email = { ...connected, to: "fixture@example.com", subject: "Fixture", body: "Synthetic test" };

@@ -5,11 +5,13 @@ import { loadSkill, skillCatalog, useSkillHome } from "./skills.mjs";
 import { actionTools, mime } from "./actions.mjs";
 import { createLedger, during, periodRange } from "./ledger.mjs";
 import { calendarAccountKey, calendarEvents, calendarRows, decodeCalendarRead, dueReminders, mergeCalendar, taskListPath } from "./ontime.mjs";
-import { createAssistant, createWorker } from "./assistant.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
 import { createAutonomy, pruneSelfSchedules, seedUser, sweepSlot } from "./autonomy.mjs";
 import { learnPackets } from "./packets/learn-packets.mjs";
-import { memoryStore, openRouter } from "./integrations.mjs";
+import { memoryStore } from "./adapters/memory-store.mjs";
+import { openRouter } from "./adapters/openrouter-client.mjs";
 import { composeContext, contextLimits, createJudge, judgments, recentTalk } from "./jev.mjs";
 import { conversationSoFar } from "./go-ahead.mjs";
 import { existsSync, readFileSync } from "node:fs";
@@ -21,14 +23,17 @@ import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
 import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
 import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
-import { packetNames, packetSkillName } from "./packets/packet-registry.mjs";
+import { contextPacketSpecs, packetNames, packetSkillName } from "./packets/packet-registry.mjs";
 import { systemText } from "./packets/system-text.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
-import { buildTail, prefetch, rosterMatches } from "./extra-context.mjs";
+import { buildTail } from "./extra-context.mjs";
+import { prefetchConnectedContext, rosterMatches } from "./adapters/contact-prefetch.mjs";
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { deliveryWindow, eventKey, gateLimits, ownerSpoke, release, settleGateDelivery, submit, takeRollup } from "./gate.mjs";
-import { applyEdit, authorized, lintLine, contextPacketSpecs } from "./standing.mjs";
+import { applyEdit } from "./packets/apply-packet-edit.mjs";
+import { authorized } from "./packets/check-packet-usable.mjs";
+import { lintLine } from "./packets/lint-packet-line.mjs";
 
 const zone = "America/Denver";
 const owner = "+15551234567";
@@ -510,11 +515,11 @@ test("pre-loads CRM records for people named in the text and never its own notes
       { text: "Renewal pricing agreed at 12k", source: "deals/acme.md", vault: "Deals", score: 1 },
       { text: "own state", source: "executive-text/standing/memory.md", vault: "Private", score: 1 }] };
   } };
-  const records = await prefetch({ mcp, text: "what did Riley Lee say about the renewal?", picture: roster });
+  const records = await prefetchConnectedContext({ mcp, text: "what did Riley Lee say about the renewal?", picture: roster });
   assert.deepEqual(records.map(item => item.label), ["CRM record: Riley Lee", "Memory note: Deals · deals/acme.md"]);
   const slow = { has: () => true, call: () => new Promise(() => {}) };
-  assert.deepEqual(await prefetch({ mcp: slow, text: "what did Riley Lee say about it?", picture: roster, timeoutMs: 20 }), []);
-  assert.deepEqual(await prefetch({ mcp, text: "ok thanks", picture: roster }), []);
+  assert.deepEqual(await prefetchConnectedContext({ mcp: slow, text: "what did Riley Lee say about it?", picture: roster, timeoutMs: 20 }), []);
+  assert.deepEqual(await prefetchConnectedContext({ mcp, text: "ok thanks", picture: roster }), []);
 });
 
 test("a note changes when Alex asked for it or evidence supports it, as a judgment, never by matching words", async () => {

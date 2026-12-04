@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAssistant, createWorker } from "./assistant.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
 import { createAutonomy } from "./autonomy.mjs";
 import { createSites } from "./cloud/sites.mjs";
-import { memoryStore } from "./integrations.mjs";
+import { memoryStore } from "./adapters/memory-store.mjs";
 import { createTranscript } from "./transcript.mjs";
 
 const zone = "America/Denver";

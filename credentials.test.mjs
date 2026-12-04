@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { createAssistant, createWorker } from "./assistant.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
 import { createCredentials } from "./adapters/credentials.mjs";
 import { createImageTools } from "./adapters/fal-images.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
@@ -11,7 +12,7 @@ import { createServers, serverTools } from "./adapters/mcp-servers.mjs";
 import { createAutonomy } from "./autonomy.mjs";
 import { createSites } from "./cloud/sites.mjs";
 import { rewriteOwnerWords } from "./compaction.mjs";
-import { memoryStore } from "./integrations.mjs";
+import { memoryStore } from "./adapters/memory-store.mjs";
 import { createTranscript } from "./transcript.mjs";
 
 const zone = "America/Denver";

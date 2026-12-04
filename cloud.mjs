@@ -27,7 +27,7 @@ const site = z.strictObject({
 });
 const gh = "/opt/homebrew/bin/gh";
 const node = "/opt/homebrew/bin/node";
-const wrapper = fileURLToPath(new URL("./cloud-vercel.mjs", import.meta.url));
+const vercelCli = fileURLToPath(new URL("./cloud/vercel-cli.mjs", import.meta.url));
 const escape = value => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const api = (...paths) => paths.map(path => encodeURIComponent(path)).join("/");
 export const cloudCredentialsPath = () => join(homedir(), "Library/Application Support/iPhone-AI-Agent/env_credentials.py");
@@ -39,7 +39,7 @@ const credentials = key => ({
 export async function cloudCommand(service, args, cwd, timeout = 25_000, { signal, trackChild } = {}) {
   signal?.throwIfAborted();
   const { root, key } = credentials(service);
-  const command = service === "github" ? [gh, ...args] : [node, wrapper, ...args];
+  const command = service === "github" ? [gh, ...args] : [node, vercelCli, ...args];
   const result = execute("/usr/bin/python3", [root, "run", "--profile", "AA_CLOUD", "--key", key, "--", ...command], {
     cwd, timeout, signal, maxBuffer: 900_000,
     env: { HOME: homedir(), PATH: "/opt/homebrew/bin:/usr/bin:/bin", GH_PROMPT_DISABLED: "1",

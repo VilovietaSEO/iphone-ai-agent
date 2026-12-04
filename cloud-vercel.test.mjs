@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createCloud } from "./cloud.mjs";
 
-const helper = fileURLToPath(new URL("./cloud-vercel.mjs", import.meta.url));
+const helper = fileURLToPath(new URL("./cloud/vercel-cli.mjs", import.meta.url));
 const token = "synthetic-vercel-token";
 const vercelScope = "fixture-team";
 const teamId = "team_fixture";

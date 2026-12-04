@@ -3,8 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createAssistant, createWorker } from "./assistant.mjs";
-import { checkpointCap, createTranscript, recoverCheckpoint, validateCheckpoint, writeCheckpoint } from "./transcript.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
+import { checkpointCap, recoverCheckpoint, validateCheckpoint } from "./history/checkpoint-contract.mjs";
+import { createTranscript } from "./transcript.mjs";
+import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
 
 const zone = "America/Denver";
 const owner = "+15551234567";

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { chartHtml, chartSchema } from "./chart.mjs";
-import { writeAttachment } from "./documents.mjs";
+import { writeMessageAttachment } from "./imessage/write-message-attachment.mjs";
 import { macMessages } from "./messages.mjs";
 
 const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -43,7 +43,7 @@ async function executableFixture(directory, filename, script) {
 
 test("the writer emits an actual Word document package under a safe basename", async t => {
   const directory = await tempDirectory(t);
-  const path = await writeAttachment(directory, {
+  const path = await writeMessageAttachment(directory, {
     title: "../Fixture / report", markdown, format: "docx",
   });
   assert.equal(path, join(directory, "Fixture report.docx"));
@@ -59,10 +59,10 @@ test("the writer emits generated HTML from validated chart data", async t => {
     sourceLabel: "Synthetic fixture", source: "https://example.invalid/chart",
     values: [{ label: "January", value: 4 }, { label: "February", value: 8 }],
   };
-  const path = await writeAttachment(directory, { title, format: "html", chart });
+  const path = await writeMessageAttachment(directory, { title, format: "html", chart });
   assert.equal(path, join(directory, "Fixture report.html"));
   assert.equal(await readFile(path, "utf8"), chartHtml(chartSchema.parse(chart)));
-  await assert.rejects(writeAttachment(directory, {
+  await assert.rejects(writeMessageAttachment(directory, {
     title: "Invalid chart", format: "html", chart: { ...chart, values: [] },
   }), { name: "ZodError" });
   assert.deepEqual(await readdir(directory), ["Fixture report.html"]);
@@ -70,7 +70,7 @@ test("the writer emits generated HTML from validated chart data", async t => {
 
 test("the writer rejects unsupported formats before inspecting the title or Markdown", async t => {
   const directory = await tempDirectory(t);
-  await assert.rejects(writeAttachment(directory, {
+  await assert.rejects(writeMessageAttachment(directory, {
     format: "rtf",
     get title() { assert.fail("Unsupported format reached pathname derivation"); },
     get markdown() { assert.fail("Unsupported format reached Markdown handling"); },
@@ -107,7 +107,7 @@ assert.ok(html.includes('<h1 class="title">Fixture report</h1><h2>Fixture sectio
 assert.ok(html.includes("<p>Synthetic attachment content.</p>"));
 await writeFile(output, ${JSON.stringify(output)});
 `);
-      const write = writeAttachment(directory, { title, markdown, format: "pdf" }, { rendererExecutable });
+      const write = writeMessageAttachment(directory, { title, markdown, format: "pdf" }, { rendererExecutable });
       if (valid) assert.equal(await write, path);
       else await assert.rejects(write, { message: "PDF rendering failed." });
       assert.equal(await readFile(path, "utf8"), output);
@@ -129,7 +129,7 @@ test("the Chrome print path emits a nontrivial PDF from local Markdown", async t
   }
 
   const directory = await tempDirectory(t);
-  const path = await writeAttachment(directory, { title, markdown, format: "pdf" },
+  const path = await writeMessageAttachment(directory, { title, markdown, format: "pdf" },
     explicitChrome === undefined ? undefined : { rendererExecutable });
   const bytes = await readFile(path);
   assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");

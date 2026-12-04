@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  connectionIsReady, connectScraper, gmailConnectionInventory, gmailConnections, listGmailConnections,
-} from "./integrations.mjs";
+import { connectionIsReady, connectScraper } from "./adapters/mcp-client.mjs";
+import { gmailConnectionInventory, gmailConnections, listGmailConnections } from "./adapters/gmail-onboarding.mjs";
 
 const key = "fixture-key";
 const memory = [{ name: "memory-get" }, { name: "memory-put" }];

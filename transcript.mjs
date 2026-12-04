@@ -7,8 +7,6 @@ import { describeCompaction } from "./history/describe-compaction.mjs";
 import { findExchanges } from "./history/find-exchanges.mjs";
 import { openExchanges } from "./history/open-exchanges.mjs";
 
-export { checkpointCap, recoverCheckpoint, validateCheckpoint } from "./history/checkpoint-contract.mjs";
-export { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
 
 const tokens = value => Math.ceil(value.length / 4);
 const turnTokens = transcriptTurn => tokens(transcriptTurn.user) + tokens(transcriptTurn.assistant) + 12;

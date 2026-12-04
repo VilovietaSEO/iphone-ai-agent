@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createMessagesIntake } from "./main.mjs";
+import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { assistantText, emptyOwnerMessage } from "./messages.mjs";
 import { createTranscriber, createVoiceMessages, transcriptionAddress, voiceModel, voiceNote, voiceUnread } from "./imessage/voice-messages.mjs";
 

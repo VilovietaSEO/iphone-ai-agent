@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createAssistant, createWorker } from "./assistant.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
 import { boundHistory, checkpointPlan, historyPair, summarizeCheckpoint } from "./compaction.mjs";
-import { memoryStore } from "./integrations.mjs";
+import { memoryStore } from "./adapters/memory-store.mjs";
 
 const now = Date.parse("2026-12-01T14:00:00Z");
 const stateOf = () => ({

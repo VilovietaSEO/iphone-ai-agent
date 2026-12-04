@@ -171,5 +171,3 @@ export function runtimeExtras(packet) {
   const rest = Object.fromEntries(Object.entries(packet).filter(([key]) => !covered.has(key)));
   return Object.keys(rest).length ? `\n\n${h2}Runtime data\n${JSON.stringify(rest)}` : "";
 }
-
-export { prefetchConnectedContext as prefetch, rosterMatches } from "./adapters/contact-prefetch.mjs";

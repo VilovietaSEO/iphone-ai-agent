@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openRouter, openRouterAccountUsage } from "./integrations.mjs";
+import { openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
 
 const key = "fixture-key";
 const model = "fixture-model";

@@ -26,6 +26,7 @@ import { constants, realpathSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant.mjs";
+import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { createWorker } from "./imessage/worker.mjs";
 import { connectScraper } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
@@ -157,52 +158,6 @@ function readRuntimeConfig(env, argv) {
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
   };
-}
-
-export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail }) {
-  let hasBaseline = cursor !== null;
-  const admitted = new Set();
-  async function receiveWatchEvent(watchEvent) {
-    if (signal.aborted) return "stopped";
-    if (!hasBaseline) {
-      try {
-        await baseline(watchEvent.id);
-        hasBaseline = true;
-      } catch {
-        fail("Messages worker settlement failed. Restart to resume unfinished work.");
-        return "work-failed";
-      }
-    }
-    let routed = route(watchEvent);
-    if (routed !== null && typeof routed !== "string") routed = await routed.find().catch(() => null);
-    if (routed === null) return "rejected";
-    if (signal.aborted) return "stopped";
-    let verified;
-    try {
-      verified = await verifyChat(watchEvent.chat_id);
-    } catch {
-      if (signal.aborted) return "stopped";
-      fail("Messages chat verification unavailable. Restart to resume unfinished work.");
-      return "verification-unavailable";
-    }
-    if (!verified) return "rejected";
-    if (signal.aborted) return "stopped";
-    const text = typeof routed === "string" ? routed : await routed.text().catch(() => null);
-    if (typeof text !== "string" || !text) return "rejected";
-    if (signal.aborted) return "stopped";
-
-    const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
-    const work = admit(admittedOwnerMessage).then(() => {
-      if (!signal.aborted) wakeTimers();
-    }).catch(error => {
-      if (signal.aborted && error?.name === "AbortError") return;
-      fail("Messages worker settlement failed. Restart to resume unfinished work.");
-    });
-    admitted.add(work);
-    void work.then(() => { admitted.delete(work); }, () => { admitted.delete(work); });
-    return "admitted";
-  }
-  return { receiveWatchEvent, settled: () => Promise.all([...admitted]) };
 }
 
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {

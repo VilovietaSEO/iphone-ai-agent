@@ -6,7 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
+import { defaultOpenRouterModel } from "./providers/provider-descriptors.mjs";
 
 const main = fileURLToPath(new URL("./main.mjs", import.meta.url));
 const owner = "+12025550142";
@@ -159,7 +159,7 @@ if flags == ["run", "--profile", "AA_CLOUD", "--key", "GH_TOKEN", "--"]:
     provider, args = "github-pages", command[1:]
 elif flags == ["run", "--profile", "AA_CLOUD", "--key", "VERCEL_TOKEN", "--"]:
     assert command[0] == "/opt/homebrew/bin/node"
-    assert os.path.basename(command[1]) == "cloud-vercel.mjs"
+    assert os.path.basename(command[1]) == "vercel-cli.mjs"
     provider, args = "vercel", command[2:]
 else:
     raise RuntimeError("Unexpected synthetic invocation")

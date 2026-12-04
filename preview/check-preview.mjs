@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askedOfTheViews, readJudgement, viewMessages } from "./ask-about-views.mjs";
+import { readJudgement, viewMessages } from "./ask-about-views.mjs";
 import { captureView } from "./capture-view.mjs";
 import { problemsFrom } from "./measure-page.mjs";
 import { chooseViews } from "./preview-views.mjs";
@@ -54,5 +54,3 @@ export async function checkPreview({ address, request, schemes, launch, complete
     await rm(directory, { recursive: true, force: true });
   }
 }
-
-export { askedOfTheViews };

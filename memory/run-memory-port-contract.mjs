@@ -1,4 +1,4 @@
-import { createPacketStore } from "../standing.mjs";
+import { createPacketStore } from "../packets/create-packet-store.mjs";
 import { contextPacketSpecs, packetNames } from "../packets/packet-registry.mjs";
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { memoryGetResultSchema, memoryNoteNotFound, memoryPutArgumentsSchema, memoryPutResultSchema, memoryTool } from "./memory-port.mjs";

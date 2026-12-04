@@ -1,7 +1,6 @@
 import { createCompletionClient } from "../providers/create-completion-client.mjs";
 import { defaultOpenRouterModel, provider } from "../providers/provider-descriptors.mjs";
 
-export { defaultOpenRouterModel };
 
 export function requestOpenRouterCompletion({ key, messages, maxTokens, signal,
   model = defaultOpenRouterModel, request = fetch, toolOptions = {} }) {

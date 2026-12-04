@@ -6,16 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
-import { createAssistant, createWorker } from "./assistant.mjs";
+import { createAssistant } from "./assistant.mjs";
+import { createWorker } from "./imessage/worker.mjs";
 import { createCodingAgents, doorFolder, doorLabel, setupScript } from "./adapters/coding-agents.mjs";
 import { createCredentials } from "./adapters/credentials.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
 import { tailscalePlaces } from "./adapters/tailscale.mjs";
-import { writeAttachment } from "./documents.mjs";
+import { writeMessageAttachment } from "./imessage/write-message-attachment.mjs";
 import { createAutonomy } from "./autonomy.mjs";
 import { settingsSchema } from "./autonomy-state.mjs";
 import { createSites } from "./cloud/sites.mjs";
-import { memoryStore } from "./integrations.mjs";
+import { memoryStore } from "./adapters/memory-store.mjs";
 import { createTranscript } from "./transcript.mjs";
 
 const zone = "America/Denver";
@@ -436,13 +437,13 @@ test("the assistant sends the setup file to the owner as an attachment with its 
   assert.deepEqual(sent, [`Assistant · ${caption}`]);
   const outbox = await realpath(await mkdtemp(join(tmpdir(), "aa-door-outbox-")));
   t.after(() => rm(outbox, { recursive: true, force: true }));
-  const written = await writeAttachment(outbox, attached[0]);
+  const written = await writeMessageAttachment(outbox, attached[0]);
   assert.equal(written, join(outbox, "connect-macbook.command"), "the owner gets it under the name the sentences use");
   assert.equal(await readFile(written, "utf8"), await readFile(file, "utf8"));
   assert.equal(await modeOf(written), 0o700);
   assert.match(JSON.stringify(await transcript.view()), /Messages accepted the attachment “connect-macbook\.command”/);
   for (const path of [join(data, "computers", "macbook.key"), join(data, "computers", "macbook.key.pub"), join(data, "computers", "computers.json"), "/etc/hosts"]) {
-    await assert.rejects(writeAttachment(outbox, { title: "x", format: "file", path }), /Unsupported file/, `the attachment writer sends ${path}`);
+    await assert.rejects(writeMessageAttachment(outbox, { title: "x", format: "file", path }), /Unsupported file/, `the attachment writer sends ${path}`);
   }
   assert.deepEqual(await readdir(outbox), ["connect-macbook.command"]);
 });

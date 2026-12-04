@@ -941,5 +941,3 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
         () => turn(state, runRequest.instruction, runRequest)),
   };
 }
-
-export { createWorker, bubbles, formatDelivery, progressLine } from "./imessage/worker.mjs";

@@ -11,7 +11,6 @@ const deliveryOutcome = z.enum(["attempted", "accepted", "unknown"]);
 const gateMeetings = z.array(z.strictObject({ start: at, end: at })).max(24);
 export const calendarCoverageMs = 18 * 60 * 60_000;
 
-export { packetNames };
 export const messageKinds = ["did", "look", "decide", "prepared", "alert", "watch"];
 
 const outboxItem = z.strictObject({
