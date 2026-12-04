@@ -613,7 +613,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, zone, playboo
         run: async ({ query, limit = 6 }) => {
           if (!query) {
             const known = await currentSkills();
-            return { onNow: chooseModel(settingsOf(state), { activeSkills: inUse(), catalog: known }) ?? usualModel, ...modelChoices(known) };
+            return { onNow: chooseModel(settingsOf(state), { activeSkills: inUse(), catalog: known })?.model ?? usualModel, ...modelChoices(known) };
           }
           try {
             return { models: matchModels(await modelCatalog(), query, limit) };

@@ -1,3 +1,4 @@
+import { createCompletionRouter } from "./create-completion-router.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCompletionClient } from "./create-completion-client.mjs";
@@ -199,4 +200,23 @@ test("an xfield request goes to the xfield address with no OpenRouter-only field
   assert.equal(body.reasoning, undefined);
   assert.equal(body.provider, undefined);
   assert.equal(body.venice_parameters, undefined);
+});
+
+test("completion router dispatches to the selected provider and keeps routing out of client options", async () => {
+  const complete = createCompletionRouter({
+    defaultProvider: "openrouter",
+    clients: { venice: async (...args) => args, openrouter: async () => assert.fail("wrong provider") },
+  });
+  assert.deepEqual(await complete(["message"], ["tool"], { provider: "venice", model: "model" }),
+    [["message"], ["tool"], { model: "model" }]);
+});
+
+test("completion router uses the default when a call omits the provider", async () => {
+  const complete = createCompletionRouter({ defaultProvider: "openrouter", clients: { openrouter: async () => "default" } });
+  assert.equal(await complete([], []), "default");
+});
+
+test("completion router does not echo an unknown provider value", async () => {
+  const complete = createCompletionRouter({ defaultProvider: "openrouter", clients: {} });
+  await assert.rejects(complete([], [], { provider: "fixture-secret" }), { message: "The selected model provider is not configured." });
 });

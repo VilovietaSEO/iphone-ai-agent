@@ -1,3 +1,6 @@
+import { parseModelReference } from "./providers/parse-model-reference.mjs";
+import { provider } from "./providers/provider-descriptors.mjs";
+
 export const modelPattern = /^[a-z0-9][A-Za-z0-9._-]{0,60}\/[a-z0-9][A-Za-z0-9._:-]{0,80}$/;
 export const smallContext = 200_000;
 
@@ -10,10 +13,10 @@ export function skillModel(settings, catalog, name) {
   return named ? { model: named, from: "the skill's own file" } : null;
 }
 
-export function chooseModel(settings, { activeSkills = [], catalog = [] } = {}) {
+export function chooseModel(settings, { activeSkills = [], catalog = [], defaultProvider = provider.openrouter } = {}) {
   for (const name of [...activeSkills].reverse()) {
     const found = skillModel(settings, catalog, name);
-    if (found) return found.model;
+    if (found) return parseModelReference(found.model, defaultProvider);
   }
   return undefined;
 }
@@ -26,7 +29,7 @@ export function skillModels(settings, catalog = []) {
   });
 }
 
-export const refusedByProvider = error => Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499 && error.status !== 429;
+export const refusedByProvider = error => error?.code === "PROVIDER_NOT_CONFIGURED" || Number.isInteger(error?.status) && error.status >= 400 && error.status <= 499 && error.status !== 429;
 
 export function openRouterModelCatalog({ request = fetch, now = Date.now, keepMs = 6 * 3_600_000 } = {}) {
   let kept;

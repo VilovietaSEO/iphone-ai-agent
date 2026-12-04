@@ -112,14 +112,14 @@ test("a model is a provider and a model name joined by one slash, and nothing el
 
 test("the model for a call comes from the skill that became active last and names one, and Alex's choice for a skill beats the skill's own file", () => {
   const catalog = [{ name: "page-design", model: design }, { name: "data-viz", model: "chart/maker" }, { name: "market-research" }];
-  assert.equal(chooseModel({}, { activeSkills: ["page-design"], catalog }), design);
-  assert.equal(chooseModel({}, { activeSkills: ["page-design", "data-viz"], catalog }), "chart/maker", "the skill activated last decides");
-  assert.equal(chooseModel({}, { activeSkills: ["data-viz", "page-design", "market-research"], catalog }), design,
+  assert.deepEqual(chooseModel({}, { activeSkills: ["page-design"], catalog }), { provider: "openrouter", model: design });
+  assert.deepEqual(chooseModel({}, { activeSkills: ["page-design", "data-viz"], catalog }), { provider: "openrouter", model: "chart/maker" }, "the skill activated last decides");
+  assert.deepEqual(chooseModel({}, { activeSkills: ["data-viz", "page-design", "market-research"], catalog }), { provider: "openrouter", model: design },
     "a later skill that names no model does not take the choice away");
   const settings = { models: { skills: { "page-design": "owner/pick", "market-research": "owner/research" } } };
-  assert.equal(chooseModel(settings, { activeSkills: ["page-design"], catalog }), "owner/pick", "his choice wins over the front matter");
-  assert.equal(chooseModel(settings, { activeSkills: ["page-design", "market-research"], catalog }), "owner/research", "his choice gives a model to a skill whose file names none");
-  assert.equal(chooseModel(settings, { activeSkills: ["data-viz"], catalog }), "chart/maker");
+  assert.deepEqual(chooseModel(settings, { activeSkills: ["page-design"], catalog }), { provider: "openrouter", model: "owner/pick" }, "his choice wins over the front matter");
+  assert.deepEqual(chooseModel(settings, { activeSkills: ["page-design", "market-research"], catalog }), { provider: "openrouter", model: "owner/research" }, "his choice gives a model to a skill whose file names none");
+  assert.deepEqual(chooseModel(settings, { activeSkills: ["data-viz"], catalog }), { provider: "openrouter", model: "chart/maker" });
   assert.deepEqual(skillModels(settings, catalog), [{ skill: "data-viz", model: "chart/maker", from: "the skill's own file" },
     { skill: "market-research", model: "owner/research", from: "Alex's choice" }, { skill: "page-design", model: "owner/pick", from: "Alex's choice" }]);
 });
@@ -316,7 +316,7 @@ test("setting a skill's model saves Alex's choice after the model is found, can 
   assert.deepEqual(saved, { saved: true, skill: "page-design", model: "anthropic/claude-big", contextLength: 1_000_000, promptPerMillion: 3, completionPerMillion: 15,
     usualModel: usual, skills: [{ skill: "page-design", model: "anthropic/claude-big", from: "Alex's choice" }] });
   assert.deepEqual(state.autonomy.settings, { models: { skills: { "page-design": "anthropic/claude-big" } } });
-  assert.equal(chooseModel(settingsOf(state), { activeSkills: ["page-design"], catalog: [{ name: "page-design", model: design }] }), "anthropic/claude-big");
+  assert.deepEqual(chooseModel(settingsOf(state), { activeSkills: ["page-design"], catalog: [{ name: "page-design", model: design }] }), { provider: "openrouter", model: "anthropic/claude-big" });
   assert.deepEqual(tested.map(item => [item.model, item.tools, item.messages.map(message => message.role), item.messages[1].content]),
     [["anthropic/claude-big", ["ready"], ["system", "user"], "Call the tool named ready."]], "the model is tried once for real, with this assistant's own key, before it is saved");
 
@@ -402,4 +402,12 @@ test("the live model list is read from OpenRouter once and kept for six hours, a
   answer = () => ({ ok: true, json: async () => ({ data: [listed("lab/new-model", "Lab: New", 500)] }) });
   assert.deepEqual((await catalog()).map(item => item.id), ["lab/new-model"]);
   assert.equal(asked.length, 3);
+});
+
+test("skill model references choose an explicit provider or keep the default provider", () => {
+  const activeSkills = ["writing"];
+  const catalog = [{ name: "writing", model: "venice:glm-5-3-flash-uncensored" }];
+  assert.deepEqual(chooseModel({}, { activeSkills, catalog }), { provider: "venice", model: "glm-5-3-flash-uncensored" });
+  const settings = { models: { skills: { writing: "qwen-3.8-27b-uncensored" } } };
+  assert.deepEqual(chooseModel(settings, { activeSkills, catalog, defaultProvider: "xfield" }), { provider: "xfield", model: "qwen-3.8-27b-uncensored" });
 });

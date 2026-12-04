@@ -107,7 +107,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, statePath, ownerContext = "", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
+export function createAssistant({ complete, mcp, statePath, ownerContext = "", defaultProvider, now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -251,10 +251,10 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const todoAllowed = !runRequest;
     const catalog = await skillCatalog();
     const think = async (messages, offeredTools, options) => {
-      const model = chooseModel(settingsOf(state), { activeSkills: [...activeSkills], catalog });
-      if (!model) return complete(messages, offeredTools, options);
+      const choice = chooseModel(settingsOf(state), { activeSkills: [...activeSkills], catalog, defaultProvider });
+      if (!choice) return complete(messages, offeredTools, options);
       try {
-        return await complete(messages, offeredTools, { ...options, model });
+        return await complete(messages, offeredTools, { ...options, ...choice });
       } catch (error) {
         if (!refusedByProvider(error)) throw error;
         log("The model named by a skill was refused; the usual model was used.");
