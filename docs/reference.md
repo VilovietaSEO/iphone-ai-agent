@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 127 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 128 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -152,7 +152,7 @@ Each is offered only while a skill that uses it is in use, in a conversation and
 
 ### Replies, documents, charts and spending
 
-How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a search of the whole conversation, durable memory recall and a way to read the exchanges around a hit, and what the assistant has cost.
+How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request.
 
 When each one is offered differs, so the last column says.
 
@@ -160,6 +160,7 @@ When each one is offered differs, so the last column says.
 | --- | --- | --- |
 | `format_markdown_document` | Finish this reply by sending a formatted document with its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
+| `recall_search` | Look up current durable memory, saved chats and ongoing or recently completed work. | In a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |
 | `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation and meeting preparation. |
@@ -597,7 +598,11 @@ Neon, Supabase and other tools are reachable, but not as storage. Ask the assist
 
 ## Durable memory
 
-As older exchanges leave the active conversation, the assistant uses the configured model to distill useful facts, preferences, commitments, decisions and relationships. Each chat fact must have supporting words from the owner in the cited exchanges. The nightly run gradually reviews the archive and keeps a durable copy of lines before removing them from the MEMORY context packet.
+When you ask the assistant to remember something or state an explicit decision, correction or commitment, it tries to capture the fact as soon as your message is saved. With background learning on, other recent exchanges become eligible for review after about ten quiet minutes or five pending exchanges. Archive and nightly review continue to catch older material, and the nightly run keeps a durable copy of lines before removing them from the MEMORY context packet. Each fact from chat needs supporting words from you in the cited exchange.
+
+In a conversation, `recall_search` looks across current durable facts, saved chats, and open or retained completed work by default. You can narrow the lookup to one source or ask for older versions of saved facts. To include a connected source, name it and the topic in the same text, such as “Search Gmail for project kickoff.” Search can include Google Calendar events near today, CRM people and organizations, Gmail, or Slack when the service and its search are available.
+
+Recall returns up to four matches per source and reports partial or unavailable coverage. A partial result can leave out an account, a page of results or items beyond the result limit. Use `conversation_open` to revisit cited chat exchanges. Connected results identify the service and original record for follow-up.
 
 Ask about a past detail to use `memory_recall`. It returns up to eight matches and turn numbers for facts saved from chat. Use `conversation_open` to see the original exchange. Compaction keeps the transcript itself.
 

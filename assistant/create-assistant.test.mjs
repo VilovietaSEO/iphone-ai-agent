@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { createAssistant } from "./create-assistant.mjs";
+import { createAutonomy } from "../autonomy/create-autonomy.mjs";
 import { createWorker, formatDelivery, progressLine } from "../imessage/worker.mjs";
 import { connectScraper } from "../adapters/mcp-client.mjs";
 import { gmailConnectionInventory } from "../adapters/gmail-onboarding.mjs";
@@ -1422,6 +1423,207 @@ function ownerReplayStore(initial = initialState(), checkSave = () => {}) {
   };
 }
 
+async function continuationFixture({ complete = async () => ({ content: "Here is the answer." }), state = initialState(),
+  extras = [], ...options } = {}) {
+  const providerCalls = [];
+  const mcp = { ...createNullMcpClient(), has: name => name === "gmail_create_reply_draft",
+    async call(name) {
+      if (name === "memory_get") return { ok: false, error: "note not found" };
+      if (name === "memory_put") return { ok: true };
+      providerCalls.push(name);
+      throw new Error("Unexpected fixture provider call");
+    } };
+  const now = () => instant;
+  const autonomy = createAutonomy({ mcp, complete, zone, now, vault: "Fixture" });
+  await autonomy.start();
+  const assistant = createAssistant({ mcp, autonomy, complete, zone, now, statePath: "ea/state", extras, ...options });
+  const store = ownerReplayStore(state);
+  return { assistant, now, providerCalls, store };
+}
+
+const longResearch = "In the background, research 20 solar installers.";
+const longTodoReview = "Review my open to-dos and compile a report covering 20 tasks.";
+
+test("foreground handoff saves the goal before acknowledging and does not duplicate the owner row after restart", async () => {
+  const { assistant, store, now } = await continuationFixture();
+  const sent = [];
+  const worker = createWorker({ assistant, store, now, send: async text => {
+    sent.push(text);
+    if (sent.length === 2) {
+      const { state } = await store.load();
+      assert.equal(state.cursor, 7);
+      assert.equal(state.autonomy.goals[0].handoff.sourceRow, 7);
+    }
+  } });
+  await worker.receive(6, "What is on my list?");
+  assert.equal(sent[0], "Assistant · Here is the answer.");
+  assert.equal((await store.load()).state.autonomy?.goals?.length ?? 0, 0);
+  await worker.receive(7, longResearch);
+  assert.match(sent[1], /saved this as a background goal/);
+  const saved = (await store.load()).state;
+  assert.equal(saved.autonomy.goals.length, 1);
+  assert.equal(saved.autonomy.goals[0].asked, longResearch);
+
+  const reopened = ownerReplayStore(saved);
+  const restarted = createWorker({ assistant, store: reopened, now, send: async text => sent.push(text) });
+  await restarted.receive(7, longResearch);
+  assert.equal(sent.length, 2);
+  assert.equal(reopened.attempts.length, 0);
+  assert.deepEqual((await reopened.load()).state.autonomy.goals, saved.autonomy.goals);
+});
+
+test("foreground timeout preserves a local checkpoint and resumed work denies writes and timed provider waits", async () => {
+  const initial = initialState();
+  const todo = { id: "deafe123-19a0-4a90-8f14-a98444f9d2e9", title: "Check inventory", updatedAt: instant };
+  initial.todos = [todo];
+  let modelRead = false;
+  let resumedRounds = 0;
+  let unclassifiedWrites = 0;
+  const extra = { name: "fixture_unclassified", description: "Synthetic unclassified tool.",
+    schema: z.strictObject({}), async run() { unclassifiedWrites++; return { ok: true }; } };
+  const waitFor = { what: "Check the confidential mail thread", tool: "gmail_search_messages",
+    arguments: { query: "private" }, everyMinutes: 2 };
+  const home = await continuationFixture({ state: initial, extras: [extra], complete: async (messages, tools) => {
+    const offered = tools.map(tool => tool.function.name);
+    if (!offered.includes("goal_progress")) {
+      if (!modelRead) {
+        modelRead = true;
+        return call("todo_list", {});
+      }
+      assert.match(messages.findLast(message => message.role === "tool").content, /Check inventory/);
+      throw new DOMException("Fixture model timed out", "TimeoutError");
+    }
+    assert.ok(!offered.includes("email_draft_reply") && !offered.includes(extra.name));
+    assert.match(messages.map(message => message.content).join("\n"), /Check inventory/);
+    if (++resumedRounds === 1) return { tool_calls: [
+      ...call("email_draft_reply", { connectionId: "fixture", threadId: "thread", parentMessageId: "message", body: "Draft" }).tool_calls,
+      ...call(extra.name, {}).tool_calls,
+      ...call("goal_progress", { status: "continue", notes: "Attempted wait.", waitFor }).tool_calls,
+    ] };
+    const failures = new Map(messages.filter(message => message.role === "tool").map(message => [message.tool_call_id, JSON.parse(message.content)]));
+    assert.ok(failures.get("email_draft_reply").error);
+    assert.ok(failures.get(extra.name).error);
+    assert.match(failures.get("goal_progress").error, /resumeAfterMinutes/);
+    return call("goal_progress", { status: "continue", notes: "Keep reviewing the tasks.", resumeAfterMinutes: 2 });
+  } });
+  const sent = [];
+  const worker = createWorker({ assistant: home.assistant, store: home.store, now: home.now, send: async text => sent.push(text) });
+  await worker.receive(6, longTodoReview);
+  assert.match(sent[0], /saved this as a background goal/);
+  const reopened = ownerReplayStore((await home.store.load()).state);
+  const { state } = await reopened.load();
+  const [goal] = state.autonomy.goals;
+  assert.deepEqual(goal.handoff, { sourceRow: 6, completedReads: ["todo_list"],
+    checkpoint: { todos: [{ id: todo.id, title: todo.title }], partial: false } });
+  const result = await home.assistant.run(state, { category: "goal", title: goal.title, instruction: goal.objective, goal,
+    plan: { step: 1, end: 24 }, workFile: { characters: 0, tail: "" }, nextAt: instant, journal: [] });
+  assert.equal(result.status, "continue");
+  assert.equal(result.waitFor, undefined);
+  assert.equal(result.resumeAfterMinutes, 2);
+  assert.deepEqual(home.providerCalls, []);
+  assert.equal(unclassifiedWrites, 0);
+});
+
+test("foreground handoff uses the elapsed deadline but does not resume after unclassified effects", async t => {
+  for (const dispatched of [false, true]) await t.test(dispatched ? "dispatched write" : "elapsed checkpoint", async () => {
+    let elapsed = 0;
+    let calls = 0;
+    let writes = 0;
+    const extra = { name: "fixture_unclassified", description: "Synthetic unclassified tool.", write: true,
+      schema: z.strictObject({}), async run() { writes++; return { ok: true }; } };
+    const home = await continuationFixture({ continuationNow: () => elapsed, extras: [extra],
+      complete: async (_messages, tools) => {
+        if (!tools.length) return {};
+        if (++calls === 1) {
+          elapsed = 5 * 60_000;
+          return { tool_calls: [
+            ...call("todo_list", {}).tool_calls,
+            ...(dispatched ? call(extra.name, {}).tool_calls : []),
+          ] };
+        }
+        throw new DOMException("Fixture model timed out", "TimeoutError");
+      } });
+    const sent = [];
+    const worker = createWorker({ assistant: home.assistant, store: home.store, now: home.now, send: async text => sent.push(text) });
+    await worker.receive(6, longTodoReview);
+    const { state } = await home.store.load();
+    assert.equal(writes, Number(dispatched));
+    if (dispatched) {
+      assert.equal(calls, 2);
+      assert.deepEqual(state.autonomy?.goals ?? [], []);
+      assert.match(sent[0], /ran out of time/);
+    } else {
+      assert.equal(calls, 1, "the handoff does not spend another model call");
+      assert.deepEqual(state.autonomy.goals[0].handoff.checkpoint, { todos: [], partial: false });
+      assert.match(sent[0], /saved this as a background goal/);
+    }
+  });
+});
+
+test("foreground handoff respects staged Stop, shutdown and queued owner amendments", { timeout: 4000 }, async t => {
+  for (const interrupt of ["stop", "shutdown", "amendment"]) await t.test(interrupt, async t => {
+    const { assistant, store, now } = await continuationFixture();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    const sent = [];
+    const worker = createWorker({ assistant, store, now, judge: async () => interrupt === "stop" ? "stop" : "steer",
+      presence: { noticeOwnerText: async () => true, stopTyping() { entered.resolve(); return release.promise; } },
+      send: async text => sent.push(text) });
+    const first = worker.arrive(6, longResearch);
+    await entered.promise;
+    let shutdown;
+    if (interrupt === "shutdown") shutdown = worker.shutdown();
+    else await worker.arrive(7, interrupt === "stop" ? "Stop now." : "Only list my priorities. Skip the report.");
+    release.resolve();
+    await first;
+    if (shutdown) assert.equal((await shutdown).disposition, "drained");
+    const { state } = await store.load();
+    assert.deepEqual(state.autonomy?.goals ?? [], []);
+    assert.doesNotMatch(sent.join("\n"), /saved this as a background goal/);
+    if (interrupt === "stop") assert.equal(sent.length, 1);
+    if (interrupt === "amendment") {
+      assert.equal(state.cursor, 7);
+      assert.equal(sent.length, 2);
+    }
+  });
+});
+
+test("foreground handoff requires an authoritative saved goal and avoids acknowledgment on rejected saves", async t => {
+  for (const failure of ["missing goal readback", "rejected save"]) await t.test(failure, async () => {
+    const { assistant, store, now } = await continuationFixture();
+    const sent = [];
+    const save = async (next, revision) => {
+      if (!next.autonomy?.goals?.length) return store.save(next, revision);
+      if (failure === "rejected save") throw new Error("Fixture save rejected");
+      const filtered = structuredClone(next);
+      filtered.autonomy.goals = [];
+      return store.save(filtered, revision);
+    };
+    const worker = createWorker({ assistant, store: { load: store.load, save }, now, send: async text => sent.push(text) });
+    if (failure === "rejected save") {
+      await assert.rejects(worker.receive(6, longResearch), /Fixture save rejected/);
+      assert.deepEqual(sent, []);
+      assert.equal((await store.load()).state.cursor, 5);
+    } else {
+      await worker.receive(6, longResearch);
+      assert.match(sent[0], /couldn’t confirm that the background goal was saved/);
+    }
+    assert.equal((await store.load()).state.autonomy?.goals?.length ?? 0, 0);
+  });
+});
+
+test("an uninterrupted large foreground answer delivers the complete Markdown tail", async () => {
+  const content = "Complete written report\n\n" + "Fixture detail. ".repeat(1800) + "\n\nEND OF FULL REPORT\n";
+  const { assistant, store, now } = await continuationFixture({ complete: async () => ({ content }) });
+  const attachments = [];
+  const worker = createWorker({ assistant, store, now, send: async (_text, file) => attachments.push(file) });
+  await worker.receive(6, "Please explain the report.");
+  assert.equal(attachments.length, 1);
+  assert.equal(attachments[0].format, "markdown");
+  assert.equal(attachments[0].markdown, content.trim());
+});
+
 test("a later stop leaves an earlier independent message replayable", { timeout: 2000 }, async () => {
   const store = ownerReplayStore();
   const active = Promise.withResolvers();
@@ -1899,4 +2101,191 @@ test("spending reports retain local totals when the active provider has no accou
   assert.equal(spending.cost, "$0.2500");
   assert.equal(spending.calls, 2);
   assert.equal(spending.wholeOpenRouterKey, undefined);
+});
+
+test("worker captures the persisted owner turn and sends the next reply while the distillation model is held", { timeout: 3000 }, async t => {
+  const { createDurableMemory } = await import("../durable-memory/create-durable-memory.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "aa-worker-recent-memory-"));
+  const transcript = createTranscript({ dir, now: () => instant });
+  const store = fixtureStore();
+  await store.provision(5);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const firstText = "Remember that Acme is on the monthly plan.";
+  const memory = createDurableMemory({ dataDir: dir,
+    loadSkillFor: async () => ({ skill: "distill-durable-memory", resource: "SKILL.md", instructions: "Keep facts." }),
+    complete: messages => {
+      started.resolve(JSON.parse(messages.at(-1).content).exchanges);
+      return release.promise;
+    },
+  });
+  const sent = [];
+  let firstCapture;
+  const worker = createWorker({ store, transcript,
+    captureOwnerTurn: (turn, signal) => {
+      const capture = memory.captureOwnerTurn(turn, signal);
+      if (turn.seq === 1) firstCapture = capture;
+      return capture;
+    },
+    now: () => instant, send: async text => sent.push(text), assistant: { reply: async (_state, text) => `Answered ${text}` } });
+  t.after(async () => {
+    release.resolve(call("save_facts", { facts: [] }));
+    await worker.shutdown();
+    await memory.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  assert.equal((await worker.receive(6, firstText)).disposition, "completed");
+  assert.deepEqual(await started.promise, [{ seq: 1, at: instant, user: firstText }]);
+  const reopened = createTranscript({ dir });
+  assert.equal((await reopened.open({ id: "t1", size: "exchange" })).exchanges[0].owner, firstText);
+  assert.equal((await worker.receive(7, "What is next?")).disposition, "completed");
+  assert.deepEqual(sent, [`Assistant · Answered ${firstText}`, "Assistant · Answered What is next?"]);
+
+  release.resolve(call("save_facts", { facts: [{ fact: "Acme is on the monthly plan.", kind: "fact",
+    quote: "Acme is on the monthly plan.", firstTurn: 1, lastTurn: 1 }] }));
+  assert.equal((await firstCapture).status, "saved");
+  await worker.shutdown();
+  assert.equal(memory.store.search({ query: "Acme" })[0]?.firstTurn, 1);
+});
+
+test("worker leaves proactive turns and failed owner appends out of direct capture even when log returns a number", async t => {
+  const base = fixtureStore();
+  await base.provision(5);
+  const loaded = await base.load();
+  const add = scheduleTools(loaded.state, () => instant).find(tool => tool.name === "scheduled_task_create");
+  add.run(add.schema.parse(reminder));
+  await base.save(loaded.state, loaded.revision);
+
+  const transcript = (await receiptTranscript(t))();
+  const calls = [];
+  const logs = [];
+  const sent = [];
+  const scheduledAt = Date.parse(reminder.firstAt);
+  const worker = createWorker({ store: base, now: () => scheduledAt, log: message => logs.push(message),
+    assistant: { reply: async () => "Owner answer.", run: async () => ({ disposition: "notice", message: "Call Brian." }) },
+    send: async text => sent.push(text),
+    transcript: { ...transcript, async append(turn) {
+      if (!turn.user.startsWith("[Runtime note:")) throw new Error("fixture append failed");
+      return transcript.append(turn);
+    } },
+    captureOwnerTurn: async turn => calls.push(turn),
+  });
+  await worker.tick();
+  assert.match((await transcript.view()).messages[0].content, /^\[Runtime note: Alex did not text\./);
+  assert.match(sent[0], /Call Brian/);
+  assert.equal((await worker.receive(6, "Remember the Acme decision.")).disposition, "completed");
+  assert.equal(await worker.shutdown().then(result => result.disposition), "drained");
+  assert.deepEqual(calls, []);
+  assert.ok(logs.includes("The conversation transcript could not be written."));
+  assert.match(sent[1], /Owner answer/);
+});
+
+test("recall_search is offered on a normal foreground turn with no connector, and absent in background work", async () => {
+  const offered = [];
+  const assistant = createAssistant({
+    statePath: "ea/state", mcp: createNullMcpClient(),
+    complete: async (_messages, tools) => {
+      const names = tools.map(tool => tool.function.name);
+      offered.push(names);
+      return names.includes("report_scheduled_result") ? call("report_scheduled_result", { disposition: "quiet" })
+        : { content: "Fixture reply." };
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "Hello."), "Fixture reply.");
+  await assistant.run(initialState(), { category: "watch", title: "Fixture watch", instruction: "Check fixture changes.", nextAt: instant });
+  assert.ok(offered[0].includes("recall_search"));
+  assert.equal(offered[1].includes("recall_search"), false);
+});
+
+test("recall_search only sends owner-scoped topics and providers from the current foreground message", async () => {
+  const properties = { query: { type: "string" }, limit: { type: "integer" }, connectionId: { type: "string" } };
+  const route = (name, crm) => ({ name, kind: "read", inputSchema: { type: "object", properties: crm
+    ? { query: properties.query, limit: properties.limit } : properties, additionalProperties: false } });
+  const reads = [];
+  let offered, result;
+  const assistant = createAssistant({
+    statePath: "ea/state", mcp: {
+      reads: [],
+      catalog: [route("gmail_search_messages"), route("slack_search_messages"), route("crm_person_search", true)],
+      connectionInventory: async () => ({ connections: [
+        { provider: "gmail", connectionId: "g-1", status: "connected" },
+        { provider: "slack", connectionId: "s-1", status: "connected" },
+      ], omittedConnections: 0 }),
+      call: async (name, args) => {
+        reads.push({ name, ...args });
+        if (name === "gmail_search_messages") return { ok: true, complete: true, messages: [] };
+        if (name === "slack_search_messages") return { ok: true, messages: { total: 0, matches: [] } };
+        return { ok: true, items: [], pageInfo: { hasNextPage: false } };
+      },
+    },
+    complete: async messages => {
+      const output = messages.findLast(message => message.role === "tool" && message.tool_call_id === "fixture-recall");
+      if (!output) return offered;
+      result = JSON.parse(output.content);
+      return { content: "Fixture reply." };
+    },
+  });
+  const cases = [
+    ["Search Gmail for CRM terms.", "CRM terms", ["communications", "crm"], ["gmail_search_messages"]],
+    ["What did my local chat say about the Apollo acquisition in Gmail?", "Apollo acquisition", ["communications"], []],
+    ["Search Gmail for delivery. The private Atlas codename is from my local notes.", "Atlas codename", ["communications"], []],
+    ["Search Gmail for delivery and this local note contains private Atlas.", "Atlas", ["communications"], []],
+    ["Search Gmail for delivery and the codename Atlas is from my local notes.", "Atlas", ["communications"], []],
+    ['Search Gmail for "delivery and fulfillment".', "delivery and fulfillment", ["communications"], ["gmail_search_messages"]],
+    ["Search Gmail for Apollo acquisition", "Apollo acquisition", ["communications"], ["gmail_search_messages"]],
+    ["Find Acme in Gmail", "Acme", ["communications"], ["gmail_search_messages"]],
+    ["What did Gmail say about Acme?", "Acme", ["communications"], ["gmail_search_messages"]],
+    ["What did Slack say about Orchid?", "Orchid", ["communications"], ["slack_search_messages"]],
+    ["Search all sources except Slack for Orchid.", "Orchid", ["communications"], ["gmail_search_messages"]],
+    ["Search Gmail for Orchid.", "Foreign", ["communications"], []],
+  ];
+  for (const [ownerText, query, sources, expected] of cases) {
+    offered = call("recall_search", { query, sources }, "fixture-recall");
+    result = undefined;
+    reads.length = 0;
+    await assistant.reply(initialState(), ownerText);
+    assert.ok(result?.sources, ownerText);
+    assert.deepEqual(reads.map(read => read.name), expected, ownerText);
+    assert.ok(reads.every(read => read.query === query), ownerText);
+  }
+});
+
+test("calendar recall caps fresh accounts and never registers write evidence while the direct calendar read does", async () => {
+  const reads = [];
+  const grants = [];
+  const results = [];
+  let offered;
+  const assistant = createAssistant({
+    statePath: "ea/state", now: () => instant,
+    autonomy: { session: ({ supported }) => { grants.push(supported); return null; } },
+    mcp: { reads: [], connectionInventory: async () => ({ connections: ["c-1", "c-2", "c-3"].map(connectionId =>
+      ({ provider: "google-calendar", connectionId, status: "connected" })), omittedConnections: 0 }),
+    async call(name, args) {
+      assert.equal(name, "read_service_connection");
+      reads.push(args);
+      return { events: [{ id: "event-native", summary: "Orchid meeting", start: { dateTime: "2026-11-29T17:00:00Z" },
+        end: { dateTime: "2026-11-29T18:00:00Z" } }] };
+    } },
+    complete: async messages => {
+      const answer = messages.findLast(message => message.role === "tool" && message.tool_call_id === "fixture-cal");
+      if (!answer) return offered;
+      results.push(JSON.parse(answer.content));
+      return { content: "Fixture reply." };
+    },
+  });
+  offered = call("recall_search", { query: "Orchid", sources: ["meetings"] }, "fixture-cal");
+  await assistant.reply(initialState(), "When is my meeting with Orchid?");
+  const [meeting] = results[0].sources;
+  assert.equal(meeting.status, "partial");
+  assert.deepEqual(meeting.results.map(row => row.ref.connectionId), ["c-1", "c-2"]);
+  assert.deepEqual(reads.map(({ connectionId, args }) => [connectionId, args.q]), [["c-1", "Orchid"], ["c-2", "Orchid"]]);
+  assert.equal(JSON.stringify(meeting).includes("evidenceId"), false);
+  assert.deepEqual([...grants[0]], []);
+
+  offered = call("calendar_events", { from: "2026-11-01T00:00:00Z", to: "2026-12-31T00:00:00Z", search: "Orchid" }, "fixture-cal");
+  await assistant.reply(initialState(), "Read my calendar for Orchid.");
+  assert.equal(results[1].calendarsRead, 3);
+  assert.match(results[1].evidenceId, /^calendar:/);
+  assert.ok(grants[1].has(results[1].evidenceId));
 });

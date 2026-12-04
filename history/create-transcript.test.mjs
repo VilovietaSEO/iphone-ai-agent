@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistant } from "../assistant/create-assistant.mjs";
+import { createUnifiedRecallTool } from "../assistant/create-unified-recall-tool.mjs";
 import { createWorker } from "../imessage/worker.mjs";
 import { checkpointCap, recoverCheckpoint, validateCheckpoint } from "./checkpoint-contract.mjs";
 import { createTranscript } from "./create-transcript.mjs";
@@ -429,3 +430,84 @@ test("a quote counts as the owner's only when it is in a text he sent", async ()
   assert.equal(await transcript.ownerSaid("go"), null, "a few letters prove nothing");
 });
 
+
+test("readRecentOwnerTurns is oldest-first, excludes generated rows, and bounds active owner reads", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const transcript = createTranscript({ dir, now: () => morning });
+  await transcript.append({ user: "[Runtime note: Alex did not text. You sent the next message on your own at 2026-11-30T17:00:00.000Z.]", assistant: "An automatic update." });
+  for (let index = 1; index <= 43; index++) {
+    await transcript.append({ user: `Owner turn ${index}.`, assistant: "Noted.", at: morning + index });
+  }
+  const first = await transcript.readRecentOwnerTurns(0, 2);
+  assert.deepEqual(first, [
+    { seq: 2, at: morning + 1, user: "Owner turn 1." },
+    { seq: 3, at: morning + 2, user: "Owner turn 2." },
+  ]);
+  assert.equal((await transcript.readRecentOwnerTurns(0, 100)).length, 40);
+  assert.deepEqual((await transcript.readRecentOwnerTurns(41, 5)).map(turn => turn.seq), [42, 43, 44]);
+});
+
+test("readRecentOwnerTurns skips archive storage and keeps active source ordering after restart", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const open = () => createTranscript({ dir, now: () => morning, baseTokens: 0, keep: 32 });
+  const transcript = open();
+  for (let index = 1; index <= 5; index++) {
+    await transcript.append({ user: `Owner turn ${index} ` + "word ".repeat(14), assistant: "Noted." });
+  }
+  const plan = transcript.plan();
+  assert.ok(plan.through >= 1);
+  assert.ok(await transcript.commit(plan, good));
+  await transcript.append({ user: "New owner turn after archiving.", assistant: "Noted." });
+
+  const active = await transcript.readRecentOwnerTurns(0, 10);
+  assert.ok(active.every(turn => turn.seq > plan.through));
+  assert.equal(active.at(-1).seq, 6);
+  assert.equal((await transcript.readArchive(0, 10))[0].seq, 1);
+  assert.deepEqual(await open().readRecentOwnerTurns(0, 10), active);
+});
+
+test("unified recall distinguishes a missing archive from an unreadable one and rewrite recovers after disk repair", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const archive = join(dir, "archive.jsonl");
+  const backup = join(dir, "archive-backup.jsonl");
+  const transcript = createTranscript({ dir, now: () => morning, baseTokens: 0, keep: 10 });
+  const state = { todos: [{ id: "52c8452b-b23e-46fa-a28a-ae84b0c7fa67", title: "Acme follow-up", updatedAt: morning }] };
+  const recall = createUnifiedRecallTool({ transcript, state });
+  const search = async () => (await recall.run({ query: "Acme", sources: ["history", "tasks"] })).sources;
+  const rewrite = value => value.replaceAll("remove-this-fixture", "[removed]");
+
+  const [empty] = await search();
+  assert.deepEqual(empty, { source: "history", status: "ok", coverage: ["Saved chat exchanges"], results: [] });
+  await transcript.append({ user: "Acme archive remove-this-fixture.", assistant: "Note saved." });
+  await transcript.append({ user: "Archive tail fixture.", assistant: "Note saved." });
+  await transcript.append({ user: "Acme active remove-this-fixture.", assistant: "Note saved." });
+  const plan = transcript.plan();
+  assert.ok(await transcript.commit(plan, good));
+  const [readable] = await search();
+  assert.equal(readable.status, "ok");
+  assert.deepEqual(new Set(readable.results.map(row => row.ref.id)), new Set(["t1", "t3"]));
+
+  await rename(archive, backup);
+  await mkdir(archive);
+  const [unreadable, tasks] = await search();
+  assert.deepEqual(unreadable, { source: "history", status: "unavailable", coverage: ["Source could not be searched"], results: [] });
+  assert.equal(tasks.status, "ok");
+  assert.equal(tasks.results[0].title, "Acme follow-up");
+  await assert.rejects(transcript.rewrite(rewrite), { code: "EISDIR" });
+
+  await rm(archive, { recursive: true });
+  await rename(backup, archive);
+  await assert.rejects(transcript.readArchive(0, 10), { code: "EISDIR" });
+  await assert.rejects(transcript.readRecentOwnerTurns(0, 10), { code: "EISDIR" });
+  await transcript.rewrite(rewrite);
+
+  const [recovered] = await search();
+  assert.equal(recovered.status, "ok");
+  assert.ok(recovered.results.every(row => row.title.includes("[removed]")));
+  assert.equal((await transcript.readArchive(0, 10))[0].user, "Acme archive [removed].");
+  assert.equal((await transcript.readRecentOwnerTurns(0, 10))[0].user, "Acme active [removed].");
+  assert.doesNotMatch(await readFile(archive, "utf8"), /remove-this-fixture/);
+});

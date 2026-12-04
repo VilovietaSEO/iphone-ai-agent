@@ -12,7 +12,7 @@ import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { plainSystemText } from "./plain-prompt.mjs";
 import { renderPackets } from "./render-packets.mjs";
-import { systemText } from "./system-text.mjs";
+import { recallRule, systemText } from "./system-text.mjs";
 
 test("systemText is a non-empty string with no date, time or year in it", () => {
   assert.equal(typeof systemText, "string");
@@ -25,10 +25,16 @@ test("systemText is a non-empty string with no date, time or year in it", () => 
 
 test("systemText holds no packet, playbook or connection wording", () => {
   for (const banned of ["Reviewed context", "Tool playbooks", "MCP Scraper"]) assert.ok(!systemText.includes(banned), banned);
-  const rule = "Before you say you do not remember something, search your durable memory with memory_recall and your conversation with conversation_search, and use both in the same step when you are unsure which has it.";
+});
+
+test("both system prompts use the unified recall rule exactly once with scoped search and fallback", () => {
+  assert.match(recallRule, /Use recall_search for uncertain or cross-source lookups/);
+  assert.match(recallRule, /durable facts, saved chats and local work by default/);
+  assert.match(recallRule, /Search a connected source only when Alex asks for it in his current text/);
+  assert.match(recallRule, /Copy the topic phrase in order from the part of the request that names that source/);
+  assert.match(recallRule, /When recall_search is unavailable, use memory_recall or conversation_search if offered/);
   for (const prompt of [systemText, plainSystemText]) {
-    assert.equal(prompt.split(rule).length - 1, 1);
-    assert.ok(prompt.includes("If one search is unavailable, use the other when offered."));
+    assert.equal(prompt.split(recallRule).length - 1, 1);
   }
 });
 

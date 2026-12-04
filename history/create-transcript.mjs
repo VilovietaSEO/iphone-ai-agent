@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
 import { checkpointHeading } from "./checkpoint-contract.mjs";
 import { historyPair } from "./compaction.mjs";
 import { describeCompaction } from "./describe-compaction.mjs";
@@ -54,7 +55,10 @@ function decodeTranscriptTurn(value) {
 }
 
 async function readTranscriptRows(path) {
-  const text = await readFile(path, "utf8").catch(() => "");
+  const text = await readFile(path, "utf8").catch(error => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
   const rows = [];
   let rejected = 0;
   for (const line of text.split("\n")) {
@@ -101,6 +105,14 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
   let rejectedActiveRows = 0;
   let rejectedArchiveRows = 0;
   let rewrites = 0;
+  let mutationTail = Promise.resolve();
+  let pendingRewrite;
+
+  function mutate(write) {
+    const work = mutationTail.then(write);
+    mutationTail = work.catch(() => {});
+    return work;
+  }
 
   async function load() {
     if (transcriptTurns) return;
@@ -125,7 +137,8 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
     }
     const through = checkpoint?.through ?? 0;
     next = active.rows.reduce((last, transcriptTurn) => Math.max(last, transcriptTurn.seq), through) + 1;
-    transcriptTurns = active.rows.filter(transcriptTurn => transcriptTurn.seq > through);
+    transcriptTurns = [...new Map(active.rows.filter(turn => turn.seq > through).map(turn => [turn.seq, turn])).values()]
+      .sort((a, b) => a.seq - b.seq);
   }
 
   async function allExchanges() {
@@ -168,23 +181,25 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       for (const pair of pairs) await this.append({ user: pair.user, assistant: pair.assistant, at: pair.at });
       return pairs.length;
     },
-    async append({ user, assistant, tools = [], at = now() }) {
-      const timestamp = normalizeTranscriptTimestamp(at);
-      if (timestamp === null) throw new RangeError("Invalid transcript timestamp.");
-      await load();
-      if (!Number.isSafeInteger(next)) throw new RangeError("Transcript sequence is exhausted.");
-      const safe = historyPair(timestamp, user, assistant);
-      const names = transcriptTools(tools);
-      const transcriptTurn = { seq: next++, at: safe.at, user: safe.user, assistant: safe.assistant, ...(names.length ? { tools: names } : {}) };
-      await appendTranscriptRows(files.turns, [transcriptTurn]);
-      transcriptTurns.push(transcriptTurn);
-      return transcriptTurn;
+    append({ user, assistant, tools = [], at = now() }) {
+      return mutate(async () => {
+        const timestamp = normalizeTranscriptTimestamp(at);
+        if (timestamp === null) throw new RangeError("Invalid transcript timestamp.");
+        await load();
+        if (!Number.isSafeInteger(next)) throw new RangeError("Transcript sequence is exhausted.");
+        const safe = historyPair(timestamp, user, assistant);
+        const names = transcriptTools(tools);
+        const transcriptTurn = { seq: next++, at: safe.at, user: safe.user, assistant: safe.assistant, ...(names.length ? { tools: names } : {}) };
+        await appendTranscriptRows(files.turns, [transcriptTurn]);
+        transcriptTurns.push(transcriptTurn);
+        return transcriptTurn;
+      });
     },
     due() {
       return Boolean(transcriptTurns?.length > 2 && Math.max(observed, estimate()) >= limit);
     },
     plan() {
-      if (!transcriptTurns || transcriptTurns.length < 3) return null;
+      if (pendingRewrite || !transcriptTurns || transcriptTurns.length < 3) return null;
       let kept = 0;
       let from = transcriptTurns.length;
       while (from > 1 && kept + turnTokens(transcriptTurns[from - 1]) <= keep) kept += turnTokens(transcriptTurns[--from]);
@@ -194,39 +209,48 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       return { turns: compacting, through: compacting.at(-1).seq, prior: checkpoint?.markdown ?? "",
         signature: digest([checkpoint?.through ?? 0, compacting.map(transcriptTurn => transcriptTurn.seq), rewrites]) };
     },
-    async commit(plan, markdown, { recovered = false } = {}) {
-      await load();
-      const current = transcriptTurns.filter(transcriptTurn => transcriptTurn.seq <= plan.through);
-      if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
-      await flushBeforeArchive({ beforeArchive, turns: current, timeoutMs: archiveFlushTimeoutMs, log });
-      if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
-      await appendTranscriptRows(files.archive, current);
-      const stored = { markdown, through: plan.through, updatedAt: now(), recovered,
-        compactions: (checkpoint?.compactions ?? 0) + 1,
-        ...(checkpoint ? (checkpoint.archived === undefined ? {} : { archived: checkpoint.archived + current.length }) : { archived: current.length }) };
-      await replace(files.checkpoint, JSON.stringify(stored));
-      const tail = transcriptTurns.filter(transcriptTurn => transcriptTurn.seq > plan.through);
-      await replace(files.turns, tail.map(transcriptTurn => JSON.stringify(transcriptTurn) + "\n").join(""));
-      checkpoint = stored;
-      transcriptTurns = tail;
-      observed = 0;
-      return true;
-    },
-    async rewrite(change) {
-      await load();
-      const changed = transcriptTurn => ({ ...transcriptTurn, user: change(transcriptTurn.user), assistant: change(transcriptTurn.assistant) });
-      const lines = rows => rows.map(transcriptTurn => JSON.stringify(transcriptTurn) + "\n").join("");
-      rewrites++;
-      const active = transcriptTurns.map(changed);
-      const [written, archived] = await Promise.all([files.turns, files.archive].map(async path => (await readTranscriptRows(path)).rows));
-      if (lines(written.map(changed)) !== lines(written)) await replace(files.turns, lines(active));
-      transcriptTurns = active;
-      if (lines(archived.map(changed)) !== lines(archived)) await replace(files.archive, lines(archived.map(changed)));
-      if (checkpoint && change(checkpoint.markdown) !== checkpoint.markdown) {
-        const stored = { ...checkpoint, markdown: change(checkpoint.markdown) };
+    commit(plan, markdown, { recovered = false } = {}) {
+      return mutate(async () => {
+        await load();
+        const current = transcriptTurns.filter(transcriptTurn => transcriptTurn.seq <= plan.through);
+        if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
+        await flushBeforeArchive({ beforeArchive, turns: current, timeoutMs: archiveFlushTimeoutMs, log });
+        if (plan.signature !== digest([checkpoint?.through ?? 0, current.map(transcriptTurn => transcriptTurn.seq), rewrites])) return false;
+        await appendTranscriptRows(files.archive, current);
+        const stored = { markdown, through: plan.through, updatedAt: now(), recovered,
+          compactions: (checkpoint?.compactions ?? 0) + 1,
+          ...(checkpoint ? (checkpoint.archived === undefined ? {} : { archived: checkpoint.archived + current.length }) : { archived: current.length }) };
         await replace(files.checkpoint, JSON.stringify(stored));
+        const tail = transcriptTurns.filter(transcriptTurn => transcriptTurn.seq > plan.through);
+        await replace(files.turns, tail.map(transcriptTurn => JSON.stringify(transcriptTurn) + "\n").join(""));
         checkpoint = stored;
-      }
+        transcriptTurns = tail;
+        observed = 0;
+        return true;
+      });
+    },
+    rewrite(change) {
+      rewrites++;
+      const rewriting = mutate(async () => {
+        await load();
+        const changed = transcriptTurn => ({ ...transcriptTurn, user: change(transcriptTurn.user), assistant: change(transcriptTurn.assistant) });
+        const lines = rows => rows.map(transcriptTurn => JSON.stringify(transcriptTurn) + "\n").join("");
+        const active = transcriptTurns.map(changed);
+        const [written, archived] = await Promise.all([files.turns, files.archive].map(async path => (await readTranscriptRows(path)).rows));
+        if (lines(written.map(changed)) !== lines(written)) await replace(files.turns, lines(active));
+        transcriptTurns = active;
+        if (lines(archived.map(changed)) !== lines(archived)) await replace(files.archive, lines(archived.map(changed)));
+        if (checkpoint && change(checkpoint.markdown) !== checkpoint.markdown) {
+          const stored = { ...checkpoint, markdown: change(checkpoint.markdown) };
+          await replace(files.checkpoint, JSON.stringify(stored));
+          checkpoint = stored;
+        }
+      });
+      pendingRewrite = rewriting;
+      void rewriting.then(() => {
+        if (pendingRewrite === rewriting) pendingRewrite = undefined;
+      }, () => {});
+      return rewriting;
     },
     async ownerSaid(quote) {
       await load();
@@ -237,7 +261,25 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       const found = [...archived.rows, ...transcriptTurns].findLast(transcriptTurn => flat(transcriptTurn.user).includes(wanted));
       return found ? { at: new Date(found.at).toISOString() } : null;
     },
-    readArchive: (after, limit) => readArchivedExchanges({ file: files.archive, after, limit, decode: decodeTranscriptTurn }),
+    async readArchive(after, limit) {
+      await pendingRewrite;
+      return readArchivedExchanges({ file: files.archive, after, limit, decode: decodeTranscriptTurn });
+    },
+    async readRecentOwnerTurns(after, limit = 5) {
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1) {
+        throw new RangeError("Recent conversation requires a valid sequence and limit.");
+      }
+      await pendingRewrite;
+      await load();
+      if (!transcriptTurns.length || transcriptTurns.at(-1).seq <= after) return [];
+      const rows = [];
+      for (const { seq, at, user } of transcriptTurns) {
+        if (seq <= after || user.trimStart().startsWith("[Runtime note:") || !ownerEvidenceText(user)) continue;
+        rows.push({ seq, at, user });
+        if (rows.length === Math.min(limit, 40)) break;
+      }
+      return rows;
+    },
     async recentOwnerTurns() {
       await load();
       return transcriptTurns.slice(-40).map(({ seq, at, user }) => ({ seq, at, user }));

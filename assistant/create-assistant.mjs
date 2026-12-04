@@ -1,9 +1,12 @@
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
+import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
+import { createConnectedRecall } from "./create-connected-recall.mjs";
+import { createUnifiedRecallTool } from "./create-unified-recall-tool.mjs";
 import { createMeetingMemoryTools } from "./create-meeting-memory-tools.mjs";
 import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "../permission/create-go-ahead.mjs";
 import { actionTools } from "./build-action-tools.mjs";
 import { during, periodRange, periods } from "../ledger/create-ledger.mjs";
-import { calendarRows } from "../autonomy/on-time.mjs";
+import { calendarRows, decodeCalendarRead } from "../autonomy/on-time.mjs";
 import { createToolbox } from "./create-toolbox.mjs";
 import { validateDiscoveredArguments } from "./validate-discovered-arguments.mjs";
 import { z } from "zod";
@@ -21,6 +24,8 @@ import { loadSkill, requestedSkills, skillCatalog } from "../skill-system/skills
 import { openPage, openSize } from "../history/open-exchanges.mjs";
 import { previewTools } from "../preview/preview-tool.mjs";
 import { createLargeResultGate } from "./create-large-result-gate.mjs";
+import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
+import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { settingsOf } from "../autonomy/autonomy-state.mjs";
 import { chooseModel, refusedByProvider, validModelId } from "../models/model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
@@ -89,6 +94,104 @@ function trimExchange(exchange, budget = 480_000) {
 
 const failure = (message, reason) => Object.assign(new Error(message), { reason });
 const providerOf = connection => connection?.provider ?? connection?.providerConfigKey;
+const recallCalendarDeadlineMs = 8_000;
+
+const recallRoutes = [
+  ["all", /^(?:all (?:connected )?sources|every (?:connected )?source|everywhere)\b/u],
+  ["crm", /^crm(?:\s+(?:contacts?|records?|people|organizations?))?\b/u],
+  ["meetings", /^(?:(?:google )?calendars?(?:\s+events?)?|meetings?)\b/u],
+  ["communications", /^(?:communications?|connected messages)\b/u],
+  ["gmail", /^(?:gmail(?:\s+(?:inbox|messages?|threads?))?|e-?mails?|mail(?:box)?|inbox)\b/u],
+  ["slack", /^slack(?:\s+(?:messages?|threads?))?\b/u],
+];
+const recallPermission = /^(?:please\s+)?(?:(?:(?:can|could|would|will) you|i (?:need|want) you to)\s+)?(?:please\s+)?(?:search|find|recall|look up|read|check|show me)\b\s*/u;
+const recallQuestionLead = /^(?:what|which|who|when|where|how)(?:['’](?:s|re|d)|\s+(?:is|are|was|were|did|does|do|has|have))?\s+/u;
+const recallRecordSubject = /^(?:(?:my|our)\s+|(?:the\s+)?(?:meetings?|calendars?|e-?mails?|mailbox|inbox|(?:slack|crm|gmail)\s+(?:channels?|threads?|messages?|contacts?|records?|say|show|have|contain|list|mention|report|record))\b)/u;
+const recallExclusion = /\b(?:do not|don['’]?t|never|skip|exclud(?:e|ing)|except(?: for)?|without|avoid|not|but|other than)\b\s*/u;
+const recallTopicLead = /\b(?:about|for|with|from|regarding|related to|containing|matching)\s+/u;
+const localRecallScope = /(?:^|\b(?:in|on|from|across|through)\s+|\b(?=(?:my|our|the|this)\s+))(?:(?:my|our|the|this)\s+)?(?:(?:local|saved|previous|old)\s+)?(?:chats?|conversations?|memory|history|notes|texts|tasks)\b/u;
+const recallClauseBreak = /[.!?;\n]+|(?:\s+(?:and|but)\s+|,\s*)(?=(?:please\s+)?(?:search|find|recall|look up|read|check|show me|do not|don['’]?t|never|skip)\b)/u;
+const recallTopicBreak = /[,:]|(?<![\p{L}\p{M}\p{N}])(?:and|or|but|nor|yet|so)(?![\p{L}\p{M}\p{N}])/u;
+const normalizeRecallWords = value => value.normalize("NFKC").toLowerCase().replaceAll("’", "'");
+const recallWords = value => normalizeRecallWords(value).match(/[\p{L}\p{M}\p{N}]+(?:['-][\p{L}\p{M}\p{N}]+)*/gu) ?? [];
+
+function recallSourcePhrase(value) {
+  const found = [];
+  let rest = value.trim().replace(/^(?:in|on|from|across|through)\s+/u, "");
+  while (rest) {
+    rest = rest.replace(/^(?:my|our|the)\s+/u, "");
+    const entry = recallRoutes.find(([, matcher]) => matcher.test(rest));
+    if (!entry) break;
+    found.push(entry[0]);
+    rest = rest.replace(entry[1], "").trimStart();
+    const next = /^(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+|\/\s*)/u.exec(rest);
+    if (!next) break;
+    rest = rest.slice(next[0].length);
+  }
+  return { found, rest };
+}
+
+function ownerRecallScope(ownerText) {
+  const ownerEvidence = ownerEvidenceText(ownerText).normalize("NFKC").toLowerCase();
+  // Hide quoted source names, keeping offsets so a quoted topic can still supply its words.
+  const text = ownerEvidence.replace(/"[^"\r\n]*"|“[^”\r\n]*”|`[^`\r\n]*`|(^|[\s(])['‘][^'’\r\n]*['’](?=[\s,.;?!)]|$)/gu,
+    quote => quote.replace(/\S/g, "~"));
+  const allowed = [];
+  const excluded = new Set();
+  let cursor = 0;
+  for (const clause of text.split(recallClauseBreak)) {
+    const offset = text.indexOf(clause, cursor);
+    cursor = offset + clause.length;
+    const addTopic = (sources, from, to = clause.length) => {
+      const span = clause.slice(from, to).split(recallTopicBreak, 1)[0];
+      const words = recallWords(ownerEvidence.slice(offset + from, offset + from + span.length));
+      if (sources.length && words.length) allowed.push({ sources, words });
+    };
+    const negation = recallExclusion.exec(clause);
+    const positive = clause.slice(0, negation?.index ?? clause.length).trim();
+    let topicAfterExclusion;
+    if (negation) {
+      const phrase = clause.slice(negation.index + negation[0].length).trim().replace(recallPermission, "");
+      const { found, rest } = recallSourcePhrase(phrase);
+      for (const source of found) excluded.add(source);
+      const topic = recallTopicLead.exec(rest);
+      if (found.length && topic?.index === 0) topicAfterExclusion = clause.trimEnd().length - rest.length + topic[0].length;
+    }
+    const command = recallPermission.exec(positive);
+    const opening = command ?? recallQuestionLead.exec(positive);
+    if (!opening) continue;
+    const sourcePosition = positive.slice(opening[0].length);
+    const { found, rest } = recallSourcePhrase(sourcePosition);
+    const topic = recallTopicLead.exec(rest);
+    const end = clause.indexOf(positive) + positive.length;
+    if (found.length && (command ? !rest || topic?.index === 0 : recallRecordSubject.test(sourcePosition))) {
+      if (found.includes("all") && localRecallScope.test(rest)) continue;
+      if (topic) addTopic(found, end - rest.length + topic.index + topic[0].length, end);
+      else if (!rest && topicAfterExclusion !== undefined) addTopic(found, topicAfterExclusion);
+      continue;
+    }
+    if (!command || localRecallScope.test(sourcePosition)) continue;
+    for (const match of sourcePosition.matchAll(/\b(?:in|on|from|across|through)\s+/gu)) {
+      const { found, rest } = recallSourcePhrase(sourcePosition.slice(match.index + match[0].length));
+      if (!rest && !recallTopicBreak.test(sourcePosition.slice(0, match.index))) {
+        addTopic(found, end - sourcePosition.length, end - sourcePosition.length + match.index);
+      }
+    }
+  }
+  return (source, query) => {
+    const queryWords = recallWords(query);
+    const literal = normalizeRecallWords(query).trim().replace(/ +/gu, " ");
+    if (!queryWords.length || queryWords.join(" ") !== literal || excluded.has("all")) return false;
+    const matching = new Set(allowed.filter(({ words }) => words.some((_, start) =>
+      queryWords.every((word, index) => word === words[start + index]))).flatMap(span => span.sources));
+    const permits = route => !excluded.has(route) && (matching.has("all") || matching.has(route));
+    if (source !== "communications") return permits(source);
+    if (excluded.has("communications")) return false;
+    const broad = permits("communications");
+    const providers = ["gmail", "slack"].filter(provider => !excluded.has(provider) && (broad || permits(provider)));
+    return providers.length === 2 ? true : providers.length ? { providers } : false;
+  };
+}
 
 function accountCoverage(omittedConnections, unavailableConnections = 0) {
   return {
@@ -109,7 +212,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -123,11 +226,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   let slackList;
   const connectedPlaybooks = () => filterAvailablePlaybooks(playbooks, name => mcp.has?.(name) ?? true);
   const hasInventory = () => mcp.connected !== false && Boolean(mcp.connectionInventory || mcp.connections);
+  const fetchAccountInventory = async () => mcp.connectionInventory ? mcp.connectionInventory()
+    : { connections: await mcp.connections(), omittedConnections: 0 };
   const refreshAccounts = async () => {
     // Starting a read invalidates the cached summary until a complete inventory arrives.
     const version = ++accountReadVersion;
-    const inventory = mcp.connectionInventory ? await mcp.connectionInventory()
-      : { connections: await mcp.connections(), omittedConnections: 0 };
+    const inventory = await fetchAccountInventory();
     if (version === accountReadVersion && inventory.omittedConnections === 0) accounts = { inventory, at: now(), version };
     return inventory;
   };
@@ -152,45 +256,57 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   };
   const transcripts = new Map();
   const artifactReads = new Set(["report_artifact_read", "artifact_read"]);
-  const scopedReads = artifacts => scoped(artifacts, mcp.reads);
+  const scopedReads = (artifacts, continuationRead) => scoped(artifacts, mcp.reads, 16_000, 10_000, continuationRead);
   const gates = new WeakMap();
-  const scoped = (artifacts, list, limit = 16_000, window = 10_000) => list.map(tool => ({ ...tool, run: async args => {
-    const gate = (gates.get(list) ?? gates.set(list, createLargeResultGate({ limit })).get(list));
-    if (Buffer.byteLength(JSON.stringify(args)) > 6000) return { error: "Use a narrower read." };
-    if (tool.name === "memory_get" && typeof args.path === "string" &&
-        reservedPaths.includes(args.path.toLowerCase().replace(/\.md$/, ""))) {
-      return { error: "Administrative notes are reserved for the runtime." };
-    }
-    if (artifactReads.has(tool.name)) {
-      if (!artifacts.has(args.artifactId)) return { error: "Use a returned text artifact ID from this turn." };
-      args = { ...args, maxBytes: Math.min(Number(args.maxBytes) || window, window) };
-    }
-    for (const [field, most] of Object.entries(ceilings[tool.name] ?? {})) {
-      if (args[field] !== undefined) args = { ...args, [field]: Math.min(Number(args[field]) || most, most) };
-    }
-    if (tool.name === "extract_url") {
-      const { downloadMedia, vaultName, ...kept } = args;
-      args = { ...kept, depositToVault: false, preserveMedia: false, ...(kept.delivery === "memory" ? { delivery: "auto" } : {}) };
-    }
-    if (tool.name === "maps_place_intel") {
-      args = { ...args, includeImages: false, ...(Array.isArray(args.include) ? { include: args.include.filter(item => item !== "images" && item !== "all") } : {}) };
-    }
-    if (tool.name === "youtube_harvest") args = { ...args, maxVideos: Math.min(Number(args.maxVideos) || 10, 25) };
-    let result;
-    try { result = await mcp.call(tool.name, args); } catch (error) {
-      if (typeof error?.toolError !== "string" || reservedPaths.some(path => error.toolError.toLowerCase().includes(path))) throw error;
-      return { error: `The tool reported: ${error.toolError}` };
-    }
-    for (const item of result?.delivery?.artifacts ?? []) {
-      if (typeof item.artifactId === "string" && /text|json|markdown/.test(item.contentType ?? "")) artifacts.add(item.artifactId);
-    }
-    const encoded = JSON.stringify(result);
-    for (const match of (encoded ?? "").matchAll(/"artifactId":"([^"\\]{8,600})"/g)) artifacts.add(match[1]);
-    if (!encoded || reservedPaths.some(path => encoded.toLowerCase().includes(path))) {
-      return { error: "Result withheld or too large. Narrow the request." };
-    }
-    return gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded) ?? result;
-  } }));
+  const trustedContinuationReads = new WeakSet();
+  const scoped = (artifacts, list, limit = 16_000, window = 10_000, continuationRead = false) => list.map(tool => {
+    const scopedTool = { ...tool, run: async args => {
+      const gate = (gates.get(list) ?? gates.set(list, createLargeResultGate({ limit })).get(list));
+      if (Buffer.byteLength(JSON.stringify(args)) > 6000) return { error: "Use a narrower read." };
+      if (tool.name === "memory_get" && typeof args.path === "string" &&
+          reservedPaths.includes(args.path.toLowerCase().replace(/\.md$/, ""))) {
+        return { error: "Administrative notes are reserved for the runtime." };
+      }
+      if (artifactReads.has(tool.name)) {
+        if (!artifacts.has(args.artifactId)) return { error: "Use a returned text artifact ID from this turn." };
+        args = { ...args, maxBytes: Math.min(Number(args.maxBytes) || window, window) };
+      }
+      for (const [field, most] of Object.entries(ceilings[tool.name] ?? {})) {
+        if (args[field] !== undefined) args = { ...args, [field]: Math.min(Number(args[field]) || most, most) };
+      }
+      if (tool.name === "extract_url") {
+        const { downloadMedia, vaultName, ...kept } = args;
+        args = { ...kept, depositToVault: false, preserveMedia: false, ...(kept.delivery === "memory" ? { delivery: "auto" } : {}) };
+      }
+      if (tool.name === "maps_place_intel") {
+        args = { ...args, includeImages: false, ...(Array.isArray(args.include) ? { include: args.include.filter(item => item !== "images" && item !== "all") } : {}) };
+      }
+      if (tool.name === "youtube_harvest") args = { ...args, maxVideos: Math.min(Number(args.maxVideos) || 10, 25) };
+      let result;
+      try { result = await mcp.call(tool.name, args); } catch (error) {
+        if (typeof error?.toolError !== "string" || reservedPaths.some(path => error.toolError.toLowerCase().includes(path))) throw error;
+        return { error: `The tool reported: ${error.toolError}` };
+      }
+      for (const item of result?.delivery?.artifacts ?? []) {
+        if (typeof item.artifactId === "string" && /text|json|markdown/.test(item.contentType ?? "")) artifacts.add(item.artifactId);
+      }
+      if (continuationRead && tool.name === "extract_url_status" && result?.status === "done") {
+        const artifact = result.result?.artifact;
+        if (typeof artifact?.artifactId === "string" && /text|json|markdown/.test(artifact.mimeType ?? "")) artifacts.add(artifact.artifactId);
+      }
+      const encoded = JSON.stringify(result);
+      if (!continuationRead) {
+        for (const match of (encoded ?? "").matchAll(/"artifactId":"([^"\\]{8,600})"/g)) artifacts.add(match[1]);
+      }
+      if (!encoded || reservedPaths.some(path => encoded.toLowerCase().includes(path))) {
+        return { error: "Result withheld or too large. Narrow the request." };
+      }
+      return gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded) ?? result;
+    } };
+    // Only the primary connector's fixed, unnamespaced reads enter this wrapper.
+    if (isContinuationRead(tool) && tool.name !== "todo_list") trustedContinuationReads.add(scopedTool);
+    return scopedTool;
+  });
 
   const runtimeContext = () => buildContextMessages(autonomy
     ? { systemText: autonomy.context.systemText, packetsText: autonomy.context.packetsText() }
@@ -219,6 +335,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   }
 
   async function shape(state, asked, draft) {
+    if (draft.length > 24_000) return { title: "iPhone AI Agent", format: "markdown",
+      caption: "I’ve attached the complete reply as Markdown.", markdown: draft };
     const tool = { name: "choose_delivery", schema: deliveryChoice, description: "Choose how this reply reaches Alex." };
     try {
       const reply = await complete([
@@ -234,7 +352,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       if (!chosen) return null;
       const choice = deliveryChoice.parse(JSON.parse(chosen.function.arguments));
       return choice.form === "texts" ? choice.text
-        : { title: choice.title, format: choice.format, caption: choice.caption, markdown: draft.slice(0, 24000) };
+        : { title: choice.title, format: choice.format, caption: choice.caption, markdown: draft };
     } catch {
       return null;
     }
@@ -251,6 +369,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       description: `Finish this ${promptRunRole ?? "scheduled run"} as quiet, unavailable, or a supported notice. For a notice, provide evidence IDs returned by successful reads.`,
     };
     const todoAllowed = !runRequest;
+    const resumedContinuation = runRequest?.category === "goal" && runRequest.goal?.handoff;
+    const continuationOwnerText = resumedContinuation ? runRequest.goal.asked : text;
+    const discoveredContinuationRead = tool => tool?.kind === "read" && continuationReadScope(continuationOwnerText, tool);
+    let credentialChanged = false;
     const catalog = await skillCatalog();
     const think = async (messages, offeredTools, options) => {
       const choice = chooseModel(settingsOf(state), { activeSkills: [...activeSkills], catalog, defaultProvider });
@@ -282,7 +404,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const rules = () => autonomy?.rules?.() ?? noStandingRules;
     const ownersTask = Boolean(runRequest) && (runRequest.category === "watch" || runRequest.category === "briefing") &&
       runRequest.origin !== "self" && !runRequest.focus && typeof runRequest.id === "string";
-    const tools = new Map([...(deferred ? [] : scopedReads(artifacts)), ...authoring, ...todoTools(state, now, todoAllowed),
+    const todos = todoTools(state, now, todoAllowed);
+    const todoRead = todos.find(tool => tool.name === "todo_list");
+    const tools = new Map([...(deferred ? [] : scopedReads(artifacts, resumedContinuation)), ...authoring, ...todos,
       ...(runRequest ? [] : scheduleTools(state, now)), ...(runRequest ? [] : extras)].map(tool => [tool.name, tool]));
     const viewImage = { name: "view_image",
       schema: z.strictObject({ url: z.url().max(2000), question: z.string().trim().min(3).max(400).describe("What you need to know about the image.") }),
@@ -413,6 +537,42 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           return { evidenceId: `transcript:${id}`, ...coverage, page, pages: Math.ceil(text.length / size), text: text.slice((page - 1) * size, page * size) };
         } });
     }
+    const readCalendar = async ({ from, to, search }, { recordEvidence = true, maxAccounts = Infinity } = {}) => {
+      const start = Date.parse(from);
+      const end = Date.parse(to);
+      if (!(start < end) || end - start > 62 * 86_400_000) return { error: "Give a time frame of up to 62 days, start before end." };
+      if (!recordEvidence) signal.throwIfAborted();
+      const deadline = performance.now() + recallCalendarDeadlineMs;
+      const inventory = await (recordEvidence ? refreshAccounts : fetchAccountInventory)().catch(() => null);
+      if (!Array.isArray(inventory?.connections)) return { error: "The calendars could not be reached." };
+      const { ready, coverage } = providerAccounts(inventory, "google-calendar");
+      const calendars = recordEvidence ? ready : [...new Map(ready.map(item => [item.connectionId, item])).values()].slice(0, maxAccounts);
+      const remaining = Math.ceil(deadline - performance.now());
+      if (!recordEvidence && (signal.aborted || remaining <= 0)) return { ...coverage, error: "The calendars could not be reached." };
+      if (!calendars.length) return { ...coverage, error: Object.keys(coverage).length ? "No ready calendar was found." : "No calendar is connected." };
+      const read = await Promise.all(calendars.map(async item => {
+        const args = { connectionId: item.connectionId, tool: "list-events",
+          args: { calendarId: "primary", timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), maxResults: 100, singleEvents: true, ...(search ? { q: search } : {}) } };
+        const raw = await Promise.resolve().then(() => recordEvidence ? mcp.call("read_service_connection", args)
+          : mcp.call("read_service_connection", args, remaining)).catch(() => null);
+        if (!raw || raw.ok === false || (!recordEvidence && raw.error)) return null;
+        // The sync decoder tracks malformed and paginated envelopes. Use calendarRows for historical events and IDs.
+        const decoded = recordEvidence ? "complete" : decodeCalendarRead(raw, item.connectionId, Infinity).coverage;
+        return decoded === "unavailable" ? null : { partial: decoded === "partial",
+          events: calendarRows(raw, { connectionId: item.connectionId, label: item.providerAccountEmail ?? item.label }) };
+      }));
+      const failed = read.filter(part => part === null).length;
+      if (failed === calendars.length) return { ...coverage, calendarsNotReached: failed, error: "The calendars could not be read." };
+      const rows = read.flatMap(part => part?.events ?? []).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+      const events = rows.slice(0, 120);
+      const evidenceId = `calendar:${start}:${end}`;
+      if (recordEvidence) supported.add(evidenceId);
+      const omitted = ready.length - calendars.length;
+      return { ...(recordEvidence ? { evidenceId } : {}), ...coverage, calendarsRead: calendars.length - failed,
+        ...(failed ? { calendarsNotReached: failed } : {}), ...(omitted ? { calendarsOmitted: omitted } : {}),
+        ...(!recordEvidence && (rows.length > events.length || read.some(part => part?.partial)) ? { partial: true } : {}),
+        count: events.length, events };
+    };
     if (hasInventory()) {
       outside.add("calendar_events");
       tools.set("calendar_events", { name: "calendar_events",
@@ -421,25 +581,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           to: z.iso.datetime({ offset: true }).describe("End of it. At most 62 days after the start."),
           search: z.string().trim().min(2).max(100).optional().describe("Words to look for in the events, such as a name.") }),
         description: "Read Alex's calendar for any time frame in one call. It covers every connected calendar and returns each event with its time, who it is with, where, and the IDs needed to change it. Use this for anything about his schedule.",
-        run: async ({ from, to, search }) => {
-          const start = Date.parse(from);
-          const end = Date.parse(to);
-          if (!(start < end) || end - start > 62 * 86_400_000) return { error: "Give a time frame of up to 62 days, start before end." };
-          const inventory = await refreshAccounts().catch(() => null);
-          if (!inventory) return { error: "The calendars could not be reached." };
-          const { ready: calendars, coverage } = providerAccounts(inventory, "google-calendar");
-          if (!calendars.length) return { ...coverage, error: Object.keys(coverage).length ? "No ready calendar was found." : "No calendar is connected." };
-          const read = await Promise.all(calendars.map(async item => {
-            const raw = await mcp.call("read_service_connection", { connectionId: item.connectionId, tool: "list-events",
-              args: { calendarId: "primary", timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), maxResults: 100, singleEvents: true, ...(search ? { q: search } : {}) } }).catch(() => null);
-            return raw && raw.ok !== false ? calendarRows(raw, { connectionId: item.connectionId, label: item.providerAccountEmail ?? item.label }) : null;
-          }));
-          const failed = read.filter(part => part === null).length;
-          if (failed === calendars.length) return { ...coverage, calendarsNotReached: failed, error: "The calendars could not be read." };
-          const events = read.flat().filter(Boolean).sort((a, b) => String(a.start).localeCompare(String(b.start))).slice(0, 120);
-          supported.add(`calendar:${start}:${end}`);
-          return { evidenceId: `calendar:${start}:${end}`, ...coverage, calendarsRead: calendars.length - failed, ...(failed ? { calendarsNotReached: failed } : {}), count: events.length, events };
-        } });
+        run: readCalendar });
       tools.set("accounts_list", { name: "accounts_list",
         schema: z.strictObject({ service: z.string().trim().min(2).max(60).optional().describe("A service name from the list, to also get the names of what can be read and done there.") }),
         description: "List Alex's connected accounts: the service, which account it is, its connectionId, whether it is working, and whether you can act in it. Use it to find the connectionId for mail, calendar, Zoom or Slack.",
@@ -521,6 +663,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       tools.set(tool.name, tool);
     }
     const forget = async rewrite => {
+      credentialChanged = true;
       text = rewrite(text);
       talk = rewrite(talk);
       transcriptCheckpoint &&= rewrite(transcriptCheckpoint);
@@ -551,14 +694,16 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       if (!wanted.size) return;
       const roomy = deferred ? [...wanted].map(tool => box.get(tool)).filter(tool => tool?.kind === "read")
         : [...(mcp.granted ?? []).filter(tool => wanted.has(tool.name)), ...mcp.reads];
-      for (const tool of scoped(artifacts, roomy, 60_000, 40_000)) tools.set(tool.name, tool);
-      for (const tool of local) if (wanted.has(tool.name)) tools.set(tool.name, tool);
+      const reads = resumedContinuation ? roomy.filter(discoveredContinuationRead) : roomy;
+      for (const tool of scoped(artifacts, reads, 60_000, 40_000, resumedContinuation)) tools.set(tool.name, tool);
+      if (!resumedContinuation) for (const tool of local) if (wanted.has(tool.name)) tools.set(tool.name, tool);
     };
     for (const skill of activeSkills) grant(skill);
+    let searchTools;
     if (deferred) {
       await box.ready();
       void mcp.refresh?.();
-      const allowed = tool => tool.kind === "read" || tool.kind === "write";
+      const allowed = resumedContinuation ? discoveredContinuationRead : tool => tool.kind === "read" || tool.kind === "write";
       const changing = tool => ({ ...tool, write: true, outward: true,
         describe: change => `${tool.name}: ${tool.description.split("\n")[0].slice(0, 300)}\nWith: ${JSON.stringify(change).slice(0, 6000)}`,
         run: async args => {
@@ -580,7 +725,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         for (const tool of list) {
           if (tools.has(tool.name) || !allowed(tool)) continue;
           const roomy = activeSkills.size > 0 || !tool.everyday;
-          tools.set(tool.name, tool.kind === "write" ? changing(tool) : scoped(artifacts, [tool], roomy ? 60_000 : 16_000, roomy ? 40_000 : 10_000)[0]);
+          tools.set(tool.name, tool.kind === "write" ? changing(tool) : scoped(artifacts, [tool], roomy ? 60_000 : 16_000, roomy ? 40_000 : 10_000, resumedContinuation)[0]);
         }
       };
       const withCompanions = tool => [tool, box.get(`${tool.name}_status`), box.get(tool.name.replace(/_start$/, "_status"))].filter(Boolean);
@@ -588,14 +733,14 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       load(box.loaded(allowed));
       const listed = kind => box.names(tool => tool.kind === kind && allowed(tool) && !tool.plumbing).join(", ");
       const changes = listed("write");
-      tools.set("search_tools", { name: "search_tools",
+      searchTools = { name: "search_tools",
         schema: z.strictObject({
           query: z.string().trim().min(2).max(300).describe("Exact names as \"select:name_one,name_two\", or a few words for the job, such as \"transcribe facebook video\"."),
           limit: z.number().int().min(1).max(10).optional().describe("How many matches to load for a word search. Five when left out.") }),
         description: [
           "Your tools from every connected server are listed here by name only. A tool must be loaded before you can call it: search here, and the tools it returns are offered to you from your next step with their full instructions. Tools you loaded recently stay loaded. Before you improvise with a general tool, and before you tell Alex something cannot be done, look for the right tool here.",
-          ...(mcp.instructions ? [`How MCP Scraper says to choose among its tools. A name written with hyphens there is the same tool written with underscores here.\n${mcp.instructions}`] : []),
-          ...(mcp.added?.() ?? []),
+          ...(!resumedContinuation && mcp.instructions ? [`How MCP Scraper says to choose among its tools. A name written with hyphens there is the same tool written with underscores here.\n${mcp.instructions}`] : []),
+          ...(!resumedContinuation ? mcp.added?.() ?? [] : []),
           `Tools that read or look things up:\n${listed("read")}`,
           ...(changes ? [`Tools that change something. ${runRequest ? "In a run they are for what the run itself calls for, and anything Alex would want a say in is held" : "They run when Alex asked for the change or plainly would not mind it, and anything he would want a say in is held for him"}:\n${changes}`] : []),
         ].join("\n\n"),
@@ -609,7 +754,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           box.touch(all.map(tool => tool.name));
           return { found: all.length, nowOffered: all.map(tool => ({ name: tool.name, what: tool.description.split("\n")[0].slice(0, 300), ...(tool.kind === "write" ? { changesSomething: true } : {}) })),
             ...(found.unknown.length ? { notFound: found.unknown } : {}) };
-        } });
+        } };
+      tools.set(searchTools.name, searchTools);
     }
     const working = workingContext(state, now());
     const context = () => {
@@ -645,7 +791,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const verifiedPages = new Set();
     let tapped = false;
     let nudged = false;
-    if (!runRequest && durableStore) tools.set("memory_recall", createRecallTool({ store: durableStore }));
+    if (!runRequest) {
+      const readAccounts = async () => {
+        signal.throwIfAborted();
+        const inventory = await fetchAccountInventory();
+        signal.throwIfAborted();
+        return inventory;
+      };
+      const connected = createConnectedRecall({ mcp, now, ...(hasInventory() ? { readAccounts, calendarRead: readCalendar } : {}) });
+      const inScope = ownerRecallScope(text);
+      const recall = createUnifiedRecallTool({ store: durableStore, transcript, state, connected, now,
+        allowConnected: (source, query) => !signal.aborted && inScope(source, query), scrub: withoutSavedValues });
+      tools.set(recall.name, recall);
+      if (durableStore) tools.set("memory_recall", createRecallTool({ store: durableStore }));
+    }
     if (transcriptView) {
       tools.set("conversation_search", { name: "conversation_search", readOnly: true,
         schema: z.strictObject({ query: z.string().trim().min(2).max(200).describe("Words or names to look for.") }),
@@ -674,7 +833,37 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       said, talk: () => talk });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = session?.report ?? report;
+    const continuedRead = tool => (tool === todoRead || trustedContinuationReads.has(tool)) &&
+      continuationReadScope(continuationOwnerText, tool);
+    const continuationControls = new Set([loadSkill, searchTools].filter(Boolean));
+    const goalLocal = new Set((session?.tools ?? []).filter(tool => ["goal_notes_read", "goal_notes_append"].includes(tool.name)));
+    const permittedForContinuation = tool => !resumedContinuation || (continuedRead(tool) ||
+      continuationControls.has(tool) || goalLocal.has(tool) || tool === finish);
+    const continuationArgumentsSafe = (tool, args) => {
+      if (!resumedContinuation || (!trustedContinuationReads.has(tool) && !goalLocal.has(tool) && tool !== finish)) return true;
+      const encoded = JSON.stringify(args);
+      return durableTextIsSafe(encoded) && withoutSavedValues(encoded) === encoded;
+    };
+    const continuation = runRequest ? undefined : createBackgroundContinuation({
+      ownerText: text, sourceRow: hooks?.sourceRow, start: session?.continueInBackground,
+      now: continuationNow, scrub: withoutSavedValues,
+    });
+    const continueWhen = condition => {
+      if (!continuation || !condition || steered.length || credentialChanged || hooks?.signal?.aborted ||
+          hooks?.canContinue?.() === false) return undefined;
+      return continuation.start();
+    };
+    const observeContinuationDispatch = tool => {
+      if (continuation && !continuationControls.has(tool)) {
+        continuation.observeDispatch(continuedRead(tool) ? tool : undefined);
+      }
+    };
+    const earlyContinuation = continueWhen(continuation?.due());
+    if (earlyContinuation) return earlyContinuation;
     let standingMessage = session ? await session.message({ compacted: !transcriptCheckpoint }) : null;
+    if (resumedContinuation && standingMessage) {
+      standingMessage += "\n\nFor this automatic continuation, save any public read job ID in the goal notes, set resumeAfterMinutes in goal_progress, and check it with the corresponding allowed status tool on the next step.";
+    }
     const turnContext = () => buildContextMessages(session
       ? { systemText: session.system, packetsText: session.packetsText(transcriptCheckpoint) }
       : { systemText: plainSystemText, packetsText: renderPackets({
@@ -723,19 +912,21 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     let settled;
     const made = new Set();
     for (let round = 0; round < rounds; round++) {
-      signal.throwIfAborted();
       trimExchange(exchange);
       const arrived = round ? hooks?.steer?.() ?? [] : [];
       if (arrived.length) {
         steered.push(...arrived.map(item => String(item)));
         exchange.push({ role: "user", content: `Alex texted while you were working:\n${arrived.map(item => `“${item}”`).join("\n")}\nDeal with this first. It may add to, change or cancel what you are doing.` });
       }
+      const handedOff = continueWhen(continuation?.due() || (signal.aborted && continuation?.hasProgress()));
+      if (handedOff) return handedOff;
+      signal.throwIfAborted();
       if (!runRequest && round === 15 && tools.has("goal_start")) {
         exchange.push({ role: "user", content: "Runtime note, not from Alex: you have used 15 steps on this text and he is waiting. If more than a few steps remain, call goal_start now so the work carries on in the background. Otherwise finish and answer." });
       }
       const finalRound = round === rounds - 1;
       const offered = finalRound ? (runRequest ? [] : terminalTools()) : [...tools.values()].filter(tool =>
-        effectAllowed(tool.name) && (tool.name !== "stage_static_site" ||
+        permittedForContinuation(tool) && effectAllowed(tool.name) && (tool.name !== "stage_static_site" ||
           (activeSkills.has("cloud-site") && (cloudDraftRequest.test(text) || explicit.includes("cloud-site") ||
             /\b(?:make|create|build|draft|stage|prepare|publish)\b/i.test(text)))));
       if (runRequest) offered.push(finish);
@@ -747,11 +938,21 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         : [...turnContext(), ...previous,
           ...(exchange.length ? [request, ...exchange, packet] : [packet, request])];
       if (runRequest && finalRound) messages.push({ role: "user", content: `Finish now with ${finish.name}.` });
-      const reply = await think(messages, offered.map(modelTool), { signal }).catch(error => {
-        if (settled) return null;
+      let reply;
+      try {
+        reply = await think(messages, offered.map(modelTool), { signal });
+      } catch (error) {
+        if (settled) return settled;
+        const timedOut = signal.aborted || error?.name === "TimeoutError" || error?.name === "AbortError";
+        const continued = continueWhen(timedOut && continuation?.hasProgress());
+        if (continued) return continued;
         throw error;
-      });
-      if (!reply && settled) return settled;
+      }
+      if (signal.aborted) {
+        const continued = continueWhen(continuation?.hasProgress());
+        if (continued) return continued;
+        signal.throwIfAborted();
+      }
       if (!exchange.length && reply?.usage?.prompt_tokens) hooks?.onUsage?.(reply.usage.prompt_tokens);
       const calls = reply?.tool_calls ?? [];
       if (!Array.isArray(calls) || calls.length > 12) throw failure("Invalid assistant tool response.", "reply");
@@ -786,13 +987,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       const lookups = new Map();
       const readValidation = new Map();
       const typedReads = new Map();
-      const beginLookup = (call, tool, args) =>
-        lookups.set(call, Promise.resolve().then(() => tool.run(args)).then(value => ({ value }), error => ({ error })));
+      const beginLookup = (call, tool, args) => {
+        observeContinuationDispatch(tool);
+        const read = Promise.resolve().then(() => {
+          signal.throwIfAborted();
+          return tool.run(args);
+        }).then(value => ({ value }), error => ({ error }));
+        lookups.set(call, read);
+      };
       for (const call of toolCalls.slice(0, atOnce)) {
         const tool = offered.find(item => item.name === call.function.name);
-        if (!tool || tool.write || (tool.schema && (tool.readOnly !== true || effect(tool.name)))) continue;
+        if (!tool || !permittedForContinuation(tool) || tool.write || (tool.schema && (tool.readOnly !== true || effect(tool.name)))) continue;
         let args;
         try { args = JSON.parse(call.function.arguments); } catch { continue; }
+        if (!continuationArgumentsSafe(tool, args)) continue;
         if (tool.schema) {
           if (!args || Array.isArray(args) || typeof args !== "object") continue;
           const parsed = tool.schema.safeParse(args);
@@ -805,7 +1013,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         beginLookup(call, tool, args);
       }
       for (const [position, call] of toolCalls.entries()) {
-        signal.throwIfAborted();
+        if (signal.aborted) {
+          const continued = continueWhen(continuation?.hasProgress());
+          if (continued) return continued;
+          signal.throwIfAborted();
+        }
         let result;
         let upstreamOnly = false;
         try {
@@ -813,8 +1025,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           const name = call.function.name;
           const args = JSON.parse(given[position]);
           const tool = offered.find(tool => tool.name === name);
-          if (!tool || !args || Array.isArray(args) || typeof args !== "object" ||
-              (effect(name) && !effectAllowed(name))) throw new Error("Tool unavailable.");
+          if (!tool || !permittedForContinuation(tool) || !args || Array.isArray(args) || typeof args !== "object" ||
+              !continuationArgumentsSafe(tool, args) || (effect(name) && !effectAllowed(name))) throw new Error("Tool unavailable.");
           const validation = tool.schema ? null : readValidation.get(call) ?? validateDiscoveredArguments(tool.inputSchema, args);
           if (validation === "invalid") {
             exchange.push({ role: "tool", tool_call_id: call.id,
@@ -822,6 +1034,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             continue;
           }
           const parsed = tool.schema ? tool.schema.parse(args) : args;
+          if (!lookups.has(call) && !typedReads.has(call)) observeContinuationDispatch(tool);
           if (name === "stage_static_site" && !verifiedPages.has(new URL(parsed.sourceProperty.url).href)) {
             throw new Error("Read the exact source property with extract_url before staging.");
           }
@@ -832,10 +1045,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
           else if (name === finish.name) {
-            if (parsed.disposition === "deferred" && runRequest?.category !== "watch") {
+            if (resumedContinuation && parsed.waitFor) {
+              result = { error: "Automatic continuations cannot schedule a tool lookup. Save the public job ID, set resumeAfterMinutes, and check it with the corresponding allowed status tool on the next step." };
+            } else if (parsed.disposition === "deferred" && runRequest?.category !== "watch") {
               throw new Error("Only watches can defer.");
-            }
-            if (runRequest?.category === "briefing" && finish === report) {
+            } else if (runRequest?.category === "briefing" && finish === report) {
               if (parsed.disposition !== "notice" || supported.size > 0) return parsed;
               result = { error: "Nothing was read in this run. Read the sources the briefing covers first, then report." };
             } else if (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id) || meetingEvidence.has(id))) return parsed;
@@ -904,6 +1118,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 recordActivity(state, now(), result.did.slice(0, 160));
               }
             }
+            if (continuedRead(tool)) continuation?.observeResult(tool, result);
             if (name === reactTool.name && parsed.only && result.sent) return { tapback: parsed.reaction };
             if (typeof result?.final === "string") return result.final;
             if (todoEffect(name) && !result.error) {
@@ -947,6 +1162,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       }
     }
     if (runRequest) return { disposition: "unavailable" };
+    const continued = continueWhen(continuation?.hasProgress());
+    if (continued) return continued;
     const carryOn = tools.get("goal_start");
     const wrap = await think([...turnContext(),
       ...previous, session ? { role: "user", content: standingMessage } : request, ...exchange,

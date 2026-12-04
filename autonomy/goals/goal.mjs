@@ -13,6 +13,19 @@ export const goalKind = Object.freeze({ goal: "goal", loop: "loop" });
 export const goalBudgets = Object.freeze([24, 48, 64, 88, 112, 136]);
 export const wrapUpKind = Object.freeze({ sendWhatExists: "send_what_exists", askHim: "ask_him" });
 
+export const goalHandoffReadTools = Object.freeze([
+  "todo_list", "search_serp", "search_serp_status", "extract_url", "extract_url_status", "artifact_read", "report_artifact_read",
+]);
+export const goalHandoffTodoLimit = 10;
+export const goalHandoffSchema = z.strictObject({
+  sourceRow: z.int().positive(),
+  completedReads: z.array(z.enum(goalHandoffReadTools)).max(5).optional(),
+  checkpoint: z.strictObject({
+    todos: z.array(z.strictObject({ id: z.uuid(), title: z.string().trim().min(1).max(150) })).max(goalHandoffTodoLimit),
+    partial: z.boolean(),
+  }).optional(),
+});
+
 export const goalAttachmentSchema = z.strictObject({
   title: z.string().min(1).max(100),
   format: z.enum(["pdf", "docx"]),
@@ -44,6 +57,7 @@ export const goalSchema = z.strictObject({
   trail: z.array(stepFailureSchema).max(12).optional(),
   recoveries: z.number().int().nonnegative().optional(),
   wrapUp: z.enum(Object.values(wrapUpKind)).optional(),
+  handoff: goalHandoffSchema.optional(),
 });
 
 export const goalReady = goal => goal.status === goalStatus.ready

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
+### Added
+
+- Ask for long research in the background. The assistant can save it as a goal before confirming it will continue.
+- Find current and retained finished goals by title, topic, or ID. Goal results show execution and delivery separately.
+- Search saved facts, chats, and local work with `recall_search`. Name the connected sources to include calendar meetings, CRM contacts or organizations, Gmail, or Slack where search is supported. Each source reports its coverage.
+
+### Changed
+
+- Explicit decisions, corrections, and commitments can become searchable soon after their messages are saved. When background learning is on, the assistant reviews other recent chats after ten idle minutes or five pending exchanges.
+- Automatically continued research uses a read-only tool set plus its own work file. Use a separate request for sends, publications, or other changes.
+- Back up the assistant data before updating if you may need to roll back. Older builds may reject goals saved with the new continuation fields.
+
+### Fixed
+
+- Preserve long reply and goal content through Markdown attachment delivery when it exceeds the document formatting limit.
+- Report an unreadable chat archive as unavailable in recall so it stays distinct from a successful empty search.
+
 ## [0.18.0] - 2026-12-04
 
 ### Added

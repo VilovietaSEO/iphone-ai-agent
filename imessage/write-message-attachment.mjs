@@ -192,13 +192,17 @@ export async function writeMessageAttachment(directory, attachment, { rendererEx
     await chmod(path, 0o700);
     return path;
   }
-  if (format !== "docx" && format !== "pdf" && format !== "html") {
+  if (format !== "docx" && format !== "pdf" && format !== "html" && format !== "markdown") {
     throw new Error("Unsupported document format.");
   }
   const { title } = attachment;
   const stem = title.normalize("NFKC").replace(/[^\p{L}\p{N} ._-]/gu, " ").replace(/\s+/g, " ")
     .trim().replace(/^\.+|\.+$/g, "").slice(0, 65).trim() || "iPhone AI Agent";
-  const path = join(directory, `${stem}.${format}`);
+  const path = join(directory, `${stem}.${format === "markdown" ? "md" : format}`);
+  if (format === "markdown") {
+    await writeFile(path, attachment.markdown, { mode: 0o600 });
+    return path;
+  }
   if (format === "html") {
     await writeFile(path, chartHtml(chartSchema.parse(attachment.chart)), { mode: 0o600 });
     return path;
