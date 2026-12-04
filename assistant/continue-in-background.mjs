@@ -15,13 +15,30 @@ const startsProviderRead = new Set(["search_serp", "extract_url"]);
 const pendingProviderStates = new Set(["pending", "queued", "running", "processing", "in_progress"]);
 const unsuccessfulProviderStates = new Set(["failed", "error", "cancelled", "expired", "unavailable"]);
 
-function hasProviderReadResult(name, result) {
+const nonBlank = value => typeof value === "string" && value.trim().length > 0;
+const extractionArtifactMime = /^(?:text\/[\w.+-]+|application\/(?:[\w.-]+\+)?json)(?:\s*;|$)/i;
+
+function hasExtractionContent(result) {
+  if (!result || typeof result !== "object" || Array.isArray(result) || result.error || result.ok === false ||
+      result.success === false || result.isError === true || result.delivery?.sourceIsError) return false;
+  const status = typeof result.status === "string" ? result.status.toLowerCase() : undefined;
+  if (unsuccessfulProviderStates.has(status) || pendingProviderStates.has(status)) return false;
+  if (nonBlank(result.text) || nonBlank(result.markdown)) return true;
+  const artifact = result.artifact;
+  if (nonBlank(artifact?.artifactId) && typeof artifact.mimeType === "string" &&
+      extractionArtifactMime.test(artifact.mimeType) && Number.isSafeInteger(artifact.sizeBytes) && artifact.sizeBytes > 0 &&
+      Number.isSafeInteger(artifact.bytes) && artifact.bytes > 0) return true;
+  const pageUrl = nonBlank(result.url) ? URL.parse(result.url) : null;
+  return pageUrl && (pageUrl.protocol === "https:" || pageUrl.protocol === "http:") && Array.isArray(result.headings) &&
+    (nonBlank(result.title) || result.headings.some(heading => Number.isInteger(heading?.level) && nonBlank(heading.text)));
+}
+
+function hasProviderReadResult(name, result, status) {
   if (name === "search_serp" || name === "search_serp_status") {
     return Array.isArray(result.organicResults) || Array.isArray(result.results);
   }
-  return typeof result.text === "string" || typeof result.markdown === "string" ||
-    (name === "extract_url_status" && result.status === "done" && result.result &&
-      typeof result.result === "object" && !Array.isArray(result.result) && result.result.delivery?.sourceIsError !== true);
+  if (name === "extract_url_status") return status === "done" && hasExtractionContent(result.result);
+  return nonBlank(result.text) || nonBlank(result.markdown);
 }
 
 export function isContinuationRead(tool) {
@@ -58,7 +75,7 @@ export function createBackgroundContinuation({ ownerText, sourceRow, start, now 
 
   function observeResult(tool, result) {
     if (!eligible || unsafeDispatch || !continuationReadScope(prompt, tool) || !result || result.error ||
-      result.ok === false || result.success === false || result.delivery?.sourceIsError) return;
+      result.ok === false || result.success === false || result.isError === true || result.delivery?.sourceIsError) return;
     if (startsProviderRead.has(tool.name)) pendingStarts--;
     const status = typeof result.status === "string" ? result.status.toLowerCase() : undefined;
     const jobId = typeof result.jobId === "string" && result.jobId ? result.jobId : undefined;
@@ -83,7 +100,7 @@ export function createBackgroundContinuation({ ownerText, sourceRow, start, now 
       }
       if (!todos.length && result.items.length) return;
       checkpoint = { todos, partial: todos.length !== result.items.length };
-    } else if (!hasProviderReadResult(tool.name, result)) return;
+    } else if (!hasProviderReadResult(tool.name, result, status)) return;
     if (completedReads.size < 5) completedReads.add(tool.name);
   }
 

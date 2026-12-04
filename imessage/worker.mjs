@@ -423,12 +423,14 @@ ${link}`);
       })());
     }, acknowledgeAfterMs);
     const onProgress = names => { steps.push(...names); };
-    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], text, steps, talk: recentTalk(workerState.history) };
+    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
+      text, steps, talk: recentTalk(workerState.history) };
+    turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
     const originalGoals = workerState.autonomy?.goals ?? [];
     const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
     let continuation;
     const canContinue = () => !closing && !deadline.signal.aborted && !turn.controller.signal.aborted &&
-      turn.inbox.length === 0 && turn.taken.length === 0;
+      turn.inbox.length === 0 && turn.taken.length === 0 && turn.pendingSteering.size === 0;
     const discardStagedContinuation = () => {
       const proposedGoals = proposedWorkerState.autonomy?.goals;
       if (!proposedGoals) return;
@@ -632,7 +634,13 @@ ${link}`);
       return;
     }
     const item = { rowid, text };
-    const decision = allowSteering && running ? steerArrival(running, item) : null;
+    const activeTurn = allowSteering ? running : undefined;
+    let decision;
+    if (activeTurn) {
+      // A newer row can still stop or amend a staged goal while its judge is running.
+      if (!activeTurn.controller.signal.aborted) activeTurn.pendingSteering.add(item);
+      decision = steerArrival(activeTurn, item).finally(() => activeTurn.pendingSteering.delete(item));
+    }
 
     // Reserve the fallback's position in arrival order while decisions may finish
     // in a different order. Classification and cancellation run outside this queue.

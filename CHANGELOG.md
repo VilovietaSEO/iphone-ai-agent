@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- Hold the background handoff when a newer message is still being interpreted. A failed page extraction cannot count as completed research.
 - Preserve long reply and goal content through Markdown attachment delivery when it exceeds the document formatting limit.
 - Report an unreadable chat archive as unavailable in recall so it stays distinct from a successful empty search.
 

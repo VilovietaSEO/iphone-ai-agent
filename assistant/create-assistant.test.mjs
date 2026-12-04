@@ -1560,6 +1560,63 @@ test("foreground handoff uses the elapsed deadline but does not resume after unc
   });
 });
 
+test("foreground handoff waits for completed extraction evidence before a model timeout", async t => {
+  const url = "https://example.com/solar-installers";
+  const structuredPage = { url, title: "Solar installers", headings: [{ level: 1, text: "Solar installers" }],
+    schemaBlockCount: 0, entityName: null, entityTypes: [], missingSchemaFields: [] };
+  const artifact = { artifactId: "fixture-extraction-report", mimeType: "application/json", sizeBytes: 72, bytes: 72 };
+  const cases = [
+    ["empty result", {}, false],
+    ["explicitly failed result", { ok: false, error: "The page was unavailable." }, false],
+    ["failed result with content", { ...structuredPage, success: false }, false],
+    ["failed source delivery with content", { ...structuredPage, delivery: { sourceIsError: true } }, false],
+    ["receipt only", { delivery: { effective: "artifact", retained: true } }, false],
+    ["blank page and artifact", { url, title: " ", headings: [], artifact: { ...artifact, artifactId: " " } }, false],
+    ["malformed structured page", { ...structuredPage, url: "not-a-url" }, false],
+    ["empty saved artifact", { artifact: { ...artifact, sizeBytes: 0, bytes: 0 } }, false],
+    ["negative saved artifact size", { artifact: { ...artifact, sizeBytes: -1 } }, false],
+    ["saved artifact with a size string", { artifact: { ...artifact, bytes: "72" } }, false],
+    ["saved artifact missing its size", { artifact: { artifactId: artifact.artifactId, mimeType: artifact.mimeType } }, false],
+    ["structured page", structuredPage, true],
+    ["inline page text", { markdown: "# Solar installers\nFixture page content." }, true],
+    ["saved JSON artifact", { artifact }, true],
+    ["saved text artifact", { artifact: { ...artifact, mimeType: "text/markdown; charset=utf-8" } }, true],
+  ];
+  for (const [label, result, shouldContinue] of cases) await t.test(label, async () => {
+    const reads = ["extract_url", "extract_url_status"].map(name => ({
+      name, kind: "read", description: "Read a public fixture page.", inputSchema: { type: "object" },
+    }));
+    const calls = [];
+    let round = 0;
+    const home = await continuationFixture({
+      mcp: { reads, async call(name) {
+        calls.push(name);
+        if (name === "extract_url") return { jobId: "extract-fixture-1", status: "running", statusTool: "extract_url_status", replayed: false };
+        return { jobId: "extract-fixture-1", status: "done", statusTool: "extract_url_status", replayed: false, result, error: null };
+      } },
+      complete: async (_messages, tools) => {
+        if (!tools.length) return { content: null }; // Use the worker's deterministic failure text.
+        if (++round === 1) return call("extract_url", { url });
+        if (round === 2) return call("extract_url_status", { jobId: "extract-fixture-1" });
+        throw new DOMException("Fixture model timed out", "TimeoutError");
+      },
+    });
+    const sent = [];
+    const worker = createWorker({ assistant: home.assistant, store: home.store, now: home.now, send: async text => sent.push(text) });
+    await worker.receive(6, "Research 20 solar installers and compile a report.");
+    assert.deepEqual(calls, ["extract_url", "extract_url_status"]);
+    const { state } = await home.store.load();
+    if (shouldContinue) {
+      assert.equal(state.autonomy.goals.length, 1);
+      assert.deepEqual(state.autonomy.goals[0].handoff.completedReads, ["extract_url_status"]);
+      assert.match(sent[0], /saved this as a background goal/);
+    } else {
+      assert.deepEqual(state.autonomy?.goals ?? [], []);
+      assert.match(sent[0], /ran out of time/);
+    }
+  });
+});
+
 test("foreground handoff respects staged Stop, shutdown and queued owner amendments", { timeout: 4000 }, async t => {
   for (const interrupt of ["stop", "shutdown", "amendment"]) await t.test(interrupt, async t => {
     const { assistant, store, now } = await continuationFixture();
@@ -1587,6 +1644,49 @@ test("foreground handoff respects staged Stop, shutdown and queued owner amendme
       assert.equal(sent.length, 2);
     }
   });
+});
+
+test("foreground handoff cannot save while a newer owner Stop still awaits classification", { timeout: 4000 }, async t => {
+  const { assistant, store, now } = await continuationFixture();
+  const cleanupReached = Promise.withResolvers();
+  const releaseCleanup = Promise.withResolvers();
+  const judging = Promise.withResolvers();
+  const releaseJudge = Promise.withResolvers();
+  t.after(() => {
+    releaseCleanup.resolve();
+    releaseJudge.resolve("stop");
+  });
+  const sent = [];
+  const worker = createWorker({
+    assistant, store, now, send: async text => sent.push(text),
+    judge: async kind => {
+      assert.equal(kind, "midturn");
+      judging.resolve();
+      return releaseJudge.promise;
+    },
+    presence: { noticeOwnerText: async () => true, stopTyping() { cleanupReached.resolve(); return releaseCleanup.promise; } },
+  });
+  const original = worker.arrive(6, longResearch);
+  await cleanupReached.promise;
+  const stop = worker.arrive(7, "Stop now.");
+  await judging.promise;
+  releaseCleanup.resolve();
+  await original;
+
+  const afterOriginal = (await store.load()).state;
+  const afterOriginalSent = [...sent];
+  releaseJudge.resolve("stop");
+  await stop;
+  const final = (await store.load()).state;
+
+  assert.equal(afterOriginal.cursor, 6);
+  assert.deepEqual(afterOriginal.autonomy?.goals ?? [], []);
+  assert.equal(afterOriginalSent.length, 1);
+  assert.doesNotMatch(sent.join("\n"), /saved this as a background goal/);
+  assert.equal(final.cursor, 7);
+  assert.deepEqual(final.autonomy?.goals ?? [], []);
+  assert.deepEqual(store.attempts.map(state => state.cursor), [6, 6, 7, 7]);
+  assert.equal(final.history.at(-1).user, "Stop now.");
 });
 
 test("foreground handoff requires an authoritative saved goal and avoids acknowledgment on rejected saves", async t => {
