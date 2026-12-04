@@ -31,7 +31,7 @@ The names in the last column are there so you can find the details further down.
 
 ## Skills
 
-A skill is a written way of doing one kind of job, and the assistant has 39 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
+A skill is a written way of doing one kind of job, and the assistant has 41 built in. It picks one itself when your text fits what the skill is for, or you can ask for one by name with a slash, such as `/ad-research`.
 
 Each line below is the first sentence of what the assistant itself reads about the skill, so “you” in this section means the assistant and “the owner” means you.
 
@@ -55,6 +55,8 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `market-research` | Run the larger study a consultant would do on a market, a niche or a client's competitive position: who competes and how they position themselves, what they offer and charge, what buyers say about them, what people search for and ask, what ads are running, what is changing, and where the openings are. |
 | `packet-agents` | Keeps the AGENTS context packet: working conventions, lessons about how to do the work, and the go-aheads you learned. |
 | `packet-heartbeat` | Keeps the HEARTBEAT context packet: the checklist read at each sweep. |
+| `packet-memory` | Keeps the MEMORY context packet: durable facts, preferences, commitments and decisions about the owner's world. |
+| `packet-picture` | Keeps the CURRENT PICTURE context packet: who is who, this week, open loops and active work, rebuilt as a whole. |
 | `packet-preferences` | Keeps the PROACTIVE PREFERENCES context packet: what the owner wants to hear about unprompted, what never, when and how, and what the owner's responses show. |
 | `packet-soul` | Keeps the SOUL context packet: the owner's standing rules for voice and character, and the owner's two lists, Go ahead without asking and Always ask first. |
 | `packet-tools` | Keeps the TOOL PREFERENCES context packet: how the owner wants tools, accounts and programs used, which route or program for which job, what to avoid, and what each connected tool can and cannot do on this setup. |
