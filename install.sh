@@ -58,11 +58,20 @@ chmod 700 "$config_dir"
 if [ -f "$env_file" ]; then
   say "Keeping the settings already in $env_file."
 else
-  say "I will ask up to eight things, and you can skip the optional ones. Keys are not shown as you paste them."
+  say "I will ask up to nine things, and you can skip the optional ones. Keys are not shown as you paste them."
   owner_number=$(ask "Your mobile number, in international format (such as +15555550100):")
   owner_name=$(ask "Your first name:")
   owner_about=$(ask "In a sentence or two, who you are and what you do (optional):")
-  openrouter_key=$(ask_secret "Your OpenRouter key:")
+  model_provider=$(ask "Model provider (openrouter, venice or xfield, press return for openrouter):")
+  openrouter_key=""
+  venice_key=""
+  xfield_key=""
+  case "${model_provider:-openrouter}" in
+    openrouter) openrouter_key=$(ask_secret "Your OpenRouter key:") ;;
+    venice) venice_key=$(ask_secret "Your Venice key:") ;;
+    xfield) xfield_key=$(ask_secret "Your xfield key:") ;;
+    *) fail "Choose openrouter, venice or xfield." ;;
+  esac
   scraper_key=$(ask_secret "Your MCP Scraper key (recommended: it adds mail, calendar, CRM, memory search and web research; press return to skip):")
   fal_key=$(ask_secret "A FAL key for generating images (optional, press return to skip):")
   agents_answer=$(ask "Let the assistant run Codex or Claude Code for you, on this Mac or one you connect (y/N):")
@@ -76,7 +85,8 @@ else
   [ -n "$zone" ] || zone="America/Denver"
   cp "$here/.env.example" "$env_file"
   chmod 600 "$env_file"
-  EA_OWNER_NUMBER="$owner_number" EA_OWNER_NAME="$owner_name" EA_OWNER_ABOUT="$owner_about" OPENROUTER_API_KEY="$openrouter_key" \
+  EA_OWNER_NUMBER="$owner_number" EA_OWNER_NAME="$owner_name" EA_OWNER_ABOUT="$owner_about" EA_PROVIDER="$model_provider" \
+  OPENROUTER_API_KEY="$openrouter_key" VENICE_API_KEY="$venice_key" XFIELD_API_KEY="$xfield_key" \
   MCP_SCRAPER_API_KEY="$scraper_key" FAL_KEY="$fal_key" EA_AGENTS="$agents_on" EA_STATE_VAULT="$state_vault" EA_TIME_ZONE="$zone" IMSG_BIN="$imsg_bin" \
     node "$here/tools/write-settings.mjs" "$env_file"
   say "Saved to $env_file, readable only by you. Edit that file to change a setting later."
@@ -85,7 +95,7 @@ fi
 run() { (cd "$here" && node --env-file="$env_file" main.mjs "$@"); }
 
 step "Checking the model key"
-run check-model || fail "The OpenRouter key did not work. Fix OPENROUTER_API_KEY in $env_file and run this again."
+run check-model || fail "The selected model or key did not pass the check. Check the provider settings in $env_file and run this again."
 
 step "Setting up the assistant's saved state"
 run provision || fail "The saved state could not be created. Run this again, or check the key and vault name if you gave them."
