@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The code is organized into domain folders. The root holds the entry point and its end-to-end tests.
+
 ## [0.15.0] - 2026-12-04
 
 ### Added

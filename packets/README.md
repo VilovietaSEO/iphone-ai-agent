@@ -18,6 +18,15 @@ Packets change in two ways: when the owner asks, and when the assistant reviews 
 
 | Term | Meaning |
 | --- | --- |
+| [`apply-packet-edit.mjs`](apply-packet-edit.mjs) | Applies an add, replace or remove to a packet. |
+| [`check-packet-usable.mjs`](check-packet-usable.mjs) | Checks packet size, credentials and editor authority. |
+| [`create-packet-store.mjs`](create-packet-store.mjs) | Reads and writes packets and their snapshots through the memory port. |
+| [`extra-context.mjs`](extra-context.mjs) | Builds the working context that accompanies the plain prompt. |
+| [`lint-packet-line.mjs`](lint-packet-line.mjs) | Checks the length and contents of a proposed packet line. |
+| [`normalize-packet-line.mjs`](normalize-packet-line.mjs) | Normalizes whitespace when checking packet lines. |
+| [`parse-snapshot.mjs`](parse-snapshot.mjs) | Checks that a saved packet snapshot is usable. |
+| [`plain-prompt.mjs`](plain-prompt.mjs) | Builds the plain conversation prompts. |
+| [`read-section-lines.mjs`](read-section-lines.mjs) | Reads the list items in a named packet section. |
 | Context packet | One of the eight named texts. In code, a packet. |
 | System text | The constant instructions at the start of every request. |
 | Packets message | The rendered packets, skills, playbooks and compaction summary, sent after the system text. |
@@ -46,4 +55,4 @@ Packets change in two ways: when the owner asks, and when the assistant reviews 
 node --test packets/packets.test.mjs
 ```
 
-The decision behind this design is [013](../docs/decisions/013-the-system-text-never-changes.md).
+The folder layout is covered by decision [016](../docs/decisions/016-the-repository-root-holds-only-the-composition-root.md). The context design is covered by decision [013](../docs/decisions/013-the-system-text-never-changes.md).

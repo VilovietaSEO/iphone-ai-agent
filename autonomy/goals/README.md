@@ -71,7 +71,7 @@ A goal recovers at most three times. With no answer from the decision model it s
 ## Tests
 
 ```sh
-node --test autonomy.test.mjs
+node --test autonomy/create-autonomy.test.mjs
 ```
 
 The decisions behind this design are recorded in [004](../../docs/decisions/004-long-work-is-sized-checks-in-and-is-judged-against-done.md) and [005](../../docs/decisions/005-stuck-work-is-decided-from-a-record-of-what-failed.md).

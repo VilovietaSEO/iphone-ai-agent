@@ -18,14 +18,14 @@ A held change gets one second look. The assistant states its case, and a quote o
 
 His standing rules live in SOUL and change only on his own words. Learned go-aheads live in AGENTS and are kept by the assistant.
 
-The logic is in [`go-ahead.mjs`](../../go-ahead.mjs). No tool is named there or in the code that calls it, and no kind of run is refused by rule.
+The logic is in [`create-go-ahead.mjs`](../../permission/create-go-ahead.mjs). No tool is named there or in the code that calls it, and no kind of run is refused by rule.
 
 ## Consequences
 
-The assistant asks far less, and a scheduled task can do the work it was set up for. A wrong call by the decision model now lets a change through where the old rule would have refused it, so the wording of the judgment in [`jev.mjs`](../../jev.mjs) carries the safety that the hard rule used to carry. When the decision model does not answer, the change is held.
+The assistant asks far less, and a scheduled task can do the work it was set up for. A wrong call by the decision model now lets a change through where the old rule would have refused it, so the wording of the judgment in [`create-judge.mjs`](../../permission/create-judge.mjs) carries the safety that the hard rule used to carry. When the decision model does not answer, the change is held.
 
 Runs nobody is watching can spend credits and change records when the judgment finds the run calls for it.
 
 One hard rule stays: a run nobody is watching can send mail or messages to other people only through the drafts and replies that run is set up for. That is the path by which hostile mail could have the assistant send the owner's data out, and it is not left to judgment.
 
-Behaviour is tuned by changing the judgment's wording, the context it is given, or the rules, not by adding an exception for one tool. The tests are in [`autonomy.test.mjs`](../../autonomy.test.mjs).
+Behaviour is tuned by changing the judgment's wording, the context it is given, or the rules, not by adding an exception for one tool. The tests are in [`create-autonomy.test.mjs`](../../autonomy/create-autonomy.test.mjs).
