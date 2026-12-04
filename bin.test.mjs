@@ -39,4 +39,6 @@ test("the packed files include no test file", () => {
   assert.deepEqual(files.filter(path => path.endsWith(".test.mjs")), []);
   assert.ok(files.includes("memory/choose-memory-backend.mjs"));
   assert.ok(files.includes("packets/render-packets.mjs"));
+  assert.ok(files.includes("providers/create-completion-client.mjs"));
+  assert.ok(files.includes("permission/create-choice-judge.mjs"));
 });

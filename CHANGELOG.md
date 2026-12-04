@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
+
+### Added
+
+- The assistant can use Venice with `EA_PROVIDER=venice`. Model names can include a provider prefix, including for individual skills. The xfield catalog is available, with live completions awaiting verification on a funded account.
+
+### Changed
+
+- The assistant can make its permission judgment through the selected provider. OpenRouter keeps its dedicated decisions endpoint.
+- Conversation compaction adjusts to smaller model context windows when the provider reports their size.
+- The spending report uses the selected provider's account data where supported and includes the assistant's local usage totals.
+
 ## [0.14.1] - 2026-12-04
 
 ### Fixed
@@ -35,7 +47,7 @@
 
 ### Added
 
-- The project is published on npm as `iphone-ai-agent`. `npm install -g iphone-ai-agent` gives you an `iphone-ai-agent` command with `install`, `start` and `version`.
+- The project adds the `iphone-ai-agent` package and command with `install`, `start` and `version`. The GitHub release contains the source. npm registry publication is pending.
 
 ## [0.12.0] - 2026-12-03
 

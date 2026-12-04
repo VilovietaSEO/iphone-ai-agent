@@ -1,6 +1,6 @@
 {
   "name": "iphone-ai-agent",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Self-hosted AI agent and personal AI assistant for iPhone: text it over iMessage for inbox and calendar rundowns, reminders, and proactive updates. Runs on a spare Mac.",
   "keywords": [
     "imessage",
@@ -42,7 +42,9 @@
     "memory",
     "ongoing",
     "packets",
+    "permission",
     "preview",
+    "providers",
     "skills",
     "tools",
     "install.sh",
@@ -54,8 +56,10 @@
     "!memory/*.test.mjs",
     "!memory/run-memory-port-contract.mjs",
     "!packets/*.test.mjs",
+    "!permission/*.test.mjs",
     "!ongoing/*.test.mjs",
     "!preview/*.test.mjs",
+    "!providers/*.test.mjs",
     "!tools/*.test.mjs",
     "!tools/report-test-coverage.mjs"
   ],
