@@ -5,6 +5,7 @@ import { skillCatalog } from "../skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { keepSupportedItems } from "./keep-supported-items.mjs";
+import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
@@ -151,4 +152,62 @@ test("a tools item with an unknown section is dropped", () => {
 test("the code stamps note on every kept item", () => {
   assert.deepEqual(keep("memory", [item("Facts")]).items.map(kept => kept.note), ["memory"]);
   assert.equal("quote" in keep("memory", [item("Facts")]).items[0], false);
+});
+
+const idlePackets = packetNames.filter(name => contextPacketSpecs[name].review.idle);
+const reply = items => ({ tool_calls: [{ function: { name: "save_learned", arguments: JSON.stringify({ items }) } }] });
+const supported = (section, line = "He prefers Neon.") => ({ action: "add", section, line, quote: "Neon over a script" });
+const fakeSkill = async name => loaded(packetSkillName(name));
+const recorder = answer => {
+  const calls = [];
+  return { calls, complete: async (messages, tools, options) => { calls.push({ messages, tools, options }); return answer(messages, calls.length); } };
+};
+const learn = (complete, extra = {}) => learnPackets({ complete, exchanges, packetTexts: {}, loadSkillFor: fakeSkill, ...extra });
+
+test("learning makes one call per idle-reviewed packet and none without exchanges", async () => {
+  const { calls, complete } = recorder(() => reply([]));
+  await learn(complete);
+  assert.equal(calls.length, idlePackets.length);
+  assert.equal((await learn(complete, { exchanges: [] })).items.length, 0);
+  assert.equal(calls.length, idlePackets.length);
+});
+
+test("the learning system message is constant and the skill arrives as a tool result before the last message", async () => {
+  const { calls, complete } = recorder(() => reply([]));
+  await learn(complete);
+  assert.ok(calls.every(call => call.messages[0].content === learningInstructions));
+  for (const { messages } of calls) {
+    const toolAt = messages.findIndex(message => message.role === "tool");
+    assert.ok(toolAt > 0 && toolAt < messages.length - 1);
+    assert.equal(messages.filter(message => message.content?.includes?.("Guidance for packet-")).length, 1);
+    assert.equal(messages.at(-1).role, "user");
+  }
+  assert.equal(new Set(calls.map(call => call.messages[1].content)).size, idlePackets.length);
+});
+
+test("a failing call for one packet does not drop the others", async () => {
+  const logs = [];
+  const { complete } = recorder((messages, count) => {
+    if (count === 1) throw new Error("model unavailable");
+    return reply([supported(count === 2 ? "Prefer" : "Facts")]);
+  });
+  const result = await learn(complete, { log: line => logs.push(line) });
+  assert.equal(result.items.length, idlePackets.length - 1);
+  assert.ok(logs.some(line => line.includes("skipped")));
+});
+
+test("interests are requested only in the user call", async () => {
+  const { calls, complete } = recorder(() => reply([]));
+  await learn(complete, { interests: [{ id: "8a1f8d0e-62f1-4c8e-9d0e-0d8f3f1f9a11", title: "Neon", quote: "Neon", status: "noted" }] });
+  for (const { messages, tools } of calls) {
+    const isUser = JSON.parse(messages.at(-1).content).packet === "user";
+    assert.equal("interests" in JSON.parse(messages.at(-1).content), isUser);
+    assert.equal("interests" in tools[0].function.parameters.properties, isUser);
+  }
+});
+
+test("the combined items never exceed eight", async () => {
+  const many = Array.from({ length: 8 }, (_, at) => supported("Facts", `He prefers option number ${at}.`));
+  const { complete } = recorder(() => reply(many));
+  assert.equal((await learn(complete)).items.length, 8);
 });
