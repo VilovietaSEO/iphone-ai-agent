@@ -14,13 +14,14 @@ const fullPath = "Give a full path, starting with / or ~/.";
 const noFolder = "There is no folder at that path.";
 const notAllowed = "This Mac did not allow that to be opened. macOS may need to be told that Terminal may access that folder, in System Settings under Privacy & Security, Files and Folders.";
 const credentialName = /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|keychain-db)|id_(?:rsa|ed25519).*)$/i;
+export const isCredentialFilename = name => credentialName.test(name);
 export const browserFolders = ["Library/Application Support/Google/Chrome", "Library/Application Support/Safari", "Library/Application Support/Firefox", "Library/Application Support/Microsoft Edge",
   "Library/Application Support/Arc", "Library/Application Support/BraveSoftware/Brave-Browser", "Library/Safari", "Library/Containers/com.apple.Safari"];
 const documentKinds = { pdf: "a PDF document", doc: "a Word document", docx: "a Word document", xls: "an Excel workbook", xlsx: "an Excel workbook", ppt: "a PowerPoint presentation",
   pptx: "a PowerPoint presentation", pages: "a Pages document", numbers: "a Numbers spreadsheet", png: "an image", jpg: "an image", jpeg: "an image", gif: "an image", webp: "an image",
   heic: "an image", zip: "a ZIP archive", mp4: "a video", mov: "a video", mp3: "an audio file", wav: "an audio file" };
 
-export const credentialFolders = home => [".ssh", ".gnupg", ".aws", "Library/Keychains"].map(name => join(home, name));
+export const credentialFolders = home => [".ssh", ".gnupg", ".aws", ".config/aa-personal-assistant", "Library/Keychains"].map(name => join(home, name));
 export const within = (target, place) => {
   const [inner, outer] = [target, place].map(text => text.toLowerCase());
   return inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
@@ -53,11 +54,11 @@ const safely = run => async args => {
 };
 
 export function createFileTools({ home = homedir(), execute = promisify(execFile), protectedFolders = [] } = {}) {
-  const guarded = [...credentialFolders(home), join(home, ".config/aa-personal-assistant"), ...protectedFolders, ...browserFolders.map(name => join(home, name))];
+  const guarded = [...credentialFolders(home), ...protectedFolders, ...browserFolders.map(name => join(home, name))];
   const shown = file => (within(file, home) ? "~" + file.slice(home.length) : file);
   const closed = async () => {
     const places = await withRealPaths(guarded);
-    return file => places.some(place => within(file, place)) || credentialName.test(basename(file));
+    return file => places.some(place => within(file, place)) || isCredentialFilename(basename(file));
   };
   const place = z.string().min(1).max(1024);
 

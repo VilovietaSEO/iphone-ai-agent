@@ -21,6 +21,30 @@ const draft = {
 const missing = () => Object.assign(new Error("Missing repository"), { stderr: "gh: Not Found (HTTP 404)" });
 const draftTool = cloud => cloud.tools.find(tool => tool.name === "stage_static_site");
 
+test("a background goal gets GitHub and Vercel discovery without getting the publishing draft tool", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-cloud-discovery-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cloud = createCloud({ root, githubOwner: "Owner", vercelScope: "fixture-team",
+    command: async () => JSON.stringify({ projects: [
+      { id: "a", name: "Guide", domains: ["guide.example.com"], repository: "Owner/guide", productionBranch: "release" },
+      { id: "b", name: "Other", domains: ["other.example.com"] },
+    ] }) });
+  const search = cloud.tools.find(tool => tool.name === "vercel_search");
+  const found = await search.run(search.schema.parse({ url: "https://guide.example.com/article/" }));
+  assert.deepEqual(found.projects.map(({ repository, productionBranch }) => [repository, productionBranch]), [["Owner/guide", "release"]]);
+  const state = { history: [], tasks: [], zone: "America/Denver" };
+  const offered = new Set();
+  const assistant = createAssistant({ cloud, statePath: "fixture", mcp: { reads: [] },
+    complete: async (_messages, tools) => {
+      for (const tool of tools) offered.add(tool.function.name);
+      return { content: "Discovery finished." };
+    } });
+  await assistant.run(state, { title: "Find the guide", category: "goal", details: "Locate its repository.", nextAt: Date.now() });
+  assert.ok(offered.has("github_search"));
+  assert.ok(offered.has("vercel_search"));
+  assert.ok(!offered.has("stage_static_site"));
+});
+
 const staleBody = html => html.replace(draft.sections[0].body, "This is a stale body.");
 const readbackCases = [
   { name: "exact public HTML", body: html => html, reads: 1, verified: true },

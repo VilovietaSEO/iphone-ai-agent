@@ -4710,7 +4710,6 @@ test("an owner edit needs no packet skill", async () => {
 
 async function replicatedHome(t, { down = () => false } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "aa-replicated-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
   const mcp = fakeVault();
   const call = mcp.call;
   mcp.call = async (name, args) => {
@@ -4719,7 +4718,10 @@ async function replicatedHome(t, { down = () => false } = {}) {
   };
   const paths = listKnownMemoryPaths({ packetNames, statePath: "fixture/autonomy-state", ownerContextPath, taskListPath });
   const chosen = chooseMemoryBackend({ backend: "auto", mcp, vault: "Private", dataDir, paths });
-  t.after(() => chosen.replicated.stop());
+  t.after(async () => {
+    chosen.replicated.stop();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+  });
   await chosen.replicated.start();
   const home = lifecycleFixture({ mcp, memoryPort: chosen.memoryPort, dataDir, judge: trusting });
   await home.restart();

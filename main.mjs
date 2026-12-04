@@ -304,7 +304,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
-      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read }) : undefined;
+      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
+      repositoryGit: cloud?.repositoryGit }) : undefined;
     const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir] }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});

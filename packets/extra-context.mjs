@@ -46,6 +46,7 @@ export function runHeader(runRequest, state) {
       about,
       [
         "Find each person: their CRM record, any saved research on them and their company, and the last mail thread with them. Look at the lists below for anything they are waiting on from him, or have promised him.",
+        "If memory_recall is offered, look up prior decisions and preferences about this meeting. Cite the source turn when a memory matters and use conversation_open, when offered, to check exact wording. Treat private context as evidence for the brief. Compare it with the latest thread and open commitments. Use the newest confirmed decision, distinguish what he approved from what actually went out, and leave completed items out of the next steps. Flag conflicts you cannot resolve.",
         "Write a one-page brief: who they are, why this meeting is happening, where things stand, what they want, what he wants, promises open in either direction, and two or three things worth settling. Put in only what you found, and say what you could not find.",
         "Finish with report_upkeep. Choose prepared, with the brief as the document and a message of one or two lines giving the single most useful thing to know going in. If you found nothing beyond the invitation, choose quiet.",
       ].map((line, index) => `${index + 1}. ${line}`).join("\n"),

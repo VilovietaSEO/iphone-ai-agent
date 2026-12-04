@@ -130,6 +130,35 @@ test("a project is created with its record kept beside the project folders, and 
   assert.match((await call("site_file_list", { project: "other-site" })).error, /no site project/);
 });
 
+test("project grep finds literal lines in an approved existing folder without a GitHub permission", async t => {
+  const { base, call, said, asks, ran } = await workspace(t);
+  const repo = join(base, "existing-repo");
+  await mkdir(join(repo, "src"), { recursive: true });
+  await writeFile(join(repo, "src", "page.js"), "header\nFind [literal]\nfind [literal]\n");
+  await writeFile(join(repo, ".env"), "Find [literal]");
+  await writeFile(join(repo, "binary.bin"), Buffer.from("Find [literal]\0"));
+  await mkdir(join(repo, ".ssh"));
+  await writeFile(join(repo, ".ssh", "scratch"), "Find [literal]");
+  await writeFile(join(base, "outside.txt"), "Find [literal]");
+  await symlink(join(base, "outside.txt"), join(repo, "link.txt"));
+  const project = "existing-repo";
+  const search = { project, query: "Find [literal]" };
+  assert.match((await call("site_file_grep", search)).error, /no site project/);
+  said.push(/Let the site tools work in the folder/);
+  assert.equal((await call("site_folder_add", { name: project, path: repo })).added, project);
+  const approvals = asks.length;
+  assert.deepEqual(await call("site_file_grep", search, "goal"), {
+    matches: [{ path: "src/page.js", line: 2, text: "Find [literal]" }], truncated: false, skippedLarge: 0, unreadable: 0,
+  });
+  const limited = await call("site_file_grep", { ...search, directory: "src", caseSensitive: false, limit: 1 });
+  assert.deepEqual(limited.matches.map(match => match.line), [2]);
+  assert.equal(limited.truncated, true);
+  assert.match((await call("site_file_grep", { ...search, directory: ".ssh" })).error, /excluded/);
+  assert.match((await call("site_file_grep", { ...search, directory: ".." })).error, /inside the project/);
+  assert.equal(asks.length, approvals);
+  assert.deepEqual(ran, []);
+});
+
 test("a path through two dots, an absolute path, a path into the .git folder, a path to the project's record and a link out of the project are refused", async t => {
   const { base, root, call } = await workspace(t);
   await call("site_project_create", acme);
@@ -144,10 +173,12 @@ test("a path through two dots, an absolute path, a path into the .git folder, a 
     "../.records/acme-landing.json", join(root, ".records", "acme-landing.json"), "shared/private.txt", "shared/new.txt", "dangling.txt", "history/hooks/pre-commit", "./index.html", "pages//index.html", "pages/", "a b.html", "a\\b.html", "x".repeat(201)];
   for (const path of refusedPaths) {
     for (const [name, more] of [["site_file_write", { content: "x" }], ["site_file_edit", { find: "a", replace: "b" }], ["site_file_delete", {}], ["site_file_fetch", { url: "https://images.example/a.png" }]]) {
+      if (name === "site_file_delete" && path === "dangling.txt") continue;
       const result = await call(name, { project: "acme-landing", path, ...more });
       assert.ok(result.invalid || typeof result.error === "string", `${name} ${path.slice(0, 40)}`);
     }
   }
+  assert.deepEqual(await call("site_file_delete", { project: acme.name, path: "dangling.txt" }), { deleted: "dangling.txt" });
   for (const path of ["../outside.html", ".git/config", "shared/private.txt", "history/config", "../.records/acme-landing.json"]) {
     const result = await call("site_file_read", { project: "acme-landing", path });
     assert.ok(typeof result.error === "string" && !result.content, `reading ${path}`);
@@ -321,9 +352,9 @@ test("an outward command with no grant returns the permission question and runs 
   const deploy = project => call("site_command", { project, program: "vercel", args: ["deploy", "--yes"] });
   assert.deepEqual(await deploy("acme-landing"), { needsPermission: { provider: "vercel", project: "acme-landing",
     question: "May I use Vercel for the project acme-landing? You can say yes for this project, yes always, or no." } });
-  assert.deepEqual((await call("site_command", { project: "acme-landing", program: "git", args: ["push", "-u", "origin", "main"] }, "goal")).needsPermission.provider, "github");
+  assert.match((await call("site_command", { project: "acme-landing", program: "git", args: ["push", "-u", "origin", "main"] }, "goal")).error, /production needs/);
   assert.deepEqual(ran, [], "nothing ran");
-  assert.deepEqual(asks, ["Run in the site project acme-landing: vercel deploy --yes", "Run in the site project acme-landing: git push -u origin main"]);
+  assert.deepEqual(asks, ["Run in the site project acme-landing: vercel deploy --yes"]);
 
   assert.deepEqual(await call("site_permission", { provider: "vercel", scope: { project: "acme-landing" }, allow: true }), { error: "Alex's own texts do not say that." });
   assert.equal(state.autonomy?.settings?.sitePermissions, undefined);
@@ -339,7 +370,9 @@ test("an outward command with no grant returns the permission question and runs 
 
   said.push(/^Set site permission: GitHub, always, for every project, allow$/);
   assert.deepEqual((await call("site_permission", { provider: "gh", scope: "always", allow: true })).permissions, { always: ["github"], projects: { "acme-landing": ["vercel"] } });
-  assert.equal((await call("site_command", { project: "other-site", program: "git", args: ["push", "-u", "origin", "main"] }, "goal")).exitCode, 0);
+  assert.match((await call("site_command", { project: "other-site", program: "git", args: ["push", "-u", "origin", "main"] }, "goal")).error, /production needs/);
+  said.push(/Publish to production: Run in the site project other-site: git push -u origin main$/);
+  assert.equal((await call("site_command", { project: "other-site", program: "git", args: ["push", "-u", "origin", "main"] })).exitCode, 0);
   assert.equal((await call("site_command", { project: "acme-landing", program: "gh", args: ["repo", "create", "acme/landing", "--public"] })).exitCode, 0);
   assert.equal(ran.length, 4);
 
@@ -355,11 +388,75 @@ test("an outward command with no grant returns the permission question and runs 
 test("an outward command with no grant runs when Alex asked for exactly that just now", async t => {
   const { ran, said, state, call } = await workspace(t);
   await call("site_project_create", acme);
-  said.push(/^Run in the site project acme-landing: vercel deploy --prod$/);
+  said.push(/Publish to production: Run in the site project acme-landing: vercel deploy --prod$/);
   assert.equal((await call("site_command", { project: "acme-landing", program: "vercel", args: ["deploy", "--prod"] })).exitCode, 0);
   assert.ok((await call("site_command", { project: "acme-landing", program: "vercel", args: ["deploy"] })).needsPermission, "his words covered one command, not the service");
   assert.equal(ran.length, 1);
   assert.equal(state.autonomy?.settings?.sitePermissions, undefined, "asking once records no grant");
+});
+
+test("a project preview grant covers the preview without covering other commands or production", async t => {
+  const { call, said, ran } = await workspace(t);
+  await call("site_project_create", acme);
+  said.push(/^Set site permission/);
+  assert.equal((await call("site_permission", { provider: "vercel-preview", scope: { project: acme.name }, allow: true })).saved, true);
+  const deploy = args => call("site_command", { project: acme.name, program: "vercel", args });
+  assert.equal((await deploy(["deploy"])).exitCode, 0);
+  assert.ok((await deploy(["env", "add", "PUBLIC_NAME"])).needsPermission);
+  assert.match((await deploy(["deploy", "--prod"])).error, /production needs Alex's instruction/);
+  assert.match((await deploy(["deploy", "--target", "custom"])).error, /production needs/);
+  const github = args => call("site_command", { project: acme.name, program: "gh", args });
+  assert.match((await github(["pr", "-R", "Owner/repo", "merge", "12"])).error, /production needs/);
+  assert.match((await github(["api", "--method", "PUT", "repos/Owner/repo/pulls/12/merge"])).error, /production needs/);
+  assert.match((await call("site_command", { project: acme.name, program: "git",
+    args: ["push", "--dry-run", "--no-dry-run", "origin", "main"] })).error, /production needs/);
+  assert.equal(ran.length, 1);
+  assert.equal((await github(["api", "--method", "GET", "repos/Owner/repo"])).exitCode, 0);
+});
+
+test("a scope-specific build grant works in background and keeps provider tokens out of npm", async t => {
+  const { call, said, ran } = await workspace(t, { installed: ["npm"], env: { GH_TOKEN: madeUpToken } });
+  await call("site_project_create", acme);
+  await call("site_file_write", { project: acme.name, path: "package.json", content: '{"scripts":{"build":"node build.mjs"}}' });
+  await call("site_file_write", { project: acme.name, path: "package-lock.json", content: "{}" });
+  assert.equal((await call("site_project_task", { project: acme.name, task: "build" }, "goal")).needsPermission.provider, "project-build");
+  said.push(/^Set site permission/);
+  assert.match((await call("site_permission", { provider: "project-build", scope: "always", allow: true })).error, /one project/);
+  assert.equal((await call("site_permission", { provider: "project-build", scope: { project: acme.name }, allow: true })).saved, true);
+  assert.equal((await call("site_project_task", { project: acme.name, task: "install" }, "goal")).exitCode, 0);
+  assert.equal((await call("site_project_task", { project: acme.name, task: "build" }, "goal")).exitCode, 0);
+  assert.deepEqual(ran.map(item => item.args), [["ci", "--ignore-scripts", "--no-audit", "--no-fund"], ["run", "build"]]);
+  assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
+});
+
+test("the GitHub sync tool works in background without a push or deploy grant", async t => {
+  const downloaded = [];
+  const { call, ran } = await workspace(t, { repositoryGit: async (args, cwd) => downloaded.push({ args, cwd }),
+    execute: (_file, args) => ({ stdout: args.includes("HEAD") ? "abc123\n" : "" }) });
+  await call("site_project_create", acme);
+  assert.deepEqual(await call("site_repo_sync", { project: acme.name, repository: "acme/landing", operation: "clone" }, "goal"),
+    { repository: "acme/landing", operation: "clone", commit: "abc123" });
+  assert.deepEqual(downloaded[0].args, ["clone", "--no-recurse-submodules", "--", "https://github.com/acme/landing.git", "."]);
+  assert.ok(!ran.some(item => item.args.includes("push")));
+  assert.match((await call("site_repo_sync", { project: acme.name, repository: "acme/elsewhere", operation: "fetch" })).error, /does not match/);
+  assert.equal(downloaded.length, 1);
+});
+
+test("GitHub fast-forward uses the configured origin branch and prunes stale refs", async t => {
+  const downloaded = [];
+  const output = {
+    "--show-prefix": "", "remote.origin.url": "https://github.com/acme/landing.git",
+    "HEAD": "local-work", "branch.local-work.remote": "origin", "branch.local-work.merge": "refs/heads/release",
+  };
+  const { call, ran } = await workspace(t, {
+    repositoryGit: async args => downloaded.push(args),
+    execute: (_file, args) => ({ stdout: output[args.at(-1)] ?? "" }),
+  });
+  await call("site_project_create", acme);
+  const result = await call("site_repo_sync", { project: acme.name, repository: "acme/landing", operation: "fast-forward" });
+  assert.equal(result.operation, "fast-forward");
+  assert.ok(downloaded[0].includes("--prune"));
+  assert.ok(ran.some(({ args }) => args.includes("merge") && args.at(-1) === "refs/remotes/origin/release"));
 });
 
 test("a command that deletes or force-pushes never runs on a grant, only when Alex asked for exactly that", async t => {
@@ -431,8 +528,8 @@ test("tokens in a command's output are hidden, long output keeps its end, and a 
 
 test("in a background run the permission, program, folder and sign-in tools are not offered, the rest are, and none carries a write flag", async t => {
   const { tools } = await workspace(t);
-  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover"];
-  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 10), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover", "site_permission"]);
+  const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_grep", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_repo_sync", "site_project_task", "site_local_preview", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover"];
+  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 14), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover", "site_permission"]);
   for (const run of ["goal", "sweep", "nightly", "scheduled"]) assert.deepEqual(tools(run).map(tool => tool.name), everywhere, run);
   for (const tool of tools("conversation")) {
     assert.deepEqual([tool.write, tool.outward], [undefined, undefined], `${tool.name} decides for itself and carries no flag`);
@@ -444,7 +541,7 @@ test("in a background run the permission, program, folder and sign-in tools are 
   assert.equal(text("site_file_copy"), "Copy one file from a skill's own folder into a site project, for example the chart library or a working example from dashboard-reporting-design. Use it for files too large or too exact to write out yourself.");
   assert.equal(text("site_program_add"), "Switch on one more command-line program for the site tools, such as wrangler, aws or npm. Use it only when Alex names the program and asks for it. It must already be installed on this Mac.");
   assert.equal(text("site_connect"), "Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to Alex. He opens the link on any device and approves. Use it when a reading command shows the service is not signed in and he wants it connected. Then check with site_connect_status.");
-  assert.equal(text("site_permission"), "Record Alex's answer about a service the site tools may use. allow true for one project lets push and deploy commands for that service run in that project without asking again. allow true with always covers every project. allow false removes it. Use it only when he gave that answer.");
+  assert.equal(text("site_permission"), "Record Alex's answer about a service the site tools may use. A service grant covers preview deployments and ordinary commands in its scope. Production publishing needs his instruction in this conversation. Use project-build for the build and test scripts of one project. Only record a grant he gave.");
 });
 
 test("a program Alex added runs only after a grant, whatever its arguments, and removing it forgets its permissions", async t => {
@@ -763,11 +860,12 @@ test("a named folder works as a project for the file tools and for commands, wit
   assert.equal((await inRepo("site_command", { program: "git", args: ["status"] }, "goal")).class, "read");
   assert.deepEqual([ran.at(-1).options.cwd, ran.at(-1).options.shell], [repo, false]);
   assert.match((await inRepo("site_command", { program: "git", args: ["add", join(base, "elsewhere", "x")] })).error, /outside the project folder/);
-  assert.deepEqual(await inRepo("site_command", { program: "git", args: ["push", "origin", "main"] }), { needsPermission: { provider: "github", project: "my-repo",
-    question: "May I use GitHub for the project my-repo? You can say yes for this project, yes always, or no." } });
+  assert.match((await inRepo("site_command", { program: "git", args: ["push", "origin", "main"] })).error, /production needs/);
   said.push(/^Set site permission: GitHub, for the project my-repo, allow$/);
   assert.deepEqual((await call("site_permission", { provider: "github", scope: { project: "my-repo" }, allow: true })).permissions, { always: [], projects: { "my-repo": ["github"] } });
-  assert.equal((await inRepo("site_command", { program: "git", args: ["push", "origin", "main"] }, "goal")).exitCode, 0);
+  assert.match((await inRepo("site_command", { program: "git", args: ["push", "origin", "main"] }, "goal")).error, /production needs/);
+  said.push(/Publish to production: Run in the site project my-repo: git push origin main$/);
+  assert.equal((await inRepo("site_command", { program: "git", args: ["push", "origin", "main"] })).exitCode, 0);
   assert.equal(ran.length, 2);
 
   await call("site_project_create", acme);

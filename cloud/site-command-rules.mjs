@@ -80,8 +80,48 @@ const apiDeletes = args => args.some((arg, at) => {
   const method = /^(?:-X|--method)(?:=?(.+))?$/.exec(arg);
   return method && (method[1] ?? args[at + 1] ?? "").toUpperCase() === "DELETE";
 });
+function apiMayWrite(args) {
+  const methods = args.flatMap((arg, index) => {
+    const match = /^(?:-X|--method)(?:=?(.+))?$/.exec(arg);
+    return match ? [(match[1] ?? args[index + 1] ?? "").toUpperCase()] : [];
+  });
+  return methods.length ? methods.some(method => !["GET", "HEAD", "OPTIONS"].includes(method)) : begins(args, apiChanges);
+}
+
 const ghReads = { auth: ["status"], repo: ["view", "list"], run: ["list", "view", "watch"], pr: ["list", "view"], issue: ["list", "view"] };
 const vercelLists = ["teams", "team", "project", "projects", "env", "domains", "domain"];
+
+function nonPreviewVercelTarget(args) {
+  return args.some((arg, index) => {
+    if (arg === "--target") return args[index + 1] !== "preview";
+    return arg.startsWith("--target=") && arg !== "--target=preview";
+  });
+}
+
+export function canPublishProduction(program, args) {
+  const { sub, next, clean } = shape(program, args);
+  if (program === "git") return runs("git", args, "push");
+  if (program === "gh") {
+    if (runs("gh", args, "api")) return apiMayWrite(args);
+    return runs("gh", args, "pr") && args.includes("merge") || runs("gh", args, "repo") && args.includes("sync") ||
+      runs("gh", args, "workflow") && args.includes("run");
+  }
+  if (program === "vercel") return sub === "promote" || sub === "rollback" || sub === "alias" && !["ls", "list"].includes(next) ||
+    args.some(arg => /^--prod(?:=|$)/.test(arg)) || nonPreviewVercelTarget(args);
+  if (program === "netlify") {
+    if (runs("netlify", args, "api")) return !clean || !/^(?:get|list)[A-Za-z]*$/.test(next ?? "");
+    if (runs("netlify", args, "deploy")) return args.some(arg => /^--prod(?:=|$)|^--prod-if-unlocked(?:=|$)|^-[a-z]*p[a-z]*$/.test(arg));
+  }
+  return false;
+}
+
+export function previewGrantFor(program, args) {
+  const { sub, clean } = shape(program, args);
+  if (!clean || canPublishProduction(program, args)) return undefined;
+  if (program === "vercel" && (sub === "deploy" || sub === undefined)) return "vercel-preview";
+  if (program === "netlify" && sub === "deploy") return "netlify-preview";
+  return undefined;
+}
 
 const rules = {
   git({ sub, next, rest, later, clean }, args) {
@@ -98,7 +138,7 @@ const rules = {
     if (clean ? sub !== "search" && sub !== "api" && (verbs.includes("delete") || (sub === "repo" && verbs.includes("archive"))) : args.includes("delete") || args.includes("archive")) return "destructive";
     if (!clean) return "outward";
     if (sub === "search" || ghReads[sub]?.includes(next)) return "read";
-    if (sub === "api" && !begins(args, apiChanges)) return "read";
+    if (sub === "api" && !apiMayWrite(args)) return "read";
     return "outward";
   },
   vercel({ sub, next, verbs, clean }, args) {

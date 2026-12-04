@@ -158,6 +158,10 @@ The assistant looks for facts before older exchanges leave its active conversati
 
 Durable facts stay on this Mac in `memory/memory.db` inside your data folder. You can read the facts-only Markdown export at `memory/export/durable-memory.md`. The export omits evidence quotes, and editing it has no effect on saved facts. The export refreshes when the assistant starts and after facts change. Your vault settings apply to notes and state.
 
+### Meeting briefs that remember earlier decisions
+
+When meeting preparation is enabled, the assistant looks for earlier decisions and recent texts related to the invite. It checks the latest thread and open commitments before suggesting what is still worth doing. The brief can cite the source turn and distinguish a decision you approved from work that already went out.
+
 ### Before updating to 0.17.0
 
 Version 0.17.0 upgrades the local SQLite database to schema 2 on first use. Stop the assistant and make a private copy of the full data folder before running the new release, including any SQLite sidecar files that remain. If you set `EA_DATA_DIR`, back up that folder. The default is `~/Library/Application Support/Executive Text Data`. The SQLite write-ahead log can contain committed changes. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#the_wal_file)
@@ -168,11 +172,11 @@ If 0.16.0 uses the local database for notes, it requires schema 1. To return to 
 
 The assistant can build two kinds of thing and put them online. An **artifact** is something to look at or use and share by link, such as a dashboard, a report or a calculator; it stays out of search engines. A **site** is a real website meant to be found, such as a business site or a landing page. Both are built and hosted the same way.
 
- It writes the HTML, CSS and JavaScript, or the Next.js source, in its own project folder, deploys a preview, looks at a screenshot of it, fixes what is wrong, and sends you the address. Text it something like "build me a landing page for my studio and put it on Vercel".
+For an existing site, text the assistant something like “Find my site repo on GitHub, check the landing page, and show me a local preview.” It can clone or update the project, search files by line, and check the page in Chrome at phone and desktop widths. With a build grant for that project it can run the existing npm checks and open a Next.js preview. The browser opens the preview locally and sends screenshots to your configured model for visual review.
 
 **Connecting GitHub and Vercel.** Either answer yes in the installer's accounts step, or text the assistant "connect GitHub" or "connect Vercel". It starts that service's own sign-in on your Mac and texts you a link, and for GitHub a short code. Open the link on any device and approve. No password or token is ever sent by text.
 
-**Permission.** Commands that only read, or only change files in the project folder, run freely. The first time a project needs to push or deploy with a service, the assistant asks you. You can answer yes for this project, yes always, or no. Deleting a repository or a project, and force-pushing, only happen when you ask for exactly that.
+**Permission.** Project builds and preview deployments have their own grants. Pushing, merging a pull request, or publishing to production needs your instruction in the current conversation. Deleting a repository or a project and force-pushing need an instruction for the exact action.
 
 **Other programs.** GitHub, Vercel and Netlify work from the start. To use anything else installed on your Mac, such as Cloudflare's `wrangler` or Amazon's `aws`, text "add wrangler", or list it in `EA_SITE_PROGRAMS` in your settings file. A program you add can do whatever that program can do, so add the ones you trust it with. The first time it uses one in a project, it asks.
 

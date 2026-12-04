@@ -1,4 +1,5 @@
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
+import { createMeetingMemoryTools } from "./create-meeting-memory-tools.mjs";
 import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "../permission/create-go-ahead.mjs";
 import { actionTools } from "./build-action-tools.mjs";
 import { during, periodRange, periods } from "../ledger/create-ledger.mjs";
@@ -273,7 +274,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         loadedSkills.push(loaded);
       }
     }
-    const authoring = runRequest ? [] : [...(cloud?.tools ?? [])];
+    const authoring = (cloud?.tools ?? []).filter(tool => !runRequest || tool.name === "github_search" || tool.name === "vercel_search");
     const outside = new Set(authoring.map(tool => tool.name));
     if (availableSkills.length) authoring.push(loadSkill);
     const artifacts = new Set();
@@ -506,7 +507,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       change(state);
       runRequest?.journal?.push(change);
     };
-    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting, accounts: hasInventory() ? readAccountSummary : undefined }) : []),
+    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting, accounts: hasInventory() ? readAccountSummary : undefined, complete }) : []),
       ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : []),
       ...(sites ? previewTools({ complete }) : [])];
     const fileTool = agents?.enabled ? agents.sendSetupFile : null;
@@ -637,6 +638,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
+    const meetingEvidence = new Set();
+    const meetingMemoryTools = runRequest?.category === "upkeep" && runRequest.focus?.kind === "prep" && durableStore
+      ? createMeetingMemoryTools({ event: runRequest.focus.event, store: durableStore, transcript, scrub: withoutSavedValues }) : [];
+    for (const tool of meetingMemoryTools) tools.set(tool.name, tool);
     const verifiedPages = new Set();
     let tapped = false;
     let nudged = false;
@@ -833,7 +838,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             if (runRequest?.category === "briefing" && finish === report) {
               if (parsed.disposition !== "notice" || supported.size > 0) return parsed;
               result = { error: "Nothing was read in this run. Read the sources the briefing covers first, then report." };
-            } else if (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id))) return parsed;
+            } else if (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id) || meetingEvidence.has(id))) return parsed;
             else result = { error: "Use only evidence IDs from successful reads in this run: the evidenceId value each of those results carried." };
           } else {
             if (outside.has(name) || tool.outsideContent) usedConnectedData = true;
@@ -922,6 +927,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 verifiedPages.add(new URL(parsed.url).href);
               }
               result = { evidenceId: call.id, data: result };
+            }
+            if (meetingMemoryTools.includes(tool) && (result?.matches?.length || result?.recent?.length || result?.exchanges?.length)) {
+              meetingEvidence.add(call.id);
+              result = { evidenceId: call.id, ...result };
             }
           }
         } catch (error) {

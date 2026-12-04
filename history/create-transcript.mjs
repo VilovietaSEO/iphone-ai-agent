@@ -238,6 +238,10 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
       return found ? { at: new Date(found.at).toISOString() } : null;
     },
     readArchive: (after, limit) => readArchivedExchanges({ file: files.archive, after, limit, decode: decodeTranscriptTurn }),
+    async recentOwnerTurns() {
+      await load();
+      return transcriptTurns.slice(-40).map(({ seq, at, user }) => ({ seq, at, user }));
+    },
     search: async (query, limit = 8) => findExchanges(await allExchanges(), query, limit),
     open: async request => openExchanges(await allExchanges(), request),
     status: () => ({ turns: transcriptTurns?.length ?? 0, estimate: transcriptTurns ? estimate() : 0, observed, limit, keep,

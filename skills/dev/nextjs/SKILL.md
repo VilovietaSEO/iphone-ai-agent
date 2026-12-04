@@ -1,12 +1,12 @@
 ---
 name: nextjs
 description: "Implement a selected page change in a real Next.js repository and prove the requested behaviour on a deployed preview. Use when the owner asks to change, fix, add or extend a page, route, layout or component in a Next.js app or site you hold as a project: 'fix this page in the Next.js app', 'add a route', 'change the layout', 'update this component', 'the Next.js build is failing'. For a brand-new site use site-builder, and for an existing plain HTML page use html."
-tools: [site_project_list, site_file_read, site_file_list, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove, page_preview_check]
+tools: [site_project_list, site_file_read, site_file_list, site_file_grep, site_file_write, site_file_edit, site_file_copy, site_file_fetch, site_command, site_repo_sync, site_project_task, site_local_preview, site_permission, site_connect_status, site_program_list, view_image, extract_url, extract_url_status, site_folder_add, site_folder_remove, page_preview_check]
 ---
 
 # Nextjs
 
-In this assistant the Next.js repository is one of your artifact or site projects. Find it with `site_project_list`, read and change its files with the site file tools, and run `git` and `gh` through `site_command` inside that project. There is no shell and no browser you drive. A local build, a dev server or a repo script is only possible when the owner has switched on `npm` or `node` for the site tools; otherwise the build runs on the host when you deploy a preview, and the host's build result is your build check. Proof of behaviour is the deployed preview, checked with `page_preview_check` at a phone width and a desktop width in light and dark, and read with `extract_url`.
+Find the Next.js project's own workspace or the approved existing folder with `site_project_list`. Use `site_repo_sync` for the exact GitHub source and the site file tools for focused edits. With the project build grant, run the project's checks through `site_project_task` and preview its routes with `site_local_preview`. Verify the hosted preview separately with `page_preview_check` and `extract_url`.
 
 ## Purpose
 Implement a selected page change in the real Next.js repository and prove the requested behaviour on a deployed preview.
@@ -19,13 +19,13 @@ When the owner or a designer supplies an accepted composition, one named page ed
 2. Read the accepted page plan/spec, actual package.json/lockfile/router/layout/component/assets conventions and dirty state (`git status` through `site_command`).
 3. Choose the existing design/content/CMS route appropriate to the task; reuse components/chrome and authentic claims.
 4. Implement the smallest coherent page outcome including responsive behavior, semantic accessibility, metadata/schema/media where selected. Use the installed framework version and current official docs when its behavior is uncertain.
-5. Run relevant repo checks when `npm` or `node` is switched on, then deploy a preview; inspect changed URLs/states at desktop/mobile on that preview, repair actual failures and preserve implementation revision/proof.
+5. Run relevant repository scripts through `site_project_task`. Exercise changed routes at phone and desktop widths with `site_local_preview`, then verify the hosted preview when authorized. Record the revision and checks.
 6. Report the outcome in the shape under Output Contract.
 
 Read [the execution contract](references/execution.md) before running a repo script or deploying.
 
 ## Tooling
-Use the repo's declared scripts and installed package manager/runtime; do not invent universal Next.js commands or versions. Run them with `site_command` as a program and a list of arguments, and only when the owner has switched that program on. When it is not switched on, say that the local check was not run, and let the host build the preview.
+Use the repository's declared scripts and installed runtime. The project task tool supports npm projects with a package lock. For other package managers, use the project's authorized command route. If a local check is unavailable, report which check and exercise the hosted preview before calling it verified.
 
 The first push or deploy with a service in a project gives you a permission request. Pass the question to the owner and record the answer with `site_permission`.
 

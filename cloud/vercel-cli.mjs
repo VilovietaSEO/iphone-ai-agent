@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { githubRepositoryPattern } from "./sync-github-project.mjs";
 
 const token = process.env.VERCEL_TOKEN;
 if (!token) process.exit(2);
@@ -36,7 +37,14 @@ function projectSummary(project) {
   if (production != null && !isObject(production)) throw new Error();
   const url = production?.url;
   if (production && Object.hasOwn(production, "url") && !isNonemptyString(url)) throw new Error();
-  return { name, id, updatedAt, latestProductionUrl: url === undefined ? undefined : "https://" + url };
+  const link = project.link;
+  const repo = link?.type === "github" && isNonemptyString(link.org) && isNonemptyString(link.repo) ? `${link.org}/${link.repo}` : "";
+  const domains = Array.isArray(project.alias) ? [...new Set(project.alias.map(entry => entry?.domain)
+    .filter(domain => typeof domain === "string" && /^[a-z0-9][a-z0-9.-]{1,251}$/i.test(domain)).map(domain => domain.toLowerCase()))].slice(0, 40) : [];
+  return { name, id, updatedAt, latestProductionUrl: url === undefined ? undefined : "https://" + url,
+    ...(githubRepositoryPattern.test(repo) ? { repository: repo } : {}),
+    ...(githubRepositoryPattern.test(repo) && typeof link.productionBranch === "string" && link.productionBranch.length <= 200 ? { productionBranch: link.productionBranch } : {}),
+    ...(domains.length ? { domains } : {}) };
 }
 
 function fail(code, message) {

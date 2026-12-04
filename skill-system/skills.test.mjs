@@ -152,8 +152,11 @@ test("a skill can sit one level down in a group folder: it is listed with its gr
   const builtIn = await skillCatalog();
   const grouped = builtIn.find(skill => skill.name === "make-pr");
   assert.equal(grouped.group, "dev");
+  assert.equal(builtIn.find(skill => skill.name === "distill-durable-memory").group, "system");
+  assert.equal(builtIn.find(skill => skill.name === "executive-assistant").group, "system");
+  assert.equal((await loadSkill.run({ skill: "self-upkeep" })).skill, "self-upkeep");
   assert.ok(grouped.tools.includes("site_command"));
-  assert.equal(Object.hasOwn(builtIn.find(skill => skill.name === "executive-assistant"), "group"), false, "a skill directly under the root has no group");
+  assert.equal(Object.hasOwn(builtIn.find(skill => skill.name === "data-viz"), "group"), false, "a skill directly under the root has no group");
   assert.ok(!builtIn.some(skill => skill.name === "dev"), "a group folder is not a skill");
   assert.match((await loadSkill.run({ skill: "make-pr" })).guidance, /^---\nname: make-pr\n[\s\S]*\n# Make PR\n/);
   assert.match((await loadSkill.run({ skill: "make-pr", resource: "references/pr-standard.md" })).guidance, /Practical PR Standard/);

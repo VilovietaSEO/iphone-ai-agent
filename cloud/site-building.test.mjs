@@ -94,8 +94,8 @@ test("with the site-builder skill loaded the assistant builds a site, asks befor
   assert.ok(seen[0].tools.includes("connections_overview"), "the overview is offered from the first round, with no skill loaded");
   assert.ok(seen[0].tools.includes("page_preview_check"), "the page check is offered from the first round, so the rule to run it can always be followed");
   assert.match(seen[0].messages.filter(message => message.role === "system").map(message => String(message.content)).join("\n"), /not done until you have looked at it[\s\S]*page_preview_check[\s\S]*whatever the request says/, "the core text says to check every page");
-  assert.deepEqual(siteTools(seen[1]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete",
-    "site_file_fetch", "site_file_copy", "site_command", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_program_discover", "site_permission"]);
+  assert.deepEqual(siteTools(seen[1]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_grep", "site_file_delete",
+    "site_file_fetch", "site_file_copy", "site_command", "site_repo_sync", "site_project_task", "site_local_preview", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "site_program_discover", "site_permission"]);
   assert.deepEqual(lastResult(seen[2]), { created: "acme-landing", purpose: "site", kind: "static" });
   assert.deepEqual(lastResult(seen[3]), { saved: "index.html", bytes: page.length });
   assert.equal(await readFile(join(base, "sites", "acme-landing", "index.html"), "utf8"), page);
@@ -133,8 +133,8 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
 
   await worker.tick();
   await worker.autonomyTick();
-  assert.deepEqual(siteTools(seen[2]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_delete",
-    "site_file_fetch", "site_file_copy", "site_command", "site_connect_status", "site_program_list", "site_program_discover"], "a goal has the building tools and none that sign in, add a program or record permission");
+  assert.deepEqual(siteTools(seen[2]), ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_grep", "site_file_delete",
+    "site_file_fetch", "site_file_copy", "site_command", "site_repo_sync", "site_project_task", "site_local_preview", "site_connect_status", "site_program_list", "site_program_discover"], "a goal has the building tools and none that sign in, add a program or record permission");
   assert.deepEqual(lastResult(seen[5]), { service: "vercel", signedIn: true, account: "acme-team-owner" });
   assert.deepEqual(lastResult(seen[6]), { needsPermission: { provider: "vercel", project: "bakers-guild", question: question("bakers-guild") } });
   assert.deepEqual(deploys(), [], "nothing was deployed");
