@@ -4,7 +4,7 @@ Where the assistant keeps its notes, its state and its context packets, and how 
 
 ## What it does
 
-Everything the assistant reads and writes on each message lives in a local SQLite database at `<dataDir>/memory/memory.db`, read and written through one memory port with two operations, `memory_get` and `memory_put`. That is the context packets and their snapshots, the worker state, the owner context and the task list. The conversation itself stays in its own files (`transcript.jsonl`, `archive.jsonl`, `checkpoint.json`).
+With local or replicated notes, the assistant stores context packets and their snapshots, worker state, owner context and the task list in a SQLite database at `<dataDir>/memory/memory.db`. The memory port reads and writes those notes through `memory_get` and `memory_put`. The conversation itself stays in its own files (`transcript.jsonl`, `archive.jsonl`, `checkpoint.json`).
 
 A read-only Markdown copy of the packets and the owner context is written to `<dataDir>/memory/export/`. Editing it changes nothing.
 
@@ -16,6 +16,8 @@ When MCP Scraper and a vault are set, the vault is a background replica fed by a
 - When both sides changed a note, the local version wins and the vault's text is kept in `<dataDir>/memory/conflicts/`. When only the vault changed and nothing is waiting locally, the vault's version is pulled.
 
 What stays in MCP Scraper: mail, calendar, Slack, CRM, connected accounts, web research, semantic memory search, and transcripts and research saved to the vault.
+
+The SQLite database also stores durable facts in every notes mode. The facts stay on this Mac, with a readable copy at `memory/export/durable-memory.md` inside the data folder. The vault outbox copies configured notes and state. See [Durable memory](../durable-memory/README.md) and [upgrade and rollback](../docs/getting-started.md#before-updating-to-0170).
 
 ## Choosing a backend
 
