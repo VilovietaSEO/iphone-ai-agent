@@ -1,5 +1,5 @@
-import { boundHistory } from "../compaction.mjs";
-import { stateSchema } from "../schedules.mjs";
+import { boundHistory } from "../history/compaction.mjs";
+import { stateSchema } from "../autonomy/schedules.mjs";
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 

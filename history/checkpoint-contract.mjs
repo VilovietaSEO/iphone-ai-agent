@@ -1,4 +1,4 @@
-import { historyPair } from "../compaction.mjs";
+import { historyPair } from "./compaction.mjs";
 
 export const checkpointSections = ["Decisions", "Corrections and constraints", "Open work", "Commitments"];
 export const checkpointHeading = "## ";

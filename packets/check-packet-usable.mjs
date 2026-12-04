@@ -1,4 +1,4 @@
-import { historyPair } from "../compaction.mjs";
+import { historyPair } from "../history/compaction.mjs";
 import { contextPacketSpecs } from "./packet-registry.mjs";
 
 export const credentialFree = value => historyPair(0, value, "").user === value;

@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
-import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "../autonomy-state.mjs";
+import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
   calendarAccountKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
   taskListPath, urgency,
-} from "../ontime.mjs";
+} from "./on-time.mjs";
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
   deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
   setUpkeepMeetings, settleGateDelivery, submit, takeRollup,
-} from "../gate.mjs";
-import { during } from "../ledger.mjs";
-import { openTodos } from "../todos.mjs";
-import { recentTalk } from "../jev.mjs";
-import { wallTime } from "../schedules.mjs";
+} from "./unprompted-text-gate.mjs";
+import { during } from "../ledger/create-ledger.mjs";
+import { openTodos } from "./todos.mjs";
+import { recentTalk } from "../permission/create-judge.mjs";
+import { wallTime } from "./schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
 import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";

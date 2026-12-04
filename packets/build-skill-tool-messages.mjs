@@ -1,4 +1,4 @@
-import { loadSkill } from "../skills.mjs";
+import { loadSkill } from "../skill-system/skills.mjs";
 
 export const skillToolCallId = (skill, resource) =>
   resource === "SKILL.md" ? `skill-${skill}` : `skill-${skill}-${resource}`;

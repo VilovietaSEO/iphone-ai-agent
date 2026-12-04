@@ -10,8 +10,8 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { credentialNamePattern } from "../adapters/credentials.mjs";
 import { credentialFolders, placeOf, within, withRealPaths } from "../adapters/local-files.mjs";
-import { autonomyOf } from "../autonomy-state.mjs";
-import { skillFolder } from "../skills.mjs";
+import { autonomyOf } from "../autonomy/autonomy-state.mjs";
+import { skillFolder } from "../skill-system/skills.mjs";
 import { connectionTools } from "../connections/connection-tools.mjs";
 import { checkArguments, classify, defaultPrograms, placesNamed, programName, providerOf, signIn } from "./site-command-rules.mjs";
 

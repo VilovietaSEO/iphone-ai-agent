@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { autonomyOf } from "../../autonomy-state.mjs";
+import { autonomyOf } from "../autonomy-state.mjs";
 import { goalStatus } from "./goal.mjs";
 
 export function updateGoalTool({ state, mutate, now, steps }) {

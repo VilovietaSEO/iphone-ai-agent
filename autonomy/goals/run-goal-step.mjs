@@ -1,5 +1,5 @@
-import { autonomyOf, settingsOf } from "../../autonomy-state.mjs";
-import { localDay } from "../../gate.mjs";
+import { autonomyOf, settingsOf } from "../autonomy-state.mjs";
+import { localDay } from "../unprompted-text-gate.mjs";
 import { assignGoalBudget } from "./assign-goal-budget.mjs";
 import { checkGoalDone } from "./check-goal-done.mjs";
 import { checkGoalWait } from "./check-goal-wait.mjs";

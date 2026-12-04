@@ -1,11 +1,11 @@
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
-import { recentTalk } from "../jev.mjs";
-import { maxSettledOwnerRows, nextOccurrence } from "../schedules.mjs";
-import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../compaction.mjs";
+import { recentTalk } from "../permission/create-judge.mjs";
+import { maxSettledOwnerRows, nextOccurrence } from "../autonomy/schedules.mjs";
+import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../history/compaction.mjs";
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
-import { recordActivity } from "../todos.mjs";
-import { eventKey } from "../gate.mjs";
+import { recordActivity } from "../autonomy/todos.mjs";
+import { eventKey } from "../autonomy/unprompted-text-gate.mjs";
 import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
 import { executiveReplyPrefix } from "./routing.mjs";
 

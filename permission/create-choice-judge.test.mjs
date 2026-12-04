@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createJudge, judgments } from "../jev.mjs";
+import { createJudge, judgments } from "./create-judge.mjs";
 import { createChoiceJudge } from "./create-choice-judge.mjs";
 
 const choiceCall = (choice, confidence = 1) => ({ tool_calls: [{

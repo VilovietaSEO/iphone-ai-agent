@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { skillCatalog } from "../skills.mjs";
+import { skillCatalog } from "../skill-system/skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { filterAvailablePlaybooks } from "./filter-available-playbooks.mjs";

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { fanOut } from "../fan-out.mjs";
+import { fanOut } from "./fan-out.mjs";
 import { attachmentKind, untrustedWordsRule } from "./attachment-kind.mjs";
 import { jpegDataAddress } from "./view-picture.mjs";
 

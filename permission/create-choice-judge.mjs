@@ -1,4 +1,4 @@
-import { composeContext, contextLimits, judgments } from "../jev.mjs";
+import { composeContext, contextLimits, judgments } from "./create-judge.mjs";
 
 const toolName = "report_choice";
 

@@ -1,4 +1,4 @@
-import { wallTime } from "../../schedules.mjs";
+import { wallTime } from "../schedules.mjs";
 import { goalDelivery, goalOutcome, goalReady, goalStatus } from "./goal.mjs";
 
 export function createGoalDelivery({ store, serial, work, gate, zone, now, log, limits, saveCached, dispatchText, saveDeliverySettlement }) {
