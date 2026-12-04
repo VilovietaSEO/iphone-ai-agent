@@ -28,7 +28,14 @@ import { createAssistant } from "./assistant.mjs";
 import { createWorker } from "./imessage/worker.mjs";
 import { connectScraper } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
-import { ensureOwnerContext, loadOwnerContext, memoryStore, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
+import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
+import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
+import { taskListPath } from "./ontime.mjs";
+import { packetNames } from "./packets/packet-registry.mjs";
+import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
+import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
+import { memoryBackend } from "./memory/memory-port.mjs";
+import { readMemorySetting } from "./memory/read-memory-setting.mjs";
 import { defaultOpenRouterModel, openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
 import { modelPattern } from "./model-choice.mjs";
 import { seedSchedules, startLocalTimer } from "./schedules.mjs";
@@ -70,11 +77,14 @@ function readRuntimeConfig(env, argv) {
   }
   if (mode === "check-model") return { mode, modelKey, model: chosenModel };
 
-  const scraperKey = env.MCP_SCRAPER_API_KEY;
-  if (!scraperKey?.trim()) throw new SetupError("Configure MCP_SCRAPER_API_KEY.");
+  const scraperKey = env.MCP_SCRAPER_API_KEY?.trim() || undefined;
+  const memorySetting = readMemorySetting(env);
+  if (memorySetting.error) throw new SetupError(memorySetting.error);
+  const { backend } = memorySetting;
   const owner = env.EA_OWNER_NUMBER;
-  const vault = env.EA_STATE_VAULT;
-  if ((mode !== "check" || vault) && !vault?.trim()) throw new SetupError("Configure EA_STATE_VAULT.");
+  const vault = env.EA_STATE_VAULT?.trim() || undefined;
+  if (backend === memoryBackend.scraper && !scraperKey) throw new SetupError("Configure MCP_SCRAPER_API_KEY to use the MCP Scraper vault for notes.");
+  if (backend === memoryBackend.scraper && mode !== "check" && !vault) throw new SetupError("Configure EA_STATE_VAULT to use the MCP Scraper vault for notes.");
   if ((mode !== "check" || vault) && !imessagePhonePattern.test(owner ?? "")) {
     throw new SetupError("EA_OWNER_NUMBER must be a valid international phone number.");
   }
@@ -91,7 +101,9 @@ function readRuntimeConfig(env, argv) {
   } catch {
     throw new SetupError("EA_OWNER_NAME must be a plain first name of at most 40 letters.");
   }
-  const state = { mode, scraperKey, owner, vault, zone, namer, path: env.EA_STATE_PATH || "executive-text/worker-state-v1",
+  const state = { mode, backend, scraperKey, owner, vault, zone, namer,
+    dataDir: env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data"),
+    path: env.EA_STATE_PATH || "executive-text/worker-state-v1",
     ownerAbout: (env.EA_OWNER_ABOUT ?? "").replace(/\s+/g, " ").trim().slice(0, 1200) };
   const rowId = (key, fallback) => {
     const supplied = env[key];
@@ -125,7 +137,6 @@ function readRuntimeConfig(env, argv) {
   return {
     ...state, modelKey, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
-    dataDir: env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data"),
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
     vercelScope: env.EA_VERCEL_SCOPE || "",
@@ -198,7 +209,7 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
 
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
   const config = readRuntimeConfig(process.env, process.argv);
-  const { mode, zone, path, modelKey, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
+  const { mode, backend, zone, path, modelKey, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
   const model = config.model ?? defaultOpenRouterModel;
   if (mode === "check-model") {
     const complete = openRouter(modelKey, model);
@@ -239,16 +250,31 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     await access(binary, constants.X_OK).catch(() => { throw new SetupError("IMSG_BIN must point to an executable imsg."); });
   }
 
-  const mcp = await connectScraper(scraperKey, fetch, {
-    onDiscoveryFailure(reason) {
-      if (["protocol", "tools", "metadata", "cursor", "http", "timeout", "unavailable"].includes(reason)) {
-        log(`MCP tool discovery refresh failed (${reason}).`);
-      }
-    },
-  }).catch(() => {
-    throw new SetupError("MCP Scraper connection failed. Check credentials and network.");
+  const withoutScraper = () => {
+    log("MCP Scraper is not connected; running without it. Features that need it are off.");
+    return createNullMcpClient();
+  };
+  let mcp;
+  if (scraperKey) {
+    mcp = await connectScraper(scraperKey, fetch, {
+      onDiscoveryFailure(reason) {
+        if (["protocol", "tools", "metadata", "cursor", "http", "timeout", "unavailable"].includes(reason)) {
+          log(`MCP tool discovery refresh failed (${reason}).`);
+        }
+      },
+    }).then(client => Object.assign(client, { connected: true }), () => {
+      if (backend === memoryBackend.scraper) throw new SetupError("MCP Scraper connection failed. Check credentials and network.");
+      return withoutScraper();
+    });
+  } else {
+    mcp = withoutScraper();
+  }
+  const { memoryPort, replicated } = chooseMemoryBackend({
+    backend, mcp, vault, dataDir, log,
+    paths: listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath }),
   });
-  const store = memoryStore(mcp, { vault, path, owner, zone });
+  await replicated?.start();
+  const store = memoryStore(memoryPort, { vault, path, owner, zone });
   const abort = new AbortController();
   let stopService;
   const stop = () => {
@@ -262,12 +288,13 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   let selfTimer;
   try {
     if (mode === "check") {
-      log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
+      if (mcp.connected) log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
       if (vault) {
         await store.load();
-        await loadOwnerContext(mcp, vault);
+        await loadOwnerContext(memoryPort, vault);
         log("iPhone AI Agent state and Alex’s assistant context verified.");
       }
+      await replicated?.flushNow();
       return;
     }
     if (mode === "provision") {
@@ -275,10 +302,11 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       log(outcome === "created" ? "iPhone AI Agent state provisioned and read back."
         : "iPhone AI Agent state was already provisioned and verified.");
       const about = `The owner's name is ${config.namer.name}.${config.ownerAbout ? ` In their own words: ${config.ownerAbout}` : " Nothing else has been written down about them yet."}`;
-      const context = await ensureOwnerContext(mcp, vault, about).catch(() => {
+      const context = await ensureOwnerContext(memoryPort, vault, about).catch(() => {
         throw new SetupError("The owner context note could not be created in the vault. Check that the vault exists and the key can write to it.");
       });
       log(context === "created" ? "Owner context note created." : "Owner context note already present.");
+      await replicated?.flushNow();
       return;
     }
 
@@ -300,7 +328,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         }
       }
     }
-    const ownerContext = await loadOwnerContext(mcp, vault);
+    const ownerContext = await loadOwnerContext(memoryPort, vault);
     const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
@@ -342,7 +370,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit: config.compactAt }) : undefined;
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, vault, complete, zone, playbooks: prompts.playbooks ?? {}, log, seeds: { user: seedUser(ownerContext) },
+      mcp, memoryPort, vault, complete, zone, playbooks: prompts.playbooks ?? {}, log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
       dataDir, usualModel: model,
@@ -426,6 +454,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     if (!process.exitCode) log("Messages watcher stopped on request.");
   } finally {
     stop();
+    await replicated?.flushNow();
+    replicated?.stop();
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
   }
