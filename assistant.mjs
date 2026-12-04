@@ -198,7 +198,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
         ...(guide ? [guide] : []),
       ].join("\n\n");
       const reply = await complete([
-        { role: "system", content: autonomy ? autonomy.edition().text : systemPrompt("", undefined, new Set()) },
+        { role: "system", content: autonomy ? `${autonomy.context.systemText}\n\n${autonomy.context.packetsText()}` : systemPrompt("", undefined, new Set()) },
         ...recent, { role: "user", content: brief }], [], { signal: AbortSignal.timeout(15_000) });
       const written = typeof reply?.content === "string" ? reply.content.trim() : "";
       return written && written.length <= 900 ? written : fallback;
@@ -211,7 +211,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     const tool = { name: "choose_delivery", schema: deliveryChoice, description: "Choose how this reply reaches Alex." };
     try {
       const reply = await complete([
-        { role: "system", content: autonomy ? autonomy.edition().text : systemPrompt("", undefined, new Set()) },
+        { role: "system", content: autonomy ? `${autonomy.context.systemText}\n\n${autonomy.context.packetsText()}` : systemPrompt("", undefined, new Set()) },
         { role: "user", content: [
           "This note is from the runtime, not from Alex. Your draft reply below is too long to send as texts. Decide how it should reach him, the way an assistant who knows him would, and call choose_delivery.",
           "Choose file when he will keep it, forward it, work from it or read it properly later: a plan with many steps, a brief, a list of records, a long draft, research with sources, anything that needs a table or headings. The draft becomes the file as it is, so give it a title, pdf to read or docx to edit, and a caption with the headline.",
@@ -714,7 +714,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
       else if (!finalRound) offered.push(...terminalTools());
       const packet = { role: "user", content: JSON.stringify(context()) };
       const messages = session
-        ? [{ role: "system", content: earlier(session.system) }, ...previous,
+        ? [{ role: "system", content: `${session.system}\n\n${session.packetsText(transcriptCheckpoint)}` }, ...previous,
           { role: "user", content: standingMessage + runtimeExtras(context(), availableSkills.filter(skill => !session.knownSkills.has(skill.name))) }, ...exchange]
         : [{ role: "system", content: earlier(systemPrompt(text, runRequest, toolUses, availableSkills)) }, ...previous,
           ...(exchange.length ? [request, ...exchange, packet] : [packet, request])];
@@ -902,7 +902,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     }
     if (runRequest) return { disposition: "unavailable" };
     const carryOn = tools.get("goal_start");
-    const wrap = await think([{ role: "system", content: earlier(session ? session.system : systemPrompt(text, runRequest, toolUses, availableSkills)) },
+    const wrap = await think([{ role: "system", content: session ? `${session.system}\n\n${session.packetsText(transcriptCheckpoint)}` : earlier(systemPrompt(text, runRequest, toolUses, availableSkills)) },
       ...previous, session ? { role: "user", content: standingMessage } : request, ...exchange,
       { role: "user", content: carryOn
         ? "You are out of steps for this text. If the work is not finished, call goal_start so it carries on by itself: say what done looks like, note exactly where you are, and give the one line to text Alex now. If it is finished, just answer."

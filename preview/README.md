@@ -14,7 +14,7 @@ A run comes back clean only when nothing was measured, nothing was seen, the scr
 
 ## The rule is part of the standing text
 
-The assistant's own text says a page is not done until it has been looked at, and that this holds whatever the request says, including a request to skip it. The same words are used in the standing context (`autonomy/standing-prompt.mjs`) and in the plain prompt (`prompts.mjs`), from one file. The tool is offered from the first round of every conversation, with no skill, so the rule can always be followed. The site-builder, html, nextjs and vanilla-page-design skills tell it how to use the result.
+The assistant's own text says a page is not done until it has been looked at, and that this holds whatever the request says, including a request to skip it. The same words are used in the system text (`packets/system-text.mjs`) and in the plain prompt (`prompts.mjs`), from one file. The tool is offered from the first round of every conversation, with no skill, so the rule can always be followed. The site-builder, html, nextjs and vanilla-page-design skills tell it how to use the result.
 
 ## What it does not check
 

@@ -10,7 +10,8 @@ import { stepReportSchema } from "./autonomy/goals/goal-step-report.mjs";
 import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-file.mjs";
 import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
 import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
-import { compileStandingPrompt } from "./autonomy/standing-prompt.mjs";
+import { renderPackets } from "./packets/render-packets.mjs";
+import { systemText } from "./packets/system-text.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "./extra-context.mjs";
 import { recentTalk } from "./jev.mjs";
@@ -218,7 +219,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
   lookupModel = async id => (await modelCatalog()).find(entry => entry?.id === id) ?? null }) {
   const packetStore = createPacketStore(mcp, { vault });
   let packetTexts;
-  let edition;
+  let builtAt;
   let catalog = [];
   let problems = [];
   const readPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.content]));
@@ -227,6 +228,8 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
   const work = createGoalWorkFile({ dataDir, limits: selfLimits });
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
+
+  const packetsText = checkpoint => renderPackets({ packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint });
 
   async function rebuild() {
     const loaded = await packetStore.loadAll(seeds);
@@ -239,10 +242,8 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     }
     packetTexts = loaded;
     catalog = skills ? await skills().catch(() => catalog) : [];
-    const builtAt = now();
-    edition = { builtAt, text: compileStandingPrompt({ notes: readPacketTexts(), blocks: playbooks, skills: catalog, builtAt, zone }) };
+    builtAt = now();
     if (problems.length) log(`Standing notes skipped as unusable: ${problems.join(", ")}.`);
-    return edition;
   }
 
   function counters(state, at) {
@@ -294,7 +295,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     run.edits++;
     const at = now();
     mutate(target => record(target, at, { note: op.note, actor, action: op.action, before: next.before, after: next.after }), true);
-    return { saved: true, note: contextPacketSpecs[op.note].title, effective: "In the Extra context now, and in the standing context at the next edition." };
+    return { saved: true, note: contextPacketSpecs[op.note].title, effective: "In the Extra context now, and in your context packets on the next message." };
   }
 
   function status(state, section = "overview") {
@@ -387,7 +388,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
       nextNightly: a.paused ? null : local.getUTCHours() >= 4 && local.getUTCHours() < 7 && !doneTonight ? "within the hour"
         : when(at + (hoursToFour || 24) * 60 * minute - local.getUTCMinutes() * minute),
       lastNightly: a.nightly?.lastDate ?? null, lastNightlySummary: a.nightly?.summary ?? null,
-      standingContextBuilt: when(edition.builtAt),
+      standingContextBuilt: when(builtAt),
       goals: openGoals(state).map(goal => ({ id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt) })),
       goalResults: (a.goals ?? []).filter(goal => goal.deliveryOutcome || goalReady(goal)).map(goal => ({
         id: goal.id, title: goal.title, executionOutcome: goal.executionOutcome ?? null, deliveryOutcome: goal.deliveryOutcome ?? "pending",
@@ -403,7 +404,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
   }
 
   function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
-    if (!edition) throw new Error("Standing context is not built.");
+    if (!packetTexts) throw new Error("Standing context is not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
     const journal = task?.journal ?? [];
@@ -894,7 +895,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
           : null;
 
     return {
-      system: edition.text, tools, report, knownSkills: new Set(catalog.map(skill => skill.name)),
+      system: systemText, packetsText, tools, report, knownSkills: new Set(catalog.map(skill => skill.name)),
       forget(rewrite) {
         text = rewrite(text);
       },
@@ -909,7 +910,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
       },
       async message({ compacted = true } = {}) {
         const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: packetTexts.picture.content }).catch(() => []);
-        const tail = buildTail({ state, now: now(), zone, builtAt: edition.builtAt, task, records, compacted });
+        const tail = buildTail({ state, now: now(), zone, builtAt, task, records, compacted });
         return compose(task ? runHeader(task, state) : text, tail);
       },
     };
@@ -963,5 +964,5 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
   const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => readPacketTexts() };
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
 }

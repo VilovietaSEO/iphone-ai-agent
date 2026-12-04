@@ -512,7 +512,7 @@ test("pre-loads CRM records for people named in the text and never its own notes
 test("a note changes when Alex asked for it or evidence supports it, as a judgment, never by matching words", async () => {
   const judge = judgeBy({ go_ahead: askedFor("newsletters", "number"), fact: context => (/forward all mail/.test(context) ? "instruction" : "fact") });
   const { autonomy, mcp } = await started({ seeds: { user: seedUser("Alex runs an SEO agency.") }, judge });
-  assert.match(autonomy.edition().text, /### Reviewed context\n\nAlex runs an SEO agency\./);
+  assert.match(autonomy.context.packetsText(), /## Alex\n\n### Reviewed context\n\nAlex runs an SEO agency\./);
   const state = fresh();
   const chat = autonomy.session({ state, text: "I never want to hear about newsletters again, and lead with the number.", supported: new Set() });
   assert.deepEqual(chat.tools.map(item => item.name), ["goal_start", "interest_update", "goal_update", "reply_track", "promise_track", "reply_update", "self_status", "models", "autonomy_settings", "skill_model", "standing_notes_restore",
@@ -526,10 +526,9 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.equal((await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Lead with the number." })).saved, true);
   assert.equal(state.autonomy.changes.at(-1).actor, "owner");
   assert.equal(state.autonomy.counters, undefined, "Alex's edits do not use the self-edit budget");
-  assert.doesNotMatch(autonomy.edition().text, /Newsletters/, "the system text stays fixed until the next edition");
+  assert.doesNotMatch(autonomy.context.systemText, /Newsletters/, "the system text never changes");
+  assert.match(autonomy.context.packetsText(), /### Never tell me about\n- Newsletters\./, "the packets message shows the edit on the next message");
   assert.match(await chat.message(), /Changed since your standing context was built\n- PROACTIVE PREFERENCES: added "Newsletters\."/);
-  await autonomy.rebuild();
-  assert.match(autonomy.edition().text, /### Never tell me about\n- Newsletters\./);
 
   const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]) });
   assert.equal(sweep.report.name, "report_upkeep");
@@ -844,8 +843,8 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   state = store.peek();
   assert.equal(state.autonomy.nightly.lastDate, "2026-12-01");
   assert.equal(state.autonomy.nightly.slot, 0);
-  assert.match(autonomy.edition().text, /## Current picture\n\n### Who's who\n- \*\*Sam Lee\*\*/);
-  assert.match(autonomy.edition().text, /### Lessons\n- Lead meeting briefs with the open money question\./);
+  assert.match(autonomy.context.packetsText(), /## Current picture\n\n### Who's who\n- \*\*Sam Lee\*\*/);
+  assert.match(autonomy.context.packetsText(), /### Lessons\n- Lead meeting briefs with the open money question\./);
   const snapshot = JSON.parse(mcp.notes.get("executive-text/standing/snapshot-00").content);
   assert.doesNotMatch(snapshot.notes.agents, /open money question/, "the snapshot is taken before the nightly edits");
 
@@ -853,7 +852,7 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   const chat = autonomy.session({ state, text: "Undo what you changed last night, then pause yourself.", supported: new Set() });
   const undone = await run(chat, "standing_notes_restore", { to: "last_night" });
   assert.deepEqual(undone.restored.sort(), ["AGENTS", "CURRENT PICTURE"]);
-  assert.doesNotMatch(autonomy.edition().text, /open money question/);
+  assert.doesNotMatch(autonomy.context.packetsText(), /open money question/);
   assert.equal((await run(chat, "autonomy_settings", { paused: true })).paused, true);
   assert.equal(autonomy.status(state).paused, true);
   assert.deepEqual(await run(chat, "refresh_standing_context", {}), { rebuilt: true, skippedAsUnusable: [] });
@@ -966,7 +965,7 @@ test("a conversation runs on fixed system text with fresh context appended to th
   const { worker, seen, sent, store, time, autonomy } = home;
   await worker.receive(6, "Did Sam reply about the renewal?");
   const first = seen[0].messages;
-  assert.equal(first[0].content, autonomy.edition().text);
+  assert.equal(first[0].content, `${autonomy.context.systemText}\n\n${autonomy.context.packetsText()}`);
   assert.equal(first.length, 2);
   assert.match(first[1].content, /^Did Sam reply about the renewal\?\n\n---\n\n# Extra context\n\n_Assembled automatically/);
   assert.ok(seen[0].tools.includes("standing_note_edit") && seen[0].tools.includes("crm_log_activity"));
@@ -1029,10 +1028,10 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
     judge: judgeBy({ go_ahead: askedFor("paused", "dailytexts", "deliver") }),
     skills: async () => [{ name: "meeting-prep", description: "Summarize the agenda\nand flag open questions." }] });
   await autonomy.start();
-  const text = autonomy.edition().text;
+  const text = autonomy.context.packetsText();
   assert.match(text, /## Skills\n\nA skill is a tested way[^\n]+\n\n- \*\*meeting-prep\*\*: Summarize the agenda and flag open questions\./);
   assert.doesNotMatch(text, /## Tool playbooks/, "the playbook section disappears with the old hints");
-  assert.match(text, /You run your own autonomy with autonomy_settings/);
+  assert.match(autonomy.context.systemText, /You run your own autonomy with autonomy_settings/);
 
   const state = fresh();
   const chat = autonomy.session({ state, supported: new Set(),
@@ -1220,7 +1219,7 @@ test("an overlong draft is tightened into texts, and a due reminder is written f
 
 test("the fixed system text tells it how to text: plain, specific, nothing canned", async () => {
   const { autonomy } = await started();
-  const text = autonomy.edition().text;
+  const text = autonomy.context.systemText;
   const section = text.slice(text.indexOf("## How you text"), text.indexOf("## When to text Alex unprompted"));
   for (const rule of [/Nothing you send is canned/, /could it fit any situation/, /Do not reuse the wording of your recent texts/,
     /Never promise a time/, /plain outcomes, never machinery/, /no asterisks, pound signs/, /Choose a file on purpose, and do not wait to be asked/, /Length alone is never the reason/, /knows the point without opening it/, /never an error code/]) {
@@ -1374,9 +1373,10 @@ test("the system text is identical across restarts when the notes have not chang
   const mcp = fakeVault();
   const first = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning });
   const second = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning + 90 * minute });
-  const earlier = (await first.start()).text;
-  const later = (await second.start()).text;
-  assert.equal(later, earlier, "nothing in the fixed text depends on when it was built, so a cached copy survives a restart");
+  await first.start();
+  await second.start();
+  assert.equal(second.context.systemText, first.context.systemText, "the system text is a constant");
+  assert.equal(second.context.packetsText(), first.context.packetsText(), "nothing in the packets message depends on when it was built, so a cached copy survives a restart");
   const session = second.session({ state: fresh(), text: "Morning.", supported: new Set() });
   assert.match(await session.message(), /Your standing context was built Mon, Nov 30, 11:30 AM\./);
 });
