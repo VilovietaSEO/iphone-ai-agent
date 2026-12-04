@@ -27,7 +27,13 @@ const titleCase = name => name.length <= 3 ? name.toUpperCase() : name[0].toUppe
 const skillLine = ({ name, description }) => `- **${name}**: ${description.replace(/\s+/g, " ")}`;
 const playbookSection = ([name, body]) => `${h3}${titleCase(name)}\n\n${body.replace(/\n/g, " ")}`;
 
-export function renderPackets({ packetTexts, skills = [], playbooks = {}, checkpoint }) {
+function durableMemorySection({ count, oldest }) {
+  const rounded = Math.floor(count / 10) * 10;
+  const date = new Date(oldest).toISOString().slice(0, 10);
+  return `${h2}Durable memory\n\nAbout ${rounded} durable facts, the oldest from ${date}. Search them with memory_recall before you say you do not remember something from the past.`;
+}
+
+export function renderPackets({ packetTexts, skills = [], playbooks = {}, durableMemory, checkpoint }) {
   const packetNamesPresent = packetTexts ? packetNames.filter(name => name in packetTexts) : [];
   return [
     `${h1}Context packets`,
@@ -35,6 +41,7 @@ export function renderPackets({ packetTexts, skills = [], playbooks = {}, checkp
     ...packetNamesPresent.map(name => `${h2}${contextPacketSpecs[name].heading}\n\n${embed(packetTexts[name])}`),
     ...(skills.length ? [`${h2}Skills\n\n${skillRule}\n\n${skills.map(skillLine).join("\n")}`] : []),
     ...(Object.keys(playbooks).length ? [`${h2}Tool playbooks\n\n${Object.entries(playbooks).map(playbookSection).join("\n\n")}`] : []),
+    ...(durableMemory?.count > 0 ? [durableMemorySection(durableMemory)] : []),
     ...(typeof checkpoint === "string" && checkpoint ? [checkpoint] : []),
   ].join("\n\n") + "\n";
 }

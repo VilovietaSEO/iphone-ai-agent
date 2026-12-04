@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { openMemoryDatabase } from "./memory/open-memory-database.mjs";
 import { defaultOpenRouterModel } from "./providers/provider-descriptors.mjs";
 
 const main = fileURLToPath(new URL("./main.mjs", import.meta.url));
@@ -184,6 +185,9 @@ globalThis.fetch = async (url, init) => {
     record("model-catalog");
     return Response.json({ data: config.catalog });
   }
+  if (init?.method === undefined && url === "https://openrouter.ai/api/v1/models?output_modalities=all" && config.durableFixture) {
+    return Response.json({ data: [] });
+  }
   if (init?.method !== "POST") return reject("method");
   let body;
   try { body = JSON.parse(init.body); } catch { return reject("body"); }
@@ -251,6 +255,36 @@ globalThis.fetch = async (url, init) => {
           Object.keys(parameters.properties ?? { missing: true }).length !== 0) return reject("readiness schema");
       record("readiness", { model: body.model, url });
       return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [config.readinessCall] } }] });
+    }
+    if (config.durableFixture) {
+      const tools = body.tools?.map(tool => tool.function?.name) ?? [];
+      const call = (name, args, id = name) => Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
+        { id, type: "function", function: { name, arguments: JSON.stringify(args) } },
+      ] } }] });
+      if (tools.includes("save_checkpoint")) {
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "" } }] });
+      }
+      if (tools.includes("save_facts")) {
+        const { exchanges } = JSON.parse(body.messages.at(-1).content);
+        const first = exchanges.find(exchange => exchange.user === config.durableFixture.quote);
+        if (!first && config.durableFixture.afterRestart) return call("save_facts", { facts: [] });
+        if (!first || first.seq !== 1 || "assistant" in first || "tools" in first) return reject("durable evidence");
+        record("durable-distill");
+        return call("save_facts", { facts: [{ fact: config.durableFixture.fact, kind: "decision",
+          quote: first.user, firstTurn: first.seq, lastTurn: first.seq }] });
+      }
+      const result = body.messages.find(message => message.role === "tool" && message.tool_call_id === "fixture-recall");
+      if (result) {
+        const { matches } = JSON.parse(result.content);
+        if (matches?.[0]?.fact !== config.durableFixture.fact || matches[0].firstTurn !== 1 ||
+            Object.hasOwn(matches[0], "quote")) return reject("durable recall result");
+        record("durable-recall", { sourceTurn: matches[0].firstTurn });
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: "The Atlas annual plan." } }] });
+      }
+      if (body.messages.some(message => message.role === "user" && message.content === config.durableFixture.recallTurn)) {
+        if (!tools.includes("memory_recall")) return reject("durable recall tool");
+        return call("memory_recall", { query: "Atlas annual" }, "fixture-recall");
+      }
     }
     if (config.previewRundown) {
       const name = "report_scheduled_result";
@@ -351,6 +385,7 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
   let run = 0;
   return {
     cloudReceipt,
+    dataDir: join(home, "data"),
     async start({ mode = "run", env = {}, frames = [], turns = [], ...behavior } = {}) {
       const sequence = ++run;
       await writeFile(join(home, "script.json"), JSON.stringify({ run: sequence, frames, turns, observeCloudChild: Boolean(cloudProvider), ...behavior }));
@@ -902,4 +937,36 @@ test("the worker lowers compaction limits only when its active model has a small
     assert.equal(tagged(seen, "model-catalog").length, 1);
     assert.equal(/sets the compaction limit to 91750 tokens/.test(stderr), adjusted);
   }
+});
+
+test("the vault-primary worker distills and archives owner turns locally, then recalls a fact after restart", async t => {
+  const fixture = await setup(t, { cursor: 10 });
+  const durableFixture = { quote: "I chose the Atlas annual plan.", fact: "The owner chose the Atlas annual plan.", recallTurn: "Which Atlas plan did I choose?" };
+  const environment = { EA_TRANSCRIPT: "1", EA_COMPACT_AT_TOKENS: "20000" };
+  await mkdir(fixture.dataDir, { mode: 0o700 });
+  const turns = Array.from({ length: 4 }, (_, index) => ({
+    seq: index + 1, at: Date.UTC(2026, 10, 14, 19, index),
+    user: index === 0 ? durableFixture.quote : `Previous owner message ${index}`,
+    assistant: "Archived output. ".repeat(600),
+  }));
+  await writeFile(join(fixture.dataDir, "transcript.jsonl"), turns.map(turn => JSON.stringify(turn)).join("\n") + "\n");
+  const first = await fixture.start({ env: environment, durableFixture });
+  await first.until(seen => tagged(seen, "durable-distill").length === 1 && tagged(seen, "watch").length === 1);
+  const completed = await first.finish({ stop: true });
+  assert.match(completed.stderr, /Conversation compacted through turn/);
+  const archive = await readFile(join(fixture.dataDir, "archive.jsonl"), "utf8");
+  assert.equal(JSON.parse(archive.split("\n")[0]).user, durableFixture.quote);
+  assert.equal((await fixture.memory()).cursor, 10);
+  const database = openMemoryDatabase({ file: join(fixture.dataDir, "memory", "memory.db") });
+  try {
+    const observed = database.prepare("select fact, first_turn, quote from durable_facts").get();
+    assert.deepEqual({ ...observed }, { fact: durableFixture.fact, first_turn: 1, quote: durableFixture.quote });
+    assert.equal(database.prepare("select count(*) as count from notes").get().count, 0, "vault state stays out of SQLite notes");
+  } finally { database.close(); }
+
+  const second = await fixture.start({ env: environment, frames: [row(11, durableFixture.recallTurn)], durableFixture: { ...durableFixture, afterRestart: true } });
+  await second.until(seen => tagged(seen, "durable-recall").length === 1 && sent(seen));
+  const recalled = await second.finish({ stop: true });
+  assert.equal(tagged(recalled.seen, "durable-recall")[0].sourceTurn, 1);
+  assert.ok(tagged(recalled.seen, "send")[0].args.includes("--text=Assistant · The Atlas annual plan."));
 });

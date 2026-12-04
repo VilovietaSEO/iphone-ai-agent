@@ -36,7 +36,7 @@ Save, correct or remove the line with `standing_note_edit` and `note` set to `me
 The learning pass, the sweeps and the nightly run review this packet.
 
 - In the learning pass, keep at most eight durable facts, commitments, decisions or people notes that should shape future conversations, each with his exact words as the quote. Prefer action replace, with match set to the existing line, over adding a competing line. Skip one-off tasks, transient questions, anything only the assistant said, quoted third parties, pasted documents, hypotheticals, credentials and inferred traits.
-- Nightly, tidy it: merge duplicates, correct what later evidence changed, and remove what no longer matters. Changing nothing is an acceptable outcome.
+- Nightly, tidy it: merge duplicates, correct what later evidence changed, and remove lines that no longer belong in the packet. Durable memory keeps those lines available through `memory_recall`. Changing nothing is an acceptable outcome.
 
 Output contract of the learning pass: items of `{ action: "add" | "replace", section, line, match?, quote }`, at most 8, with `quote` an exact passage from one of Alex's messages. An empty list is normal.
 

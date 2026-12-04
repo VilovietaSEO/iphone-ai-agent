@@ -22,7 +22,7 @@ import { packetSkillName } from "../packets/packet-registry.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
   now, zone, log, mcp, memoryPort, judge, vault, complete,
-  readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
+  readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
 }) {
@@ -569,6 +569,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       return;
     }
     log(`Nightly consolidation ${date}: context packets rebuilt.`);
+    await backfillMemory?.().catch(() => log("Durable memory backfill could not finish."));
   }
 
   function learnDue(state, at) {

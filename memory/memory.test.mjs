@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
@@ -75,16 +76,43 @@ test("sqlite memory: an invalid path is refused, including a parent segment", as
   assert.deepEqual(validateMemoryPath("executive-text/standing/soul"), { ok: true });
 });
 
-test("sqlite memory: the database is in WAL mode, at version 1, with file mode 600", () => {
+test("sqlite memory: the database is in WAL mode, at version 2, with file mode 600", () => {
   const { file } = temporaryDatabase();
   const database = openMemoryDatabase({ file });
   assert.equal(database.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
-  assert.equal(database.prepare("PRAGMA user_version").get().user_version, 1);
+  assert.equal(database.prepare("PRAGMA user_version").get().user_version, 2);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(statSync(dirname(file)).mode & 0o777, 0o700);
-  database.exec("PRAGMA user_version = 2");
+  database.exec("PRAGMA user_version = 3");
   database.close();
   assert.throws(() => openMemoryDatabase({ file }), /newer version/);
+});
+
+test("version 1 upgrades to version 2 without losing notes or replication state", t => {
+  const { directory, file } = temporaryDatabase();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(dirname(file), { recursive: true });
+  const v1 = new DatabaseSync(file);
+  v1.exec(`
+    create table notes(path text primary key, content text not null, revision integer not null, updated_at integer not null);
+    create table outbox(path text primary key, queued_revision integer not null, queued_at integer not null, attempts integer not null default 0);
+    create table replica_state(path text primary key, replica_revision integer not null);
+    insert into notes values ('n/keep', 'Keep this note', 4, 101);
+    insert into outbox values ('n/keep', 4, 101, 1);
+    insert into replica_state values ('n/keep', 3);
+    pragma user_version = 1;
+  `);
+  v1.close();
+  const upgraded = openMemoryDatabase({ file });
+  try {
+    assert.equal(upgraded.prepare("pragma user_version").get().user_version, 2);
+    assert.equal(upgraded.prepare("select content from notes where path = 'n/keep'").get().content, "Keep this note");
+    assert.equal(upgraded.prepare("select queued_revision from outbox").get().queued_revision, 4);
+    assert.equal(upgraded.prepare("select replica_revision from replica_state").get().replica_revision, 3);
+    assert.equal(upgraded.prepare("select count(*) as count from durable_facts").get().count, 0);
+  } finally {
+    upgraded.close();
+  }
 });
 
 test("sqlite memory: a row that fails its schema is reported as unreadable", async () => {

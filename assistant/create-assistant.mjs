@@ -1,3 +1,4 @@
+import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "../permission/create-go-ahead.mjs";
 import { actionTools } from "./build-action-tools.mjs";
 import { during, periodRange, periods } from "../ledger/create-ledger.mjs";
@@ -107,7 +108,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {} }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -530,10 +531,17 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
       rewriteOwnerWords(state, rewrite);
       session?.forget(rewrite);
       hooks?.forget?.(rewrite);
-      await transcript?.rewrite(rewrite).catch(error => {
+      const [transcriptResult, durableResult] = await Promise.allSettled([
+        transcript?.rewrite(rewrite), forgetDurableMemory?.(rewrite),
+      ]);
+      if (transcriptResult.status === "rejected") {
         log("A saved key could not be removed from the conversation transcript.");
-        throw error;
-      });
+        throw transcriptResult.reason;
+      }
+      if (durableResult.status === "rejected") {
+        log("A saved key could not be removed from durable memory.");
+        throw durableResult.reason;
+      }
     };
     for (const tool of credentials?.tools({ run: siteRun, forget }) ?? []) tools.set(tool.name, tool);
     const grantsTools = !runRequest || runRequest.category === "goal" || deferred;
@@ -632,12 +640,13 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
     const verifiedPages = new Set();
     let tapped = false;
     let nudged = false;
+    if (!runRequest && durableStore) tools.set("memory_recall", createRecallTool({ store: durableStore }));
     if (transcriptView) {
-      tools.set("conversation_search", { name: "conversation_search",
+      tools.set("conversation_search", { name: "conversation_search", readOnly: true,
         schema: z.strictObject({ query: z.string().trim().min(2).max(200).describe("Words or names to look for.") }),
         description: "Search your whole conversation with Alex, including older exchanges that were compacted out of view. Returns up to eight matching exchanges, each with an id, a date, a short title from his text and a one-line summary of your reply. Open one with conversation_open to read it.",
         run: async ({ query }) => ({ matches: await transcript.search(query) }) });
-      tools.set("conversation_open", { name: "conversation_open",
+      tools.set("conversation_open", { name: "conversation_open", readOnly: true,
         schema: z.strictObject({
           id: z.string().regex(/^t[1-9]\d{0,9}$/).describe("An exchange id such as t412, from conversation_search or from an earlier or later value."),
           size: z.enum(Object.values(openSize)).optional().describe("exchange: just that one. nearby: three either side, the usual. wide: ten either side. Start small and widen only when you need to."),
@@ -663,7 +672,10 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
     let standingMessage = session ? await session.message({ compacted: !transcriptCheckpoint }) : null;
     const turnContext = () => buildContextMessages(session
       ? { systemText: session.system, packetsText: session.packetsText(transcriptCheckpoint) }
-      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks(), skills: catalog.filter(skill => !skill.manual), checkpoint: transcriptCheckpoint }) });
+      : { systemText: plainSystemText, packetsText: renderPackets({
+        playbooks: connectedPlaybooks(), skills: catalog.filter(skill => !skill.manual), checkpoint: transcriptCheckpoint,
+        durableMemory: !runRequest ? durableStore?.stats() : undefined,
+      }) });
     const rounds = runRequest?.rounds ?? (runRequest?.category === "briefing" ? 30 : runRequest ? 20 : 40);
     const scheduleEffect =name => name.startsWith("scheduled_task_") && name !== "scheduled_task_list";
     const todoEffect = name => name.startsWith("todo_") && name !== "todo_list";
@@ -768,15 +780,24 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
       const given = toolCalls.map(call => call.function.arguments);
       const lookups = new Map();
       const readValidation = new Map();
+      const typedReads = new Map();
+      const beginLookup = (call, tool, args) =>
+        lookups.set(call, Promise.resolve().then(() => tool.run(args)).then(value => ({ value }), error => ({ error })));
       for (const call of toolCalls.slice(0, atOnce)) {
         const tool = offered.find(item => item.name === call.function.name);
-        if (!tool || tool.schema || tool.write) continue;
+        if (!tool || tool.write || (tool.schema && (tool.readOnly !== true || effect(tool.name)))) continue;
         let args;
         try { args = JSON.parse(call.function.arguments); } catch { continue; }
+        if (tool.schema) {
+          if (!args || Array.isArray(args) || typeof args !== "object") continue;
+          const parsed = tool.schema.safeParse(args);
+          if (parsed.success) typedReads.set(call, () => beginLookup(call, tool, parsed.data));
+          continue;
+        }
         const validation = validateDiscoveredArguments(tool.inputSchema, args);
         readValidation.set(call, validation);
         if (validation === "invalid") continue;
-        lookups.set(call, Promise.resolve().then(() => tool.run(args)).then(value => ({ value }), error => ({ error })));
+        beginLookup(call, tool, args);
       }
       for (const [position, call] of toolCalls.entries()) {
         signal.throwIfAborted();
@@ -846,7 +867,13 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", d
                 : acting.get(name)?.outward
                 ? `Alex's own texts do not clearly ask for this exact action, so it was not done.${secondLook} Otherwise save it as a draft where you can, tell him it is ready, and let him say send.`
                 : `This did not look like something Alex asked for or would wave through, so it was not made.${secondLook} Otherwise tell him what you have in mind and ask.` };
-            } else if (lookups.has(call)) {
+            } else if (lookups.has(call) || typedReads.has(call)) {
+              for (const next of toolCalls.slice(position, atOnce)) {
+                if (lookups.has(next)) continue;
+                const start = typedReads.get(next);
+                if (!start) break;
+                start();
+              }
               upstreamOnly = validation === "unsupported";
               const looked = await lookups.get(call);
               if (looked.error) throw looked.error;

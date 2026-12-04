@@ -10,6 +10,7 @@ import { keepSupportedItems } from "./keep-supported-items.mjs";
 import { learnedItemsSchema } from "./learned-items-schema.mjs";
 import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
+import { plainSystemText } from "./plain-prompt.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
 
@@ -24,6 +25,11 @@ test("systemText is a non-empty string with no date, time or year in it", () => 
 
 test("systemText holds no packet, playbook or connection wording", () => {
   for (const banned of ["Reviewed context", "Tool playbooks", "MCP Scraper"]) assert.ok(!systemText.includes(banned), banned);
+  const rule = "Before you say you do not remember something, search your durable memory with memory_recall and your conversation with conversation_search, and use both in the same step when you are unsure which has it.";
+  for (const prompt of [systemText, plainSystemText]) {
+    assert.equal(prompt.split(rule).length - 1, 1);
+    assert.ok(prompt.includes("If one search is unavailable, use the other when offered."));
+  }
 });
 
 test("systemText names every packet skill", () => {
@@ -69,6 +75,28 @@ test("a checkpoint with the compaction note is rendered last and unchanged", () 
   const text = renderPackets({ packetTexts: texts(), playbooks: { mail: "Read mail." }, checkpoint });
   assert.ok(text.trimEnd().endsWith(checkpoint));
   assert.equal(text.split("## Earlier in this conversation").length - 1, 1);
+});
+
+test("an empty or unavailable durable store adds no section", () => {
+  assert.doesNotMatch(renderPackets({ durableMemory: { count: 0, oldest: null } }), /Durable memory/);
+  assert.doesNotMatch(renderPackets({}), /Durable memory/);
+});
+
+test("the durable memory section rounds its count and gives an absolute date", () => {
+  const oldest = Date.parse("2026-12-01T04:15:00Z");
+  const text = renderPackets({ durableMemory: { count: 27, oldest } });
+  assert.match(text, /About 20 durable facts, the oldest from 2026-12-01\. Search them with memory_recall/);
+  assert.equal(text, renderPackets({ durableMemory: { count: 29, oldest } }));
+});
+
+test("the durable memory section comes after playbooks and before the checkpoint", () => {
+  const text = renderPackets({
+    playbooks: { mail: "Read mail." },
+    durableMemory: { count: 10, oldest: Date.parse("2026-12-01") },
+    checkpoint: "## Earlier in this conversation\n\nSummary.",
+  });
+  assert.deepEqual(text.split("\n").filter(line => line.startsWith("## ")),
+    ["## Tool playbooks", "## Durable memory", "## Earlier in this conversation"]);
 });
 
 const skillsDir = new URL("../skills/", import.meta.url);

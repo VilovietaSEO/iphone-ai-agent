@@ -104,7 +104,7 @@ async function started(options = {}) {
   const mcp = options.mcp ?? fakeVault();
   let clock = options.at ?? morning;
   const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => clock, complete: options.complete, seeds: options.seeds,
-    judge: options.judge, log: options.log });
+    judge: options.judge, log: options.log, durableStore: options.durableStore });
   await autonomy.start();
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
 }
@@ -2234,7 +2234,7 @@ test("a yes to something it proposed counts as Alex asking, and lookups in one s
 
 test("a research skill brings its own tools for Alex's work only, carries into the goal it starts, and sends just the finished document", async () => {
   const catalog = await skillCatalog();
-  assert.deepEqual(catalog.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
+  assert.deepEqual(catalog.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "distill-durable-memory", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
   assert.ok(catalog.find(skill => skill.name === "ad-research").tools.includes("view_image"));
   assert.deepEqual(catalog.find(skill => skill.name === "data-viz").tools, []);
 
@@ -2320,7 +2320,7 @@ test("Reddit threads are found first, chosen by the decision model or by Alex, a
   await worker.receive(6, "What skills do you have? Then research roofing buyers on Reddit.");
   assert.ok(seen[0].tools.includes("skills_list") && !seen[0].tools.includes("reddit_threads_find"));
   const listed = JSON.parse(seen[1].messages.at(-1).content).skills;
-  assert.deepEqual(listed.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
+  assert.deepEqual(listed.map(skill => skill.name), ["ad-research", "buyer-research", "cloud-site", "coding-agents", "connections", "dashboard-reporting-design", "data-research", "data-viz", "database-design", "deepen-task", "distill-durable-memory", "evidence-to-product-swarm", "executive-assistant", "html", "image-generation", "interest-follow-up", "mac-development", "make-changelog", "make-pr", "make-readme", "make-release", "market-research", "nextjs", "packet-agents", "packet-heartbeat", "packet-memory", "packet-picture", "packet-preferences", "packet-soul", "packet-tools", "packet-user", "research-system-architecture-diagram", "secure-credentials", "self-upkeep", "site-builder", "skill-maker", "ssh-connection", "systems-design", "tailscale-network", "thorbit", "translate-technical-nuance", "vanilla-page-design"]);
   assert.equal(listed.find(skill => skill.name === "buyer-research").askFor, "/buyer-research");
   assert.ok(seen[2].tools.includes("reddit_threads_find") && seen[2].tools.includes("reddit_threads_read"));
 
@@ -4660,6 +4660,34 @@ test("a nightly edit to MEMORY is refused until packet-memory is loaded and allo
   assert.equal((await edit()).saved, true);
   assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
 });
+
+for (const scenario of ["nightly saves first", "nightly store fails", "owner removal"]) {
+  test(`MEMORY removal: ${scenario}`, async () => {
+    const line = "Atlas changes from monthly to annual.";
+    const stored = [];
+    let mcp;
+    const durableStore = { add(value) {
+      assert.equal(mcp.calls.some(({ name }) => name === "memory_put"), false, "durable write precedes the note write");
+      if (scenario === "nightly store fails") throw Error("fixture durable store failed");
+      stored.push(value);
+    } };
+    const startedUp = await started({ judge: trusting, durableStore, seeds: { memory: `# MEMORY\n\n## Decisions\n- ${line}\n` } });
+    mcp = startedUp.mcp;
+    const session = startedUp.autonomy.session({ state: fresh(), text: "Remove this old Atlas line.",
+      task: scenario === "owner removal" ? undefined : { category: "nightly", journal: [] },
+      supported: new Set(), skills: () => [packetSkillName("memory")] });
+    const result = await run(session, "standing_note_edit", { note: "memory", action: "remove", match: line });
+    if (scenario === "nightly store fails") {
+      assert.equal(result.error, "That line could not be kept in durable memory first.");
+      assert.match(startedUp.autonomy.notes().memory, /Atlas changes/);
+    } else {
+      assert.equal(result.saved, true);
+      assert.doesNotMatch(mcp.notes.get("executive-text/standing/memory").content, /Atlas changes/);
+    }
+    assert.deepEqual(stored, scenario === "nightly saves first"
+      ? [{ fact: line, kind: "decision", source: "packet", observedAt: morning }] : []);
+  });
+}
 
 test("a nightly user_profile_save needs packet-user, and a preference save needs packet-preferences", async () => {
   const known = Array.from({ length: 4 }, (_, index) => `- Fact ${index} about how Alex runs his agency.`).join("\n");

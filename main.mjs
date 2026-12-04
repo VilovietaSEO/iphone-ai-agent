@@ -10,7 +10,7 @@ import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
 import { ownerNamer } from "./assistant/owner-name.mjs";
 import * as prompts from "./packets/plain-prompt.mjs";
-import { hideSkills, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
+import { hideSkills, loadSkill, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
@@ -36,6 +36,7 @@ import { taskListPath } from "./autonomy/on-time.mjs";
 import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
+import { createDurableMemory } from "./durable-memory/create-durable-memory.mjs";
 import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
 import { memoryBackend } from "./memory/memory-port.mjs";
 import { hasSavedNotes, restoreFailedMessage } from "./memory/saved-notes.mjs";
@@ -229,7 +230,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     mcp = withoutScraper();
   }
   const knownPaths = listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath });
-  const { memoryPort, replicated } = chooseMemoryBackend({
+  const { memoryPort, replicated, database: notesDatabase } = chooseMemoryBackend({
     backend, mcp, vault, dataDir, log,
     paths: knownPaths,
   });
@@ -249,6 +250,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   process.on("SIGINT", stop);
   let timer;
   let selfTimer;
+  let durableMemory;
   try {
     if (mode === "check") {
       if (mcp.connected) log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
@@ -342,10 +344,16 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const limit = config.transcriptEnabled ? await readCompactionLimit({
       limit: config.compactAt, model, catalog: configuredModels.catalogs[descriptor.id], log,
     }) : config.compactAt;
-    const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit }) : undefined;
+    durableMemory = createDurableMemory({
+      dataDir, notesDatabase, complete, loadSkillFor: skill => loadSkill.run({ skill }),
+      scrub: credentials.scrub, signal: effects.signal, log,
+    });
+    const durableStore = durableMemory?.store;
+    const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit, beforeArchive: durableMemory?.beforeArchive, log }) : undefined;
+    const backfillMemory = durableMemory && (() => durableMemory.backfill(transcript?.readArchive));
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, memoryPort, vault, complete, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
+      mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
       dataDir, defaultProvider: descriptor.id, usualModel: model, modelCatalogs: configuredModels.catalogs,
@@ -354,7 +362,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log,
+    const assistant = createAssistant({ mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log,
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
@@ -429,8 +437,13 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     if (!process.exitCode) log("Messages watcher stopped on request.");
   } finally {
     stop();
-    await replicated?.flushNow();
-    replicated?.stop();
+    try {
+      await replicated?.flushNow();
+    } finally {
+      replicated?.stop();
+      await durableMemory?.close();
+      notesDatabase?.close();
+    }
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
   }
