@@ -21,7 +21,7 @@ import { createServers, serverTools, withServers } from "./adapters/mcp-servers.
 import { buildTail, prefetch, rosterMatches } from "./extra-context.mjs";
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { deliveryWindow, eventKey, gateLimits, ownerSpoke, release, settleGateDelivery, submit, takeRollup } from "./gate.mjs";
-import { applyEdit, authorized, lintLine, specs } from "./standing.mjs";
+import { applyEdit, authorized, lintLine, contextPacketSpecs } from "./standing.mjs";
 
 const zone = "America/Denver";
 const owner = "+15551234567";
@@ -30,7 +30,7 @@ const minute = 60_000;
 const person = "11111111-2222-4333-8444-555555555555";
 const crmWorkId = "22222222-3333-4444-8555-666666666666";
 const crmProof = (record, receiptId) => ({ ok: true, record, receipt: { receiptId } });
-const blocks = { mail: "Read mail carefully.", crm: "Resolve the record first." };
+const playbooks = { mail: "Read mail carefully.", crm: "Resolve the record first." };
 const fresh = () => ({ version: 1, owner, zone, cursor: 5, tasks: [], history: [] });
 const md = (...lines) => lines.join("\n") + "\n";
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
@@ -88,7 +88,7 @@ function stateStore(initial = fresh()) {
 async function started(options = {}) {
   const mcp = options.mcp ?? fakeVault();
   let clock = options.at ?? morning;
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => clock, complete: options.complete, seeds: options.seeds,
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => clock, complete: options.complete, seeds: options.seeds,
     judge: options.judge, log: options.log });
   await autonomy.start();
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
@@ -161,8 +161,8 @@ const run = (session, name, args) => {
 };
 
 test("edits one line at a time, skips duplicates and refuses ambiguous or oversized changes", () => {
-  const start = specs.memory.template;
-  const added = applyEdit(start, { action: "add", section: "Facts", line: "Riley runs operations at Acme." }, specs.memory.cap);
+  const start = contextPacketSpecs.memory.template;
+  const added = applyEdit(start, { action: "add", section: "Facts", line: "Riley runs operations at Acme." }, contextPacketSpecs.memory.cap);
   assert.match(added.content, /## Facts\n- Riley runs operations at Acme\.\n\n## Preferences/);
   assert.deepEqual(applyEdit(added.content, { action: "add", section: "facts", line: "riley runs operations at acme." }, 10000), { unchanged: true });
   const replaced = applyEdit(added.content, { action: "replace", match: "runs operations", line: "Riley is COO at Acme." }, 10000);
@@ -194,9 +194,9 @@ test("a line must be one clean line, and each note has its own editors", () => {
 });
 
 test("compiles Markdown system text with the most important sections first", () => {
-  const notes = Object.fromEntries(Object.entries(specs).map(([name, spec]) => [name, spec.template]));
+  const notes = Object.fromEntries(Object.entries(contextPacketSpecs).map(([name, spec]) => [name, spec.template]));
   notes.memory = md("# MEMORY", "", "## Facts", "- Sam is COO at Acme.", "", "## Preferences");
-  const text = compileEdition({ notes, blocks, builtAt: morning, zone });
+  const text = compileEdition({ notes, blocks: playbooks, builtAt: morning, zone });
   const order = ["# iPhone AI Agent", "## Who you are", "## Hard limits", "## How you work", "## How you text", "## When to text Alex unprompted",
     "## Voice, character and standing rules", "## His preferences for unprompted texts", "## Alex", "## What you know", "## Current picture",
     "## Working conventions and lessons", "## Upkeep checklist", "## Tool playbooks", "## Managing yourself", "## Reading the Extra context"];
@@ -207,7 +207,7 @@ test("compiles Markdown system text with the most important sections first", () 
   assert.doesNotMatch(text, /### Preferences\n\n##/);
   assert.match(text, /## Alex\n\n_Nothing saved yet\._/);
   assert.match(text, /### Mail\n\nRead mail carefully\./);
-  assert.equal(text, compileEdition({ notes, blocks, builtAt: morning, zone }));
+  assert.equal(text, compileEdition({ notes, blocks: playbooks, builtAt: morning, zone }));
   assert.equal((text.match(/^# /gm) ?? []).length, 1);
 });
 
@@ -891,7 +891,7 @@ test("valid empty and unchanged standing snapshots succeed without writes", asyn
 
 test("a current-format snapshot restores authorized usable notes with revision-checked writes", async () => {
   const agents = md("# AGENTS", "## Lessons", "- Restored fixture note.");
-  const snapshot = JSON.stringify({ at: morning, notes: { agents, heartbeat: "é".repeat(specs.heartbeat.cap), futureNote: { value: 42 } } });
+  const snapshot = JSON.stringify({ at: morning, notes: { agents, heartbeat: "é".repeat(contextPacketSpecs.heartbeat.cap), futureNote: { value: 42 } } });
   const home = await restoreStandingSnapshot(snapshot, { to: "night_before" });
   assert.deepEqual(home.calls[0], { name: "memory_get", args: { vault: "Private", path: "executive-text/standing/snapshot-13" } });
   assert.deepEqual(home.result.restored, ["AGENTS"]);
@@ -922,7 +922,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => time.now, dataDir, judge, ...(learns ? { complete: (...args) => complete(...args) } : {}) });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(learns ? { complete: (...args) => complete(...args) } : {}) });
   await autonomy.start();
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
@@ -1213,7 +1213,7 @@ test("a tapback can be the whole reply, and the assistant chooses it", async () 
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });
   await store.provision(5);
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning });
   await autonomy.start();
   const seen = [];
   const replies = [call("react_to_message", { reaction: "like", only: true }, "tap-1"),
@@ -1351,8 +1351,8 @@ test("a reply that only announces work is sent back to be done, and a model that
 
 test("the system text is identical across restarts when the notes have not changed", async () => {
   const mcp = fakeVault();
-  const first = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning });
-  const second = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => morning + 90 * minute });
+  const first = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning });
+  const second = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => morning + 90 * minute });
   const earlier = (await first.start()).text;
   const later = (await second.start()).text;
   assert.equal(later, earlier, "nothing in the fixed text depends on when it was built, so a cached copy survives a restart");
@@ -1696,7 +1696,7 @@ test("an unusable note is never written over, and a paused assistant leaves its 
   const mcp = fakeVault({ "executive-text/standing/memory": "# MEMORY\n\n## Facts\n" + "- A real fact Alex wrote by hand.\n".repeat(400) });
   const { autonomy } = await started({ mcp });
   const before = mcp.notes.get("executive-text/standing/memory").content;
-  assert.ok(before.length > specs.memory.cap);
+  assert.ok(before.length > contextPacketSpecs.memory.cap);
   const state = fresh();
   const chat = autonomy.session({ state, text: "Remember that Sam prefers calls.", supported: new Set() });
   assert.match((await run(chat, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line: "Sam prefers calls." })).error,
@@ -1943,7 +1943,7 @@ async function live(at = quiet) {
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-live-"));
   const logs = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks, now: () => time.now, dataDir, log: line => logs.push(line), judge });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, log: line => logs.push(line), judge });
   await autonomy.start();
   const seen = [];
   const waiting = [];

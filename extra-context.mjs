@@ -3,7 +3,7 @@ import { draftRecord, autonomyOf, liveInterests, settingsOf } from "./autonomy-s
 import { describeGoalStep } from "./autonomy/goals/describe-goal-step.mjs";
 import { ongoingWork, renderOngoingWork } from "./ongoing/describe-ongoing-work.mjs";
 import { localDay } from "./gate.mjs";
-import { specs } from "./standing.mjs";
+import { contextPacketSpecs } from "./standing.mjs";
 import { openTodos } from "./todos.mjs";
 
 const day = 86_400_000;
@@ -23,7 +23,7 @@ const deliveryLabels = {
 const deliveryLabel = receipt => deliveryLabels[receipt.deliveryOutcome] ?? "Legacy entry without a transport receipt";
 
 function describeChange({ note, action, before, after }) {
-  const title = specs[note].title;
+  const title = contextPacketSpecs[note].title;
   if (action === "add") return `${title}: added ${quote(after)}`;
   if (action === "replace") return `${title}: ${quote(before)} is now ${quote(after)}`;
   if (action === "remove") return `${title}: removed ${quote(before)}`;

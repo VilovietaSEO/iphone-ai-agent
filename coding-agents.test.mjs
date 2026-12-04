@@ -180,7 +180,7 @@ async function household(t, { replies = [], enabled = true, withAutonomy = false
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name) });
     return replies.shift();
   };
-  const autonomy = withAutonomy ? createAutonomy({ mcp, vault: "Private", zone, blocks: {}, now: () => time.now, dataDir: data, judge }) : undefined;
+  const autonomy = withAutonomy ? createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir: data, judge }) : undefined;
   await autonomy?.start();
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone, agents, credentials });
   const sent = [];

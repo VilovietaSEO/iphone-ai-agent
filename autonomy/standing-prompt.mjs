@@ -1,4 +1,4 @@
-import { standingNoteSpecs as specs } from "./standing-note-registry.mjs";
+import { contextPacketSpecs } from "../packets/packet-registry.mjs";
 import { pageCheckRule } from "../preview/page-check-rule.mjs";
 
 const h1 = "# ";
@@ -153,7 +153,7 @@ function embed(content) {
 const titleCase = name => name.length <= 3 ? name.toUpperCase() : name[0].toUpperCase() + name.slice(1);
 
 export function compileStandingPrompt({ notes, blocks = {}, skills = [], builtAt, zone }) {
-  const note = name => `${h2}${specs[name].heading}\n\n${embed(notes[name])}`;
+  const note = name => `${h2}${contextPacketSpecs[name].heading}\n\n${embed(notes[name])}`;
   return [
     `${h1}iPhone AI Agent: standing context`,
     "_This text stays fixed between editions. Anything newer arrives in the Extra context at the end of the latest message._",

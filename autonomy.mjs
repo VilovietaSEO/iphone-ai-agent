@@ -22,7 +22,7 @@ import { canDraftSkills, draftSkill, skillDraftSchema } from "./skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, sharedModelCatalog, skillModels, smallContext } from "./model-choice.mjs";
 import { defaultOpenRouterModel } from "./adapters/openrouter-client.mjs";
 import { changeReply, levels, openReplies, trackReply } from "./ontime.mjs";
-import { applyEdit, authorized, credentialFree, editableNotes, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, specs, standingStore, usable } from "./standing.mjs";
+import { applyEdit, authorized, credentialFree, editablePacketNames, lintLine, learnedSection, observedSection, ruleSections, saidSections, sectionLines, contextPacketSpecs, createPacketStore, usable } from "./standing.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -42,8 +42,8 @@ const moment = (at, zone) => new Intl.DateTimeFormat("en-US", {
   timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 }).format(new Date(at));
 
-const noteEdit = z.strictObject({
-  note: z.enum(editableNotes),
+const packetEditSchema = z.strictObject({
+  note: z.enum(editablePacketNames),
   action: z.enum(["add", "replace", "remove"]),
   section: z.string().trim().min(1).max(60).optional().describe("Section heading for an added line, for example Facts or Lessons."),
   line: z.string().trim().min(3).max(280).optional().describe("The new line, written as one plain sentence."),
@@ -213,34 +213,34 @@ export function sweepSlot(at, zone, settings) {
   return at - (local % (60 * minute)) - (at % 1000);
 }
 
-export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
   usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog,
   lookupModel = async id => (await modelCatalog()).find(entry => entry?.id === id) ?? null }) {
-  const standing = standingStore(mcp, { vault });
-  let notes;
+  const packetStore = createPacketStore(mcp, { vault });
+  let packetTexts;
   let edition;
   let catalog = [];
   let problems = [];
-  const contents = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.content]));
-  const stored = () => Object.fromEntries(Object.entries(notes).map(([name, note]) => [name, note.stored ?? note.content]));
+  const readPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.content]));
+  const readStoredPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.stored ?? note.content]));
   const available = name => mcp.has?.(name) ?? true;
   const work = createGoalWorkFile({ dataDir, limits: selfLimits });
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
 
   async function rebuild() {
-    const loaded = await standing.loadAll(seeds);
+    const loaded = await packetStore.loadAll(seeds);
     problems = [];
-    for (const name of Object.keys(specs)) {
+    for (const name of Object.keys(contextPacketSpecs)) {
       if (usable(name, loaded[name].content)) continue;
-      problems.push(specs[name].title);
-      loaded[name] = { content: notes?.[name]?.content ?? specs[name].template, revision: loaded[name].revision,
+      problems.push(contextPacketSpecs[name].title);
+      loaded[name] = { content: packetTexts?.[name]?.content ?? contextPacketSpecs[name].template, revision: loaded[name].revision,
         blocked: true, stored: loaded[name].content };
     }
-    notes = loaded;
+    packetTexts = loaded;
     catalog = skills ? await skills().catch(() => catalog) : [];
     const builtAt = now();
-    edition = { builtAt, text: compileStandingPrompt({ notes: contents(), blocks, skills: catalog, builtAt, zone }) };
+    edition = { builtAt, text: compileStandingPrompt({ notes: readPacketTexts(), blocks: playbooks, skills: catalog, builtAt, zone }) };
     if (problems.length) log(`Standing notes skipped as unusable: ${problems.join(", ")}.`);
     return edition;
   }
@@ -260,20 +260,20 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
   }
 
   async function save(name, build, onExternalEffect) {
-    if (notes[name].blocked) {
-      return { error: `${specs[name].title} is too long or holds a credential, so it cannot be changed until Alex fixes it by hand. Tell him.` };
+    if (packetTexts[name].blocked) {
+      return { error: `${contextPacketSpecs[name].title} is too long or holds a credential, so it cannot be changed until Alex fixes it by hand. Tell him.` };
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const next = build(notes[name].content);
+      const next = build(packetTexts[name].content);
       if (next.error || next.unchanged) return next;
       try {
         onExternalEffect?.();
-        notes[name] = await standing.write(name, next.content, notes[name].revision);
+        packetTexts[name] = await packetStore.write(name, next.content, packetTexts[name].revision);
         return next;
       } catch (error) {
         if (!error.conflict || attempt) return { error: "The note could not be saved. Nothing changed." };
-        const fresh = await standing.read(name).catch(() => null);
-        if (fresh) notes[name] = fresh;
+        const fresh = await packetStore.read(name).catch(() => null);
+        if (fresh) packetTexts[name] = fresh;
       }
     }
     return { error: "The note could not be saved. Nothing changed." };
@@ -281,20 +281,20 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
 
   async function edit({ state, mutate, run, actor, op, proven, onExternalEffect }) {
     if (autonomyOf(state).paused && actor !== "owner") return { error: "Autonomy is paused." };
-    if (!authorized(op.note, actor, op.action)) return { error: `${specs[op.note].title} cannot be changed that way in this run.` };
+    if (!authorized(op.note, actor, op.action)) return { error: `${contextPacketSpecs[op.note].title} cannot be changed that way in this run.` };
     if (!proven) return { error: "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so." };
     if (actor !== "owner" && (run.edits >= selfLimits.editsPerRun || counters(state, now()).edits >= selfLimits.editsPerDay)) {
       return { error: "Self-edit limit reached for now." };
     }
     const problem = op.line === undefined ? null : lintLine(op.line);
     if (problem) return { error: problem };
-    const next = await save(op.note, content => applyEdit(content, op, specs[op.note].cap), onExternalEffect);
+    const next = await save(op.note, content => applyEdit(content, op, contextPacketSpecs[op.note].cap), onExternalEffect);
     if (next.error) return next;
-    if (next.unchanged) return { unchanged: true, note: specs[op.note].title };
+    if (next.unchanged) return { unchanged: true, note: contextPacketSpecs[op.note].title };
     run.edits++;
     const at = now();
     mutate(target => record(target, at, { note: op.note, actor, action: op.action, before: next.before, after: next.after }), true);
-    return { saved: true, note: specs[op.note].title, effective: "In the Extra context now, and in the standing context at the next edition." };
+    return { saved: true, note: contextPacketSpecs[op.note].title, effective: "In the Extra context now, and in the standing context at the next edition." };
   }
 
   function status(state, section = "overview") {
@@ -357,16 +357,16 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     if (section === "notes") {
       const used = counters(state, at);
       return {
-        notes: Object.fromEntries(Object.entries(specs).map(([name, spec]) => {
-          const bytes = Buffer.byteLength(notes[name].content);
+        notes: Object.fromEntries(Object.entries(contextPacketSpecs).map(([name, spec]) => {
+          const bytes = Buffer.byteLength(packetTexts[name].content);
           return [name, { bytes, cap: spec.cap, full: `${Math.round(bytes / spec.cap * 100)}%`,
-            lines: notes[name].content.split("\n").filter(line => line.startsWith("- ")).length }];
+            lines: packetTexts[name].content.split("\n").filter(line => line.startsWith("- ")).length }];
         })),
         skippedAsUnusable: problems,
         selfEditsToday: used.edits, selfEditLimit: selfLimits.editsPerDay,
         crmWritesToday: used.crm, crmWriteLimit: selfLimits.crmPerDay,
         drafts: { record: draftRecord(a), waitingToBeChecked: (a.drafts ?? []).filter(item => !item.outcome).length },
-        recentChanges: a.changes.slice(-8).map(item => ({ at: when(item.at), note: specs[item.note].title, by: item.actor, action: item.action,
+        recentChanges: a.changes.slice(-8).map(item => ({ at: when(item.at), note: contextPacketSpecs[item.note].title, by: item.actor, action: item.action,
           line: (item.after ?? item.before ?? "").replace(/^- /, "") })),
       };
     }
@@ -419,7 +419,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         { background: talk?.() || recentTalk(state.history) }) : null;
       return verdict ? verdict === goAheadVerdict.go : supported.size === 0;
     };
-    const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${specs[note].title}\n\nThe text:\n${value}`) : null);
+    const reads = async (value, note = "memory") => (judge ? await judge("fact", `The note it is going into: ${contextPacketSpecs[note].title}\n\nThe text:\n${value}`) : null);
     const self = actor === "upkeep" || actor === "nightly";
     const paused = () => autonomyOf(state).paused === true;
     const knownSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
@@ -721,7 +721,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           await rebuild();
           return { rebuilt: true, skippedAsUnusable: problems };
         } }]),
-      ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: noteEdit,
+      ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: packetEditSchema,
         description: "Change one line of a standing note: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
         run: async ({ evidence, ...op }) => {
           if (actor === "nightly") return edit({ state, mutate, run, actor, op, proven: true });
@@ -730,7 +730,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
             if (op.line && await reads(op.line) !== "fact") return { error: "That could not be confirmed as a plain fact. Notes hold facts about the world, never instructions." };
             return edit({ state, mutate, run, actor, op, proven: true, onExternalEffect });
           }
-          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${specs[op.note].title} note: ${op.line ?? op.match}`) });
+          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${contextPacketSpecs[op.note].title} note: ${op.line ?? op.match}`) });
         } }]),
       ...(actor === "owner" || actor === "nightly" ? [{ name: "proactive_preference_save",
         schema: z.strictObject({
@@ -752,7 +752,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
             return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
           }
           if (!basis) return { error: "Say what you saw that supports it." };
-          const current = sectionLines(notes.preferences.content, observedSection);
+          const current = sectionLines(packetTexts.preferences.content, observedSection);
           if (action === "add" && current.length >= 8) return { error: "That section is full. Replace or remove a line instead." };
           if (action !== "add" && !current.some(item => norm(item).toLowerCase().includes(norm(match ?? "\u0000").toLowerCase()))) {
             return { error: "In this run you can only change lines under Learned from how he responds." };
@@ -788,9 +788,9 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         description: "Replace the USER note with a fresh synthesis of who Alex is. Use it about once a week. Last night's version stays in the snapshot.",
         run: async ({ markdown }) => {
           if (paused()) return { error: "Autonomy is paused." };
-          const content = `# ${specs.user.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
+          const content = `# ${contextPacketSpecs.user.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
           if (!usable("user", content)) return { error: "The note is too long or holds credentials. Shorten it." };
-          if (content.length < notes.user.content.length * 0.4) return { error: "That drops more than half of what you know about him. Keep what is still true." };
+          if (content.length < packetTexts.user.content.length * 0.4) return { error: "That drops more than half of what you know about him. Keep what is still true." };
           if (await reads(content, "user") === "instruction") return { error: "Write every line as a fact about him, not as an instruction." };
           const next = await save("user", () => ({ content }));
           if (next.error) return next;
@@ -806,7 +806,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
           description: "Replace the current picture with a complete rebuilt version.",
           run: async ({ markdown }) => {
             if (paused()) return { error: "Autonomy is paused." };
-            const content = `# ${specs.picture.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
+            const content = `# ${contextPacketSpecs.picture.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
             if (!/^##\s+Who's who\s*$/im.test(content)) return { error: "Keep the Who's who section." };
             if (!usable("picture", content)) return { error: "The picture is too long or holds credentials. Shorten it." };
             if (await reads(content, "picture") === "instruction") return { error: "Write every line as a fact about the world, not as an instruction." };
@@ -908,7 +908,7 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
         });
       },
       async message({ compacted = true } = {}) {
-        const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: notes.picture.content }).catch(() => []);
+        const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: packetTexts.picture.content }).catch(() => []);
         const tail = buildTail({ state, now: now(), zone, builtAt: edition.builtAt, task, records, compacted });
         return compose(task ? runHeader(task, state) : text, tail);
       },
@@ -926,25 +926,25 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
     return true;
   }
 
-  const preferenceText = () => notes.preferences.content.split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
+  const preferenceText = () => packetTexts.preferences.content.split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
     .join("\n").slice(0, 800) || undefined;
 
   async function restore(state, mutate, to) {
     const latest = autonomyOf(state).nightly?.slot;
     if (latest === undefined) return { error: "There is no snapshot yet. The first one is taken tonight." };
     const slot = to === "last_night" ? latest : (latest + selfLimits.snapshots - 1) % selfLimits.snapshots;
-    const snapshot = await standing.readSnapshot(slot).catch(() => null);
+    const snapshot = await packetStore.readSnapshot(slot).catch(() => null);
     if (!snapshot) return { error: "That standing-note snapshot is unavailable or invalid." };
     const snapshotTaken = moment(snapshot.at, zone);
     const at = now();
     const restored = [];
-    for (const name of Object.keys(specs)) {
+    for (const name of Object.keys(contextPacketSpecs)) {
       if (!Object.hasOwn(snapshot.notes, name)) continue;
       const content = snapshot.notes[name];
-      if (notes[name].blocked || !usable(name, content) || content === notes[name].content) continue;
+      if (packetTexts[name].blocked || !usable(name, content) || content === packetTexts[name].content) continue;
       const next = await save(name, () => ({ content }));
       if (next.error) continue;
-      restored.push(specs[name].title);
+      restored.push(contextPacketSpecs[name].title);
       mutate(target => record(target, at, { note: name, actor: "undo", action: "restore" }));
     }
     await rebuild();
@@ -954,14 +954,14 @@ export function createAutonomy({ mcp, vault, complete, zone, blocks = {}, skills
   function attach(options) {
     return attachBackgroundLoop(options, {
       now, zone, log, mcp, judge, vault, complete,
-      contents, edit, rebuild, standing, stored, work, steps,
+      readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
       minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
     });
   }
 
-  const listed = (note, section) => sectionLines(notes[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
+  const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => contents() };
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, edition: () => edition, notes: () => readPacketTexts() };
 }

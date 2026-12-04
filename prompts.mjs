@@ -31,7 +31,7 @@ corrections and live TODO records supersede older checkpoint summaries.
 
 ${pageCheckRule}`;
 
-export const blocks = {
+export const playbooks = {
   mail: `Read relevant sources and inventory cheaply. Read important threads in full. A rundown means the
 past 24 hours and a weekly recap seven days unless Alex says otherwise. Skip routine promotions,
 receipts and FYIs unless materially relevant. For drafts in Alex’s voice, resolve the recipient
@@ -90,7 +90,7 @@ const keywords = {
 
 export function systemPrompt(text, task, usedTools, skills = []) {
   const read = [...usedTools].join(" ");
-  const active = Object.keys(blocks).filter(name => keywords[name].test(text) || keywords[name].test(read) ||
+  const active = Object.keys(playbooks).filter(name => keywords[name].test(text) || keywords[name].test(read) ||
     (task && (name === "mail" || name === "tasks")));
   const mode = task ? `This private run is a ${task.category}.
 For a watch, return quiet when there is nothing useful, or deferred when it should be checked next time.
@@ -104,5 +104,5 @@ the available tools and permissions. Load referenced material only when needed. 
 requests their descriptions do not cover. An explicitly invoked skill is already in the context packet.
 ${JSON.stringify(skills.map(({ name, description }) => ({ name, description })))}` : null;
   return [core, mode, ...(discovery ? [discovery] : []), ...(task?.category === "watch" ? [proactiveJudgment] : []),
-    ...active.map(name => blocks[name])].join("\n\n");
+    ...active.map(name => playbooks[name])].join("\n\n");
 }

@@ -1,6 +1,6 @@
 import { calendarSchema, trackedCommitmentSchema } from "./ontime.mjs";
 import { z } from "zod";
-import { noteNames } from "./autonomy/standing-note-registry.mjs";
+import { packetNames } from "./packets/packet-registry.mjs";
 import { goalSchema } from "./autonomy/goals/goal.mjs";
 import { modelPattern } from "./model-choice.mjs";
 
@@ -11,7 +11,7 @@ const deliveryOutcome = z.enum(["attempted", "accepted", "unknown"]);
 const gateMeetings = z.array(z.strictObject({ start: at, end: at })).max(24);
 export const calendarCoverageMs = 18 * 60 * 60_000;
 
-export { noteNames };
+export { packetNames };
 export const messageKinds = ["did", "look", "decide", "prepared", "alert", "watch"];
 
 const outboxItem = z.strictObject({
@@ -101,7 +101,7 @@ export const autonomySchema = z.strictObject({
     outcome: z.enum(draftOutcomes).optional() })).max(12).optional(),
   outcomes: z.array(z.strictObject({ at, outcome: z.enum(draftOutcomes) })).max(40).optional(),
   changes: z.array(z.strictObject({
-    at, note: z.enum(noteNames),
+    at, note: z.enum(packetNames),
     actor: z.enum(["owner", "learn", "upkeep", "nightly", "undo"]),
     action: z.enum(["add", "replace", "remove", "rewrite", "restore"]),
     before: text(280).optional(), after: text(280).optional(),

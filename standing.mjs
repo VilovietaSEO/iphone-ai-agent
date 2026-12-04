@@ -1,7 +1,7 @@
 import { historyPair } from "./compaction.mjs";
-import { standingNoteSpecs as specs } from "./autonomy/standing-note-registry.mjs";
+import { contextPacketSpecs } from "./packets/packet-registry.mjs";
 
-export { standingNoteSpecs as specs, observedSection, editableNotes, ruleSections, learnedSection } from "./autonomy/standing-note-registry.mjs";
+export { contextPacketSpecs, observedSection, editablePacketNames, ruleSections, learnedSection } from "./packets/packet-registry.mjs";
 
 const lastDateMs = 8_640_000_000_000_000;
 // JSON.parse produces plain objects for JSON records.
@@ -20,7 +20,7 @@ export function sectionLines(content, section) {
 const norm = value => value.replace(/\s+/g, " ").trim();
 
 export const credentialFree = value => historyPair(0, value, "").user === value;
-export const authorized = (note, actor, action) => specs[note]?.editors[actor]?.includes(action) ?? false;
+export const authorized = (note, actor, action) => contextPacketSpecs[note]?.editors[actor]?.includes(action) ?? false;
 
 export function lintLine(line) {
   if (typeof line !== "string" || /[\r\n]/.test(line)) return "Use one line.";
@@ -73,10 +73,10 @@ function bounded(lines, cap, change) {
 
 export function usable(name, content) {
   return typeof content === "string" && content.trim().length > 0 &&
-    Buffer.byteLength(content) <= specs[name].cap && credentialFree(content);
+    Buffer.byteLength(content) <= contextPacketSpecs[name].cap && credentialFree(content);
 }
 
-export function standingStore(mcp, { vault, base = "executive-text/standing" }) {
+export function createPacketStore(mcp, { vault, base = "executive-text/standing" }) {
   const path = name => `${base}/${name}`;
   const same = (value, target) => typeof value === "string" && value.replace(/\.md$/, "") === target;
 
@@ -93,7 +93,7 @@ export function standingStore(mcp, { vault, base = "executive-text/standing" }) 
   async function write(name, content, revision) {
     const result = await mcp.call("memory_put", { vault, path: path(name), content,
       ...(revision ? { baseRevision: revision }
-        : { title: `iPhone AI Agent — ${specs[name]?.title ?? name}`, props: { embed: false } }) });
+        : { title: `iPhone AI Agent — ${contextPacketSpecs[name]?.title ?? name}`, props: { embed: false } }) });
     if (result?.ok && same(result.note?.path, path(name)) && Number.isSafeInteger(result.note.revision)) {
       if (!revision || result.note.revision > revision) return { content, revision: result.note.revision };
       const back = await read(name);
@@ -108,9 +108,9 @@ export function standingStore(mcp, { vault, base = "executive-text/standing" }) 
   return {
     read, write,
     async loadAll(seeds = {}) {
-      const entries = await Promise.all(Object.keys(specs).map(async name => {
+      const entries = await Promise.all(Object.keys(contextPacketSpecs).map(async name => {
         const found = await read(name);
-        return [name, found ?? { content: seeds[name] ?? specs[name].template, revision: 0 }];
+        return [name, found ?? { content: seeds[name] ?? contextPacketSpecs[name].template, revision: 0 }];
       }));
       return Object.fromEntries(entries);
     },
@@ -126,7 +126,7 @@ export function standingStore(mcp, { vault, base = "executive-text/standing" }) 
         if (!jsonRecord(parsed)) return null;
         const { at, notes } = parsed;
         if (!Number.isSafeInteger(at) || at < 0 || at > lastDateMs || !jsonRecord(notes)) return null;
-        if (Object.keys(specs).some(name => Object.hasOwn(notes, name) && typeof notes[name] !== "string")) return null;
+        if (Object.keys(contextPacketSpecs).some(name => Object.hasOwn(notes, name) && typeof notes[name] !== "string")) return null;
         return { at, notes };
       } catch {
         return null;

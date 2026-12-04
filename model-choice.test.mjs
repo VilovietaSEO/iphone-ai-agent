@@ -59,7 +59,7 @@ async function household({ replies = [], judge = trusting } = {}) {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name), model: options?.model });
     return replies.shift();
   };
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks: {}, now: () => time.now, dataDir, judge, complete, usualModel: usual,
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir, judge, complete, usualModel: usual,
     skills: () => skillCatalog(), modelCatalog: async () => [] });
   await autonomy.start();
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone });
@@ -88,7 +88,7 @@ async function ownerSession({ text = "Use the big Claude model for page design."
     tested.push({ messages, tools: tools.map(item => item.function.name), model: options?.model });
     return ready.includes(options?.model) ? call("ready", {}) : { content: "I cannot do that." };
   };
-  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, blocks: {}, now: () => morning, judge, complete, usualModel: usual,
+  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone, playbooks: {}, now: () => morning, judge, complete, usualModel: usual,
     skills: async () => catalog, modelCatalog, ...(lookupModel ? { lookupModel } : {}) });
   await autonomy.start();
   const session = autonomy.session({ state, text, task, supported: new Set(), skills: () => inUse });

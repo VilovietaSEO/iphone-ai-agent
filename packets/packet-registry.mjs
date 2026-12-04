@@ -5,7 +5,7 @@ const page = (title, sections) => [`# ${title}`, ...Object.entries(sections)
 export const observedSection = "Learned from how he responds";
 export const ruleSections = { allow: "Go ahead without asking", ask: "Always ask first" };
 export const learnedSection = "Learned go-aheads";
-export const standingNoteSpecs = {
+export const contextPacketSpecs = {
   soul: {
     title: "SOUL", heading: "Voice, character and standing rules", cap: 3000,
     editors: { owner: everything },
@@ -69,5 +69,5 @@ export const standingNoteSpecs = {
   },
 };
 
-export const noteNames = Object.keys(standingNoteSpecs);
-export const editableNotes = noteNames.filter(name => name !== "picture");
+export const packetNames = Object.keys(contextPacketSpecs);
+export const editablePacketNames = packetNames.filter(name => name !== "picture");

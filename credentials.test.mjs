@@ -79,7 +79,7 @@ async function household(t, { replies = [] } = {}) {
     return replies.shift();
   };
   const credentials = createCredentials({ dataDir: data, now: () => time.now });
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, blocks: {}, now: () => time.now, dataDir: data, judge, log });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir: data, judge, log });
   await autonomy.start();
   const transcript = createTranscript({ dir: data, now: () => time.now });
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone, transcript, credentials, log,

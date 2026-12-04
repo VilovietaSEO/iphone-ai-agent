@@ -342,7 +342,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit: config.compactAt }) : undefined;
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, vault, complete, zone, blocks: prompts.blocks ?? {}, log, seeds: { user: seedUser(ownerContext) },
+      mcp, vault, complete, zone, playbooks: prompts.playbooks ?? {}, log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
       dataDir, usualModel: model,

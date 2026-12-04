@@ -21,7 +21,7 @@ import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
   now, zone, log, mcp, judge, vault, complete,
-  contents, edit, rebuild, standing, stored, work, steps,
+  readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps,
   minute, day, week, moment, learnPass, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
 }) {
@@ -462,7 +462,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const pairs = state.history.filter(pair => (pair.at ?? 0) > since);
     if (!pairs.length) return;
     const known = liveInterests(state.autonomy, now());
-    const { items, interests: noticed, motions } = await during("learning", () => learnPass({ complete, pairs, notes: contents(), interests: known }));
+    const { items, interests: noticed, motions } = await during("learning", () => learnPass({ complete, pairs, notes: readPacketTexts(), interests: known }));
     const scratch = structuredClone(state);
     const journal = [];
     const run = { edits: 0, crm: 0 };
@@ -546,7 +546,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     if (state.autonomy?.nightly?.lastDate === date) return;
     const slot = ((state.autonomy?.nightly?.slot ?? -1) + 1) % selfLimits.snapshots;
     await rebuild();
-    await standing.snapshot(slot, stored(), now());
+    await packetStore.snapshot(slot, readStoredPacketTexts(), now());
     const nightlyRun = { category: "nightly", title: "Nightly consolidation", instruction: "Nightly consolidation", nextAt: now(),
       rounds: 40, timeoutMs: 600_000, journal: [], effectJournal: [], skills: ["self-upkeep"], profileDue: now() - (state.autonomy?.profileAt ?? 0) >= week };
     const result = await assistant.run(structuredClone(state), nightlyRun).catch(() => ({}));
