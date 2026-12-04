@@ -11,6 +11,7 @@ import { chooseMemoryBackend } from "./choose-memory-backend.mjs";
 import { createNullMcpClient } from "../adapters/create-null-mcp-client.mjs";
 import { createReplicatedMemory } from "./create-replicated-memory.mjs";
 import { listKnownMemoryPaths } from "./list-known-memory-paths.mjs";
+import { restoreFailedMessage } from "./saved-notes.mjs";
 import { readMemorySetting } from "./read-memory-setting.mjs";
 import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
@@ -225,6 +226,11 @@ test("replica action: a note that is not pending and changed in the replica is p
   assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 4, recordedReplicaRevision: 4 }), replicaAction.nothing);
 });
 
+test("replica action: a local note with no recorded replica revision is never overwritten by the replica", () => {
+  assert.equal(decideReplicaAction({ localExists: true, pending: false, replicaRevision: 3, recordedReplicaRevision: undefined }), replicaAction.localWins);
+  assert.equal(decideReplicaAction({ localExists: true, pending: true, replicaRevision: 3, recordedReplicaRevision: undefined }), replicaAction.localWins);
+});
+
 test("replica action: a note missing locally that the replica has is pulled", () => {
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: 2, recordedReplicaRevision: undefined }), replicaAction.pull);
   assert.equal(decideReplicaAction({ localExists: false, pending: false, replicaRevision: undefined, recordedReplicaRevision: undefined }), replicaAction.nothing);
@@ -276,10 +282,75 @@ test("flush outbox: a failure leaves the note queued and counts an attempt", asy
   assert.equal(lines[0].includes("private words"), false);
 });
 
-test("flush outbox: a conflict leaves the note queued", async () => {
+test("flush outbox: a failing note first in the queue does not block the note behind it", async () => {
+  const fixture = createFlushFixture(async (name, args) => {
+    if (args.path === "n/a-poison") throw new Error("offline");
+    return { ok: true, note: { path: `${args.path}.md`, revision: 1 } };
+  });
+  await fixture.write("n/a-poison", "bad");
+  await fixture.write("n/good", "fine");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 1 });
+  assert.deepEqual(fixture.ledger.pending().map(row => [row.path, row.attempts]), [["n/a-poison", 1]]);
+  assert.equal(fixture.ledger.replicaRevisionOf("n/good"), 1);
+});
+
+test("flush outbox: a schema failure on one note does not block the note behind it", async () => {
+  const fixture = createFlushFixture(async (name, args) => args.path === "n/a-poison"
+    ? { nonsense: true }
+    : { ok: true, note: { path: `${args.path}.md`, revision: 1 } });
+  await fixture.write("n/a-poison", "bad");
+  await fixture.write("n/good", "fine");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 1 });
+});
+
+test("flush outbox: a failed note waits, doubling up to ten minutes, before it is tried again", async () => {
+  const fixture = createFlushFixture(async () => { throw new Error("offline"); });
+  await fixture.write("n/down", "text");
+  const clock = { at: 1_000_000 };
+  const nextTry = new Map();
+  const flush = () => flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory: { call: async (name, args) => { fixture.calls.push({ name, args }); throw new Error("offline"); } }, vault: "Private", now: () => clock.at, nextTry });
+  const waitUntilTried = async () => {
+    const before = fixture.calls.length;
+    let waited = 0;
+    while (fixture.calls.length === before) {
+      await flush();
+      if (fixture.calls.length === before) { clock.at += 1000; waited += 1000; }
+    }
+    return waited;
+  };
+  await flush();
+  assert.equal(fixture.calls.length, 1);
+  assert.equal(await waitUntilTried(), 30_000);
+  assert.equal(await waitUntilTried(), 60_000);
+  assert.equal(await waitUntilTried(), 120_000);
+  for (let turn = 0; turn < 4; turn += 1) await waitUntilTried();
+  assert.equal(await waitUntilTried(), 600_000);
+});
+
+test("flush outbox: a conflict keeps the vault text under conflicts, records its revision and the local version is pushed in the same flush", async () => {
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path: "n/conflict", content: "vault edit" });
+  const lines = [];
+  const fixture = createFlushFixture((name, args) => vault.call(name, args));
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  fixture.ledger.recordReplicaRevision("n/conflict", 0);
+  await fixture.write("n/conflict", "local edit");
+  const replicaMemory = { call: (name, args) => vault.call(name, args) };
+  const result = await flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory, vault: "Private", conflictsDir, log: line => lines.push(line) });
+  assert.deepEqual(result, { pushed: 1, remaining: 0 });
+  assert.equal((await vault.call("memory_get", { path: "n/conflict" })).note.content, "local edit");
+  const [kept] = readdirSync(conflictsDir);
+  assert.equal(readFileSync(join(conflictsDir, kept), "utf8"), "vault edit");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/conflict"), 2);
+  assert.deepEqual(lines, ["1 note(s) changed in the vault and here; the local versions were kept."]);
+});
+
+test("flush outbox: a conflict that cannot be resolved leaves the note queued", async () => {
   const fixture = createFlushFixture(async () => ({ ok: false, conflict: true }));
   await fixture.write("n/conflict", "text");
-  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 1 });
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  const result = await flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger, replicaMemory: { call: async () => ({ ok: false, conflict: true }) }, vault: "Private", conflictsDir });
+  assert.deepEqual(result, { pushed: 0, remaining: 1 });
   assert.equal(fixture.ledger.replicaRevisionOf("n/conflict"), undefined);
 });
 
@@ -287,6 +358,13 @@ test("flush outbox: an empty outbox makes no replica call", async () => {
   const fixture = createFlushFixture(async () => ({ ok: true, note: { path: "x.md", revision: 1 } }));
   assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 0 });
   assert.equal(fixture.calls.length, 0);
+});
+
+test("flush outbox: a replica result with extra fields is accepted", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: true, conflict: false, extra: 1, note: { path: "n/extra.md", revision: 3, title: "t" } }));
+  await fixture.write("n/extra", "text");
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 0 });
+  assert.equal(fixture.ledger.replicaRevisionOf("n/extra"), 3);
 });
 
 const createReconcileFixture = () => {
@@ -345,6 +423,30 @@ test("reconcile: both changed keeps the local version and saves the replica's te
   assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault edit");
   assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 2);
   assert.equal(fixture.ledger.pending().length, 1);
+});
+
+test("reconcile: a local-only edit with no recorded replica revision stays local and the vault text goes to conflicts", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "vault version" });
+  await fixture.localMemory.call("memory_put", { path: "n/one", content: "LOCAL-ONLY EDIT" });
+  await fixture.reconcile();
+  assert.equal(await localText(fixture, "n/one"), "LOCAL-ONLY EDIT");
+  const [kept] = readdirSync(fixture.conflictsDir);
+  assert.equal(readFileSync(join(fixture.conflictsDir, kept), "utf8"), "vault version");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 1);
+  assert.deepEqual(fixture.ledger.pending().map(row => row.path), ["n/one"]);
+});
+
+test("reconcile: a replica result with extra fields is accepted", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "first" });
+  const original = fixture.replicaMemory.call.bind(fixture.replicaMemory);
+  fixture.replicaMemory.call = async (name, args) => {
+    const result = await original(name, args);
+    return result.ok ? { ...result, conflict: false, extra: 1, note: { ...result.note, title: "t" } } : result;
+  };
+  assert.deepEqual(await fixture.reconcile(), { reachable: true });
+  assert.equal(await localText(fixture, "n/one"), "first");
 });
 
 test("reconcile: an unreachable replica returns reachable false and changes nothing", async () => {
@@ -410,9 +512,10 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const replica = createReferencePort();
   const outage = { down: false };
+  const clock = { at: 0 };
   const { memory, ledger, replicaCalls } = createReplicatedFixture({
     call: (name, args) => outage.down ? Promise.reject(new Error("offline")) : replica.call(name, args),
-  });
+  }, { now: () => clock.at });
   await memory.call("memory_put", { path: "n/one", content: "first" });
   t.mock.timers.tick(1999);
   await drain();
@@ -427,10 +530,83 @@ test("replicated memory: a put is pushed after the debounce and the queue drains
   await drain();
   assert.equal(ledger.pending().length, 1);
   outage.down = false;
+  clock.at += 60000;
   t.mock.timers.tick(60000);
   await drain();
   assert.equal((await replica.call("memory_get", { path: "n/one" })).note.content, "second");
   assert.equal(ledger.pending().length, 0);
+  memory.stop();
+});
+
+test("replicated memory: nothing is pushed until a reconcile has read the path, and the first push carries the vault revision", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const vaultPort = createReferencePort();
+  await vaultPort.call("memory_put", { path: "n/one", content: "vault version" });
+  const outage = { down: true };
+  const puts = [];
+  const { memory, ledger } = createReplicatedFixture({
+    call: (name, args) => {
+      if (name === "memory_put") puts.push(args);
+      return outage.down ? Promise.reject(new Error("offline")) : vaultPort.call(name, args);
+    },
+  });
+  await memory.call("memory_put", { path: "n/one", content: "LOCAL-ONLY EDIT" });
+  await memory.start();
+  t.mock.timers.tick(2000);
+  await drain();
+  assert.deepEqual(puts, []);
+  outage.down = false;
+  t.mock.timers.tick(60000);
+  for (let turn = 0; turn < 200 && ledger.pending().length > 0; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].baseRevision, 1);
+  assert.equal((await vaultPort.call("memory_get", { path: "n/one" })).note.content, "LOCAL-ONLY EDIT");
+  assert.equal(ledger.pending().length, 0);
+  memory.stop();
+});
+
+test("replicated memory: steady writes are still flushed ten seconds after the first one", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory, replicaCalls } = createReplicatedFixture(createReferencePort());
+  await memory.call("memory_put", { path: "n/one", content: "write 0" });
+  for (let write = 1; write <= 6; write += 1) {
+    t.mock.timers.tick(1500);
+    await memory.call("memory_put", { path: "n/one", content: `write ${write}` });
+  }
+  await drain();
+  assert.equal(replicaCalls.length, 0);
+  t.mock.timers.tick(1000);
+  await drain();
+  assert.ok(replicaCalls.length > 0);
+  memory.stop();
+});
+
+test("replicated memory: start returns at once when the local database has notes and waits for a restore when it is empty", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = { call: () => new Promise(() => {}) };
+  const filled = createReplicatedFixture(slow);
+  await filled.memory.call("memory_put", { path: "n/one", content: "local" });
+  await filled.memory.start();
+  filled.memory.stop();
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path: "n/one", content: "from the vault" });
+  const empty = createReplicatedFixture({ call: async (name, args) => { await new Promise(resolve => setImmediate(resolve)); return vault.call(name, args); } });
+  await empty.memory.start();
+  assert.equal((await empty.memory.call("memory_get", { path: "n/one" })).note.content, "from the vault");
+  empty.memory.stop();
+});
+
+test("replicated memory: start rejects with the restore message when the vault is unreachable and the local database is empty", async () => {
+  const { memory } = createReplicatedFixture({ call: () => Promise.reject(new Error("offline")) });
+  await assert.rejects(memory.start(), { message: restoreFailedMessage });
+  memory.stop();
+});
+
+test("replicated memory: start resolves when the vault is unreachable but the local database has notes", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { memory } = createReplicatedFixture({ call: () => Promise.reject(new Error("offline")) });
+  await memory.call("memory_put", { path: "n/one", content: "local" });
+  await memory.start();
   memory.stop();
 });
 
@@ -485,6 +661,11 @@ test("choose backend: scraper returns the vault port and local never replicates"
   const local = chooseFixture({ backend: "local" });
   assert.equal(local.chosen.kind, "local");
   assert.equal(local.chosen.replicated, undefined);
+});
+
+test("choose backend: scraper never opens the local database", () => {
+  const { dataDir } = chooseFixture({ backend: "scraper" });
+  assert.equal(existsSync(join(dataDir, "memory", "memory.db")), false);
 });
 
 test("choose backend: the chosen kind is logged once", () => {

@@ -4,8 +4,10 @@ import { z } from "zod";
 import { credentialNamePattern } from "./credentials.mjs";
 import { clientInfo, handshakeVersion } from "./mcp-client-info.mjs";
 import { connectStdioServer } from "./connect-stdio-server.mjs";
+import { shortestHidableSecret } from "./hide-secrets.mjs";
 import { findProgram } from "./find-program.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
+import { quoteCommandLine } from "./quote-command-line.mjs";
 import { refuseServerCommand } from "./refuse-server-command.mjs";
 import { savedServerSchema } from "./saved-server-schema.mjs";
 
@@ -135,7 +137,7 @@ const reason = error => (error?.status === 401 || error?.status === 403
 
 const refusal = error => (error?.status === 401 || error?.status === 403 ? "the server refused the key." : reason(error));
 
-export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [] }) {
+export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [], stdio = process.env.EA_STDIO_SERVERS !== "0" }) {
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
   const fixed = [];
@@ -159,14 +161,34 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         server: server.id, remote: tool.name }];
     });
   };
+  const refuseProgram = message => Object.assign(new Error(message), { toolError: message });
   async function openProgram(server) {
+    if (!stdio) throw refuseProgram("command servers are switched off (EA_STDIO_SERVERS=0).");
+    const missing = Object.values(server.envCredentials ?? {}).find(name => !credentials?.has(name));
+    if (missing) throw refuseProgram(`the key saved under ${missing} is gone, so the program was not started. Save it again or remove this server.`);
     if (workbench) await mkdir(workbench, { recursive: true, mode: 0o700 });
-    const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).flatMap(([name, saved]) => (credentials?.has(saved) ? [[name, credentials.value(saved)]] : [])));
+    const env = Object.fromEntries(Object.entries(server.envCredentials ?? {}).map(([name, saved]) => [name, credentials.value(saved)]));
+    const tooShort = Object.keys(env).find(name => env[name].length < shortestHidableSecret);
+    if (tooShort) throw Object.assign(new Error("A saved key is too short."), { toolError: `The key saved under ${server.envCredentials[tooShort]} is shorter than ${shortestHidableSecret} characters, so it cannot be kept out of error messages. Use a longer key.` });
     return connectStdio({ command: server.command, args: server.args, env, cwd: workbench, log });
   }
   async function open(server) {
     const link = server.command ? await openProgram(server) : await connect({ url: server.url, header: server.header, request });
     return { link, tools: entries(server, link.tools), instructions: link.instructions, listedAt: now() };
+  }
+  const hasEnded = state => state?.link?.isOpen?.() === false;
+  async function reconnect(id) {
+    const state = live.get(id);
+    const server = [...saved, ...fixed].find(item => item.id === id);
+    if (!server || !hasEnded(state)) return state;
+    try {
+      const next = await open(server);
+      live.set(id, next);
+      merged = null;
+      return next;
+    } catch {
+      return state;
+    }
   }
   async function persist() {
     if (!file) return;
@@ -236,9 +258,9 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         await this.ready();
         for (const server of [...saved, ...fixed]) {
           const state = live.get(server.id);
-          if (state?.link && now() - state.listedAt < freshMs) continue;
+          if (state?.link && !hasEnded(state) && now() - state.listedAt < freshMs) continue;
           try {
-            if (state?.link) {
+            if (state?.link && !hasEnded(state)) {
               const tools = entries(server, await state.link.list());
               live.set(server.id, { ...state, tools, listedAt: now() });
             } else live.set(server.id, await open(server));
@@ -251,7 +273,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       return relisting;
     },
     async call(name, args, timeoutMs) {
-      const state = live.get(name.split("__")[0]);
+      const id = name.split("__")[0];
+      const state = await reconnect(id);
       const tool = state?.tools.find(item => item.name === name);
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
       return state.link.call(tool.remote, args, timeoutMs);
@@ -283,7 +306,10 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         : { ...base, url: address.href, ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
       let state;
       try { state = await open(server); } catch (error) { return { error: `It was not connected: ${reason(error)}` }; }
-      if (!state.tools.length) return { error: "It connected but offers no tools, so it was not kept." };
+      if (!state.tools.length) {
+        state.link?.close?.();
+        return { error: "It connected but offers no tools, so it was not kept." };
+      }
       saved.push(server);
       live.set(id, state);
       settle();
@@ -401,7 +427,7 @@ export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO
       ...(stdio ? stdioFields : {}),
     }),
     description: `Connect another MCP server so that its tools join your list in search_tools and load the same way as the rest.${stdio ? " It is either a remote server at an address or a program on this Mac given as a command." : ""} Use it only when Alex gives you the address or the command and asks you to connect it. It works for a server that needs no sign-in or takes an API key or token. One that signs in through a browser cannot be added this way yet; tell him so.`,
-    describe: change => `Connect the MCP server "${change.name}" ${change.command !== undefined ? `by running ${[change.command, ...(change.args ?? [])].join(" ")}${Object.values(change.env ?? {}).length ? `, giving it the saved keys ${Object.values(change.env).join(", ")}` : ""}` : `at ${change.url}`}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
+    describe: change => `Connect the MCP server "${change.name}" ${change.command !== undefined ? `by running ${quoteCommandLine(change.command, change.args)}${Object.values(change.env ?? {}).length ? `, giving it the saved keys ${Object.values(change.env).join(", ")}` : ""}` : `at ${change.url}`}${change.credential ? `, using the saved key ${change.credential}` : change.key ? ", using the key he gave" : ""}${change.readOnly ? ", treating its unmarked tools as read-only" : ""}`,
     run: ({ credential, env, ...rest }) => {
       const args = env === undefined ? rest : { ...rest, envCredentials: env };
       if (credential === undefined) return servers.add(args);

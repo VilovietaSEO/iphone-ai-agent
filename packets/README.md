@@ -12,7 +12,7 @@ A request is built in one order: the system text, then the packets message, then
 - The **packets message** is the second message. It holds the packets, ordered from the least often changed to the most, then the skill list, the playbooks for the tools that are connected, and the summary of compacted conversation.
 - Skill text reaches the model only as a tool result after that prefix.
 
-Packets change in two ways: when the owner asks, and when the assistant reviews conversations. Each packet has its own skill, `packet-<name>`, with its purpose, what belongs in it, and both procedures. Code still enforces the sections, the limits and the editors, and every automatic change must carry a quote that appears word for word in the owner's own messages.
+Packets change in two ways: when the owner asks, and when the assistant reviews conversations. Each packet has its own skill, `packet-<name>`, with its purpose, what belongs in it, and both procedures. Code still enforces the sections, the limits and the editors. The idle learning pass must carry a quote that appears word for word in the owner's own messages for every change; nightly and upkeep edits are limited by the editors table, the per-run and per-day limits and the packet-skill gate.
 
 ## Terms this folder owns
 

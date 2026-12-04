@@ -463,7 +463,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const exchanges = state.history.filter(pair => (pair.at ?? 0) > since);
     if (!exchanges.length) return;
     const known = liveInterests(state.autonomy, now());
-    const { items, interests: noticed, motions } = await during("learning", () => learnPackets({ complete, exchanges, packetTexts: readPacketTexts(), interests: known }));
+    const { items, interests: noticed, motions, failed } = await during("learning", () => learnPackets({ complete, exchanges, packetTexts: readPacketTexts(), interests: known }));
     const scratch = structuredClone(state);
     const journal = [];
     const run = { edits: 0, crm: 0 };
@@ -477,7 +477,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     let started = 0;
     await settle(journal, latest => {
       const a = autonomyOf(latest);
-      a.learnedThrough = Math.max(a.learnedThrough ?? 0, through);
+      if (!failed) a.learnedThrough = Math.max(a.learnedThrough ?? 0, through);
       const at = now();
       const settings = settingsOf(latest);
       a.interests = liveInterests(a, at);

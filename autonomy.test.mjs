@@ -599,7 +599,7 @@ test("self-made schedules are capped, expire, and cannot touch Alex's schedules"
   state.tasks.push({ id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Call Sam", instruction: "Call Sam", category: "reminder",
     firstAt: "2026-12-01T09:00:00-07:00", frequency: "once", enabled: true, nextAt: morning + 60 * minute });
   const task = { category: "nightly", journal: [] };
-  const night = autonomy.session({ state, text: "Nightly", task, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task, supported: new Set(), skills: allPacketSkills });
   const make = index => run(night, "self_schedule_create", { title: "Watch " + index, instruction: "Check the Acme thread.",
     firstAt: "2026-12-01T10:00:00-07:00", frequency: "daily" });
   const first = make(0);
@@ -801,6 +801,25 @@ test("the learning pass keeps only items backed by Alex's exact words", async ()
     { action: "add", section: "Facts", line: "Alex dislikes Acme.", quote: "I have never liked Acme at all" }] });
   const { items } = await learnPackets({ complete, exchanges, packetTexts: { user: "", memory: "" } });
   assert.deepEqual(items, [{ note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme." }]);
+});
+
+test("the learning pass does not move learnedThrough past exchanges when a packet call failed", async () => {
+  const answer = learningAnswers({ memory: [] });
+  let failing = true;
+  const complete = async messages => {
+    if (failing && JSON.parse(messages.at(-1).content).packet === "memory") throw new Error("timeout");
+    return answer(messages);
+  };
+  const { autonomy } = await started({ complete, at: Date.parse("2026-11-30T17:15:00Z"), judge: trusting });
+  const store = stateStore({ ...fresh(), history: [{ at: morning, user: "Going forward send briefs the evening before.", assistant: "Will do." }] });
+  const loop = autonomy.attach({ store, serial: job => job(), assistant: { run: async () => ({ summary: "ok" }) }, deliver: async () => {} });
+  loop.observe((await store.load()).state);
+  await loop.tick();
+  assert.equal(store.peek().autonomy?.learnedThrough ?? 0, 0);
+  failing = false;
+  loop.observe((await store.load()).state);
+  await loop.tick();
+  assert.equal(store.peek().autonomy.learnedThrough, morning);
 });
 
 test("a sweep proposes through the gate, batches routine work, and the nightly run snapshots and can be undone", async () => {
@@ -4610,6 +4629,19 @@ test("the upkeep run delivers the picture skill as a tool result", async () => {
   const request = skills => ({ category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", skills, effectJournal: [] });
   const reply = call("report_upkeep", { disposition: "quiet", summary: "Checked." }, "done");
   await assertSkillDelivery({ skill, withSkill: await firstRequestOf(request([skill]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("rebuilding the picture is refused until packet-picture is loaded and allowed after, in the nightly and the upkeep run", async () => {
+  const markdown = md("## Who's who", `- **Sam Lee** — COO, Acme — customer [crm:${person}]`, "", "## This week", "- Tue 10:00 Acme renewal call");
+  for (const category of ["nightly", "upkeep"]) {
+    const { autonomy, mcp } = await started({ judge: trusting });
+    const loaded = [];
+    const session = autonomy.session({ state: fresh(), text: category, task: { category, journal: [], effectJournal: [] }, supported: new Set(), skills: () => loaded });
+    assert.equal((await run(session, "save_current_picture", { markdown })).error, `Load the skill ${packetSkillName("picture")} with load_skill first, then make this change.`, category);
+    assert.equal(mcp.notes.has("executive-text/standing/picture"), false);
+    loaded.push(packetSkillName("picture"));
+    assert.equal((await run(session, "save_current_picture", { markdown })).saved, true, category);
+  }
 });
 
 test("a nightly edit to MEMORY is refused until packet-memory is loaded and allowed after", async () => {

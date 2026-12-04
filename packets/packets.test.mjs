@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { skillCatalog } from "../skills.mjs";
@@ -6,14 +7,19 @@ import { buildContextMessages, contextMessageRole } from "./build-context-messag
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { filterAvailablePlaybooks } from "./filter-available-playbooks.mjs";
 import { keepSupportedItems } from "./keep-supported-items.mjs";
+import { learnedItemsSchema } from "./learned-items-schema.mjs";
 import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { renderPackets } from "./render-packets.mjs";
 import { systemText } from "./system-text.mjs";
 
-test("systemText is a non-empty string", () => {
+test("systemText is a non-empty string with no date, time or year in it", () => {
   assert.equal(typeof systemText, "string");
   assert.ok(systemText.length > 0);
+  assert.doesNotMatch(systemText, /\b\d{4}-\d{2}-\d{2}\b/);
+  assert.doesNotMatch(systemText, /\b\d{1,2}:\d{2}\b/);
+  assert.doesNotMatch(systemText, /\b(?:19|20)\d{2}\b/);
+  assert.doesNotMatch(systemText, /\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b|\b(?:January|February|March|April|June|July|August|September|October|November|December)\s+\d/);
 });
 
 test("systemText holds no packet, playbook or connection wording", () => {
@@ -97,9 +103,16 @@ test("the context messages have the given roles and contents", () => {
   assert.deepEqual(messages, [{ role: "system", content: "rules" }, { role: contextMessageRole, content: "packets" }]);
 });
 
-test("the first context message is the same for two different packets texts", () => {
-  const first = buildContextMessages({ systemText, packetsText: "one" })[0];
-  assert.deepEqual(first, buildContextMessages({ systemText, packetsText: "two" })[0]);
+const digest = text => createHash("sha256").update(text).digest("hex");
+
+test("the first context message keeps the exact bytes of the system text however the packets change", async () => {
+  renderPackets({ packetTexts: { user: "# USER\n\n## Facts\n- Born 1990-01-01 at 10:30." }, skills: [{ name: "x", description: "Today is Monday." }], playbooks: { a: "b" }, checkpoint: "Checkpoint 2026-12-04" });
+  const fresh = await import(`./system-text.mjs?snapshot=${Date.now()}`);
+  const snapshot = digest(fresh.systemText);
+  for (const packetsText of ["one", "two", renderPackets({ packetTexts: texts() })]) {
+    assert.equal(digest(buildContextMessages({ systemText, packetsText })[0].content), snapshot);
+  }
+  assert.equal(digest(systemText), snapshot);
 });
 
 const loaded = (skill, resource = "SKILL.md") => ({ skill, resource, guidance: `Guidance for ${skill}.` });
@@ -173,6 +186,13 @@ test("learning makes one call per idle-reviewed packet and none without exchange
   assert.equal(calls.length, idlePackets.length);
 });
 
+test("learning counts the packet calls that failed", async () => {
+  const { complete } = recorder((messages, count) => count === 1 ? Promise.reject(new Error("timeout")) : reply([]));
+  assert.equal((await learn(complete)).failed, 1);
+  assert.equal((await learn(recorder(() => reply([])).complete)).failed, 0);
+  assert.equal((await learn(complete, { exchanges: [] })).failed, 0);
+});
+
 test("the learning system message is constant and the skill arrives as a tool result before the last message", async () => {
   const { calls, complete } = recorder(() => reply([]));
   await learn(complete);
@@ -236,4 +256,13 @@ test("playbooks: cloud and the other playbooks with no requirement are always ke
 test("systemText tells the assistant to explain earlier work from the original exchange, once", () => {
   const sentence = "When you explain earlier work, use the original exchange, and do not present an inference as what happened.";
   assert.equal(systemText.split(sentence).length - 1, 1);
+});
+
+test("a learned quote needs at least twelve characters for an item and eight for a motion", () => {
+  const item = quote => ({ items: [{ action: "add", section: "Facts", line: "He likes Neon.", quote }] });
+  assert.equal(learnedItemsSchema.safeParse(item("a".repeat(11))).success, false);
+  assert.equal(learnedItemsSchema.safeParse(item("a".repeat(12))).success, true);
+  const motion = quote => ({ items: [], motions: [{ id: "6f1f0c1e-3c6e-4c53-8f27-0a3f1f0c1e3c", kind: "followed_up", quote }] });
+  assert.equal(learnedItemsSchema.safeParse(motion("a".repeat(7))).success, false);
+  assert.equal(learnedItemsSchema.safeParse(motion("a".repeat(8))).success, true);
 });

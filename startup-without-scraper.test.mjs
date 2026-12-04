@@ -67,3 +67,27 @@ test("EA_MEMORY=bogus exits non-zero and lists the choices", async t => {
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /EA_MEMORY must be auto, local or scraper\./);
 });
+
+const failingConnection = fileURLToPath(new URL("./fixtures/failing-fetch.mjs", import.meta.url));
+const vaultEnv = { MCP_SCRAPER_API_KEY: "test-key", EA_STATE_VAULT: "Private", NODE_OPTIONS: `--import ${failingConnection}` };
+const restoreMessage = /Your saved notes could not be restored from the vault\. Check MCP Scraper and try again, or set EA_MEMORY=local to start fresh on this Mac\./;
+
+test("auto with a vault name, a failed connection and an empty data folder refuses to start and writes no state", async t => {
+  const home = await folder(t);
+  const result = await run(home, "provision", vaultEnv);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, restoreMessage);
+});
+
+test("EA_MEMORY=local with a vault name and a failed connection starts fresh", async t => {
+  const home = await folder(t);
+  const result = await run(home, "provision", { ...vaultEnv, EA_MEMORY: "local" });
+  assert.equal(result.code, 0, result.stderr);
+});
+
+test("auto with a vault name and a failed connection keeps going when the local database already has notes", async t => {
+  const home = await folder(t);
+  assert.equal((await run(home, "provision")).code, 0);
+  const result = await run(home, "check", vaultEnv);
+  assert.equal(result.code, 0, result.stderr);
+});

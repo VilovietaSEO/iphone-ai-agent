@@ -27,8 +27,10 @@ test("judging passes when cached tokens cover the unchanged part within one bloc
   assert.equal(judgeCache({ usages: [usage(1000, 100)], unchangedTokens: 900 }).verdict, "fail");
 });
 
-test("zero cached tokens on every call means caching is not observed and is not a failure", () => {
-  assert.deepEqual(judgeCache({ usages: [usage(1000, 0), usage(1000, 0)], unchangedTokens: 900 }), { verdict: "not observed", pass: true });
+test("zero cached tokens on every call means caching is not observed, which is neither a pass nor reported as one", () => {
+  const judged = judgeCache({ usages: [usage(1000, 0), usage(1000, 0)], unchangedTokens: 900 });
+  assert.deepEqual(judged, { verdict: "caching not observed for this model", observed: false, pass: false });
+  assert.equal(judgeCache({ usages: [usage(1000, 900)], unchangedTokens: 900 }).observed, true);
 });
 
 test("the scenario flag picks one scenario, defaults to all and rejects unknown names", () => {

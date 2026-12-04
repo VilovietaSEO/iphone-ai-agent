@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { createSecretHider } from "./hide-secrets.mjs";
 import { clientInfo, handshakeVersion } from "./mcp-client-info.mjs";
 import { readJsonRpcLines } from "./read-json-rpc-lines.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
@@ -11,7 +12,8 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
   const base = Object.fromEntries(["PATH", "HOME"].filter(name => process.env[name]).map(name => [name, process.env[name]]));
   const child = spawn(command, args, { shell: false, cwd, env: { ...base, ...env }, stdio: ["pipe", "pipe", "pipe"] });
   log("An MCP server program was started.");
-  const secrets = Object.values(env).filter(value => typeof value === "string" && value.length >= 4);
+  const { hide, longest } = createSecretHider(Object.values(env));
+  const tailBytes = 2000;
   const pending = new Map();
   const decoder = new StringDecoder("utf8");
   let buffer = "";
@@ -19,10 +21,12 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
   let ended = null;
   let id = 0;
 
-  const hide = text => secrets.reduce((shown, secret) => shown.split(secret).join("***"), text);
   const failure = message => {
-    const tail = hide(said.toString("utf8")).trim();
-    return Object.assign(new Error(message), { toolError: (tail ? `${message} ${tail}` : message).slice(0, 2000) });
+    const heard = said.toString("utf8");
+    const whole = said.length >= tailBytes + longest ? heard.slice(longest) : heard;
+    const tail = hide(whole).slice(-tailBytes).trim();
+    const shown = hide(message);
+    return Object.assign(new Error(shown), { toolError: (tail ? `${shown} ${tail}` : shown).slice(0, 2000) });
   };
   const onParentExit = () => { try { child.kill(); } catch {} };
   process.once("exit", onParentExit);
@@ -50,12 +54,12 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
     if (!entry || message.method) return;
     pending.delete(message.id);
     clearTimeout(entry.timer);
-    if (message.error || message.result === undefined) entry.reject(failure(message.error?.message ?? "The server did not answer the request."));
+    if (message.error || message.result === undefined) entry.reject(failure(String(message.error?.message ?? "The server did not answer the request.")));
     else entry.resolve(message.result);
   };
 
   child.stdin?.on?.("error", () => {});
-  child.stderr?.on?.("data", chunk => { said = Buffer.concat([said, Buffer.from(chunk)]).subarray(-2000); });
+  child.stderr?.on?.("data", chunk => { said = Buffer.concat([said, Buffer.from(chunk)]).subarray(-(tailBytes + longest)); });
   child.stdout.on("data", chunk => {
     buffer += decoder.write(Buffer.from(chunk));
     const read = readJsonRpcLines(buffer);
@@ -107,7 +111,8 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
       tools,
       instructions: typeof opened.instructions === "string" && opened.instructions.trim() ? opened.instructions.trim().slice(0, 1500) : null,
       list,
-      call: async (name, input, timeoutMs = 120_000) => readToolResult(await send("tools/call", { name, arguments: input }, timeoutMs)),
+      call: async (name, input, timeoutMs = 120_000) => readToolResult(await send("tools/call", { name, arguments: input }, timeoutMs), hide),
+      isOpen: () => ended === null,
       close: () => finish(new Error("The program was stopped.")),
     };
   } catch (error) {

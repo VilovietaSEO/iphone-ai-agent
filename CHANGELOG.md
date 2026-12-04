@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-04
+
+### Fixed
+
+- A note you edited on this Mac while the vault was unreachable is no longer replaced by the vault's older copy on the next start. The vault's version is kept aside in a conflicts folder.
+- On a first start after updating, if your saved notes cannot be restored from the vault, the assistant now stops with a clear message and does not start blank and overwrite them. `EA_MEMORY=local` still starts fresh.
+- Notes are pushed to the vault only after the vault has been read, so a start while it is down cannot overwrite it.
+- One note the vault refuses no longer blocks the others, and a note that changed in both places is resolved with your local version kept.
+- Learning from your conversations is retried after a model failure instead of being skipped.
+- A connected program that crashes or times out reconnects on the next call.
+- A program's key no longer shows up in its error messages, and the approval text shows each argument of a command as one argument.
+- `EA_STDIO_SERVERS=0` now also stops saved command programs from starting.
+- Rewriting the current picture needs its skill loaded, learned quotes must be longer, and the documentation describes the quote rule accurately.
+- Startup no longer waits for the vault when notes already exist on this Mac.
+
 ## [0.14.0] - 2026-12-04
 
 ### Added

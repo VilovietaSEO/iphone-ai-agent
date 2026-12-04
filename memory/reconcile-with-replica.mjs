@@ -1,11 +1,9 @@
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import { decideReplicaAction, replicaAction } from "./decide-replica-action.mjs";
-import { memoryGetResultSchema, memoryNoteNotFound, memoryPutResultSchema, memoryTool } from "./memory-port.mjs";
-import { writeFileAtomically } from "./write-file-atomically.mjs";
+import { memoryGetResultSchema, memoryNoteNotFound, memoryPutResultSchema, memoryTool, vaultGetResultSchema } from "./memory-port.mjs";
+import { saveConflictCopy } from "./save-conflict-copy.mjs";
 
 async function readReplica(replicaMemory, vault, path) {
-  const result = memoryGetResultSchema.parse(await replicaMemory.call(memoryTool.get, { vault, path }));
+  const result = vaultGetResultSchema.parse(await replicaMemory.call(memoryTool.get, { vault, path }));
   if (result.ok) return result.note;
   if (result.error === memoryNoteNotFound) return undefined;
   throw new Error("The replica could not read a note.");
@@ -35,9 +33,7 @@ export async function reconcileWithReplica({ localMemory, ledger, replicaMemory,
     } else if (action === replicaAction.push) {
       ledger.enqueue(path, local.note.revision);
     } else if (action === replicaAction.localWins) {
-      await mkdir(conflictsDir, { recursive: true, mode: 0o700 });
-      const stamp = new Date().toISOString().replaceAll(":", "-");
-      await writeFileAtomically(join(conflictsDir, `${path.replaceAll("/", "-")}-${stamp}.md`), replicaNote.content);
+      await saveConflictCopy({ conflictsDir, path, content: replicaNote.content });
       log(`A note changed in the vault and here; the local version was kept: ${path}`);
       ledger.recordReplicaRevision(path, replicaNote.revision);
       ledger.enqueue(path, local.note.revision);

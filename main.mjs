@@ -36,6 +36,7 @@ import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
 import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
 import { memoryBackend } from "./memory/memory-port.mjs";
+import { hasSavedNotes, restoreFailedMessage } from "./memory/saved-notes.mjs";
 import { readMemorySetting } from "./memory/read-memory-setting.mjs";
 import { defaultOpenRouterModel, openRouter, openRouterAccountUsage } from "./adapters/openrouter-client.mjs";
 import { modelPattern } from "./model-choice.mjs";
@@ -256,6 +257,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     return createNullMcpClient();
   };
   let mcp;
+  let connectionFailed = false;
   if (scraperKey) {
     mcp = await connectScraper(scraperKey, fetch, {
       onDiscoveryFailure(reason) {
@@ -265,16 +267,21 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       },
     }).then(client => Object.assign(client, { connected: true }), () => {
       if (backend === memoryBackend.scraper) throw new SetupError("MCP Scraper connection failed. Check credentials and network.");
+      connectionFailed = true;
       return withoutScraper();
     });
   } else {
     mcp = withoutScraper();
   }
+  const knownPaths = listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath });
   const { memoryPort, replicated } = chooseMemoryBackend({
     backend, mcp, vault, dataDir, log,
-    paths: listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath }),
+    paths: knownPaths,
   });
-  await replicated?.start();
+  if (connectionFailed && vault && backend === memoryBackend.auto && !(await hasSavedNotes(memoryPort, knownPaths))) {
+    throw new SetupError(restoreFailedMessage);
+  }
+  await replicated?.start().catch(error => { throw error.message === restoreFailedMessage ? new SetupError(error.message) : error; });
   const store = memoryStore(memoryPort, { vault, path, owner, zone });
   const abort = new AbortController();
   let stopService;
@@ -334,9 +341,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
+    const stdioServers = process.env.EA_STDIO_SERVERS !== "0";
     const credentials = createCredentials({ dataDir });
     await credentials.ready();
-    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials });
+    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
       workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read }) : undefined;
@@ -381,7 +389,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
     const assistant = createAssistant({ mcp: hub, statePath: path, ownerContext, complete, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: openRouterAccountUsage(modelKey), zone, log,
-      extras: [...serverTools(servers, credentials), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
+      extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
       if (!scheduledTask) throw new SetupError("No scheduled task has that title.");

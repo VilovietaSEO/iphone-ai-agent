@@ -24,10 +24,10 @@ export const formatCounts = (label, usage) =>
   `${label}: prompt_tokens=${promptTokens(usage)} cached_tokens=${cachedTokens(usage)}`;
 
 export const judgeCache = ({ usages, unchangedTokens }) => {
-  if (usages.every(usage => cachedTokens(usage) === 0)) return { verdict: "not observed", pass: true };
+  if (usages.every(usage => cachedTokens(usage) === 0)) return { verdict: "caching not observed for this model", observed: false, pass: false };
   const required = Math.max(0, unchangedTokens - cacheGranularity);
   const pass = usages.every(usage => cachedTokens(usage) >= required);
-  return { verdict: pass ? "pass" : "fail", pass, required };
+  return { verdict: pass ? "pass" : "fail", observed: true, pass, required };
 };
 
 export const parseScenarioFlag = argv => {
@@ -66,7 +66,7 @@ async function packetsScenario(complete) {
   const judged = judgeCache({ usages: [second, third], unchangedTokens: promptTokens(prefix.usage) });
   const called = [first, second, third].every(calledPing);
   console.log(`packets: ${judged.verdict}; tool call ${called ? "succeeded" : "failed"}`);
-  return judged.pass && called;
+  return (judged.pass || judged.observed === false) && called;
 }
 
 async function skillResultScenario(complete) {
@@ -78,7 +78,7 @@ async function skillResultScenario(complete) {
     [...base, ...buildSkillToolMessages([loaded]), { role: "user", content: "Now call the ping tool." }]);
   const judged = judgeCache({ usages: [second], unchangedTokens: promptTokens(first.usage) });
   console.log(`skill-result: ${judged.verdict}`);
-  return judged.pass;
+  return judged.pass || judged.observed === false;
 }
 
 async function skillToolsScenario(complete) {

@@ -151,7 +151,7 @@ Set `EA_SITES=0` in your settings file to remove all of this.
 
 ## Using other tools
 
-MCP Scraper is not the only way to give the assistant more to work with. Ask it to connect an MCP server by text, and give it either an address or a command that runs on this Mac, for example "connect the notes server by running npx with these arguments". A connected command runs as this Mac's user, with everything that user can reach, so connect only programs you trust. Each connection needs your approval, and `EA_STDIO_SERVERS=0` in your settings file turns commands off.
+MCP Scraper is not the only way to give the assistant more to work with. Ask it to connect an MCP server by text, and give it either an address or a command that runs on this Mac, for example "connect the notes server by running npx with these arguments". A connected command runs as this Mac's user, with everything that user can reach, so connect only programs you trust. Programs such as `npx` and `uvx` are allowed because many MCP servers are started that way, so the control is your approval of the exact command shown, with each argument in quotes, and not a list of blocked programs. Each connection needs your approval, and `EA_STDIO_SERVERS=0` in your settings file turns commands off.
 
 Command-line programs work another way. List them in `EA_SITE_PROGRAMS`, for example `git,gh,vercel,netlify,neonctl,supabase`, and the assistant runs them the way it runs `git`, asking before anything that changes something outside the Mac.
 
