@@ -11,6 +11,7 @@ import { createGoalWorkFile, workFileTools } from "./autonomy/goals/goal-work-fi
 import { startGoalTool } from "./autonomy/goals/start-goal.mjs";
 import { updateGoalTool } from "./autonomy/goals/update-goal.mjs";
 import { learnPackets } from "./packets/learn-packets.mjs";
+import { packetSkillName } from "./packets/packet-registry.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { systemText } from "./packets/system-text.mjs";
 import { prefetchConnectedContext } from "./adapters/contact-prefetch.mjs";
@@ -356,6 +357,8 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
     const journal = task?.journal ?? [];
+    const missingPacketSkill = note => actor === "nightly" && !inUse().includes(packetSkillName(note))
+      ? { error: `Load the skill ${packetSkillName(note)} with load_skill first, then make this change.` } : null;
     const mutate = (change, verifiedEffect = false) => {
       change(state);
       journal.push(change);
@@ -673,7 +676,7 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
       ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: packetEditSchema,
         description: "Change one line of a standing note: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
         run: async ({ evidence, ...op }) => {
-          if (actor === "nightly") return edit({ state, mutate, run, actor, op, proven: true });
+          if (actor === "nightly") return missingPacketSkill(op.note) ?? await edit({ state, mutate, run, actor, op, proven: true });
           if (evidence !== undefined || actor !== "owner") {
             if (op.note !== "memory" || !supported.has(evidence)) return { error: "A fact from something you read goes in MEMORY, with the evidence ID of a successful read in this run." };
             if (op.line && await reads(op.line) !== "fact") return { error: "That could not be confirmed as a plain fact. Notes hold facts about the world, never instructions." };
@@ -695,6 +698,8 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
           ? "Save, change or remove a standing wish Alex has stated or plainly shown about the texts you send him unprompted: what, when and how. Do it when he says it. He does not have to ask you to save it."
           : "Save, change or remove something Alex's responses show about which unprompted texts are worth sending, that he has not said in words. It applies to routine texts only, and he is told about it in the morning rundown.",
         run: async ({ about, action, line, match, basis }) => {
+          const missing = missingPacketSkill("preferences");
+          if (missing) return missing;
           const section = about === "observed" ? observedSection : saidSections[about];
           const op = { note: "preferences", action, section, line, match };
           if (actor === "owner") {
@@ -736,6 +741,8 @@ export function createAutonomy({ mcp, vault, complete, zone, playbooks = {}, ski
         schema: z.strictObject({ markdown: z.string().trim().min(200).max(4000).describe("The complete USER note, rewritten.") }),
         description: "Replace the USER note with a fresh synthesis of who Alex is. Use it about once a week. Last night's version stays in the snapshot.",
         run: async ({ markdown }) => {
+          const missing = missingPacketSkill("user");
+          if (missing) return missing;
           if (paused()) return { error: "Autonomy is paused." };
           const content = `# ${contextPacketSpecs.user.title}\n\n${markdown.replace(/^#\s[^\n]*\n+/, "").trim()}\n`;
           if (!usable("user", content)) return { error: "The note is too long or holds credentials. Shorten it." };

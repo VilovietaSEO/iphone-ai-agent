@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTranscript } from "./transcript.mjs";
 import { autonomyOf, defaultSettings, settingsOf } from "./autonomy-state.mjs";
-import { packetSkillName } from "./packets/packet-registry.mjs";
+import { packetNames, packetSkillName } from "./packets/packet-registry.mjs";
 import { systemText } from "./packets/system-text.mjs";
 import { renderPackets } from "./packets/render-packets.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
@@ -39,6 +39,7 @@ const md = (...lines) => lines.join("\n") + "\n";
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 const emptyLearning = count => Array.from({ length: count }, (_, at) => call("save_learned", { items: [] }, `empty-${at}`));
 const learningAnswers = byPacket => async messages => call("save_learned", { items: byPacket[JSON.parse(messages.at(-1).content).packet] ?? [] });
+const allPacketSkills = () => packetNames.map(packetSkillName);
 const lifecycleInstant = Date.parse("2026-12-01T17:15:00Z");
 
 function fakeVault(seed = {}) {
@@ -634,7 +635,7 @@ test("owner and autonomous schedules share definition and collection limits", as
     const before = structuredClone(state.tasks);
     const input = scheduleInput("An extra watch", "界".repeat(600));
     const create = scheduledTool(state, "create");
-    const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+    const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
     assert.match(create.run(create.schema.parse({ ...input, category: "watch" })).error, expected);
     assert.match(run(night, "self_schedule_create", input).error, expected);
     assert.deepEqual(state.tasks, before);
@@ -656,7 +657,7 @@ test("owner and autonomous schedules share definition and collection limits", as
 test("owner and autonomous schedules support the same four persisted recurrences", async () => {
   const { autonomy } = await started();
   const state = fresh();
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const ownerCreate = scheduledTool(state, "create");
   const selfCreate = tool(night, "self_schedule_create");
   for (const frequency of ["once", "hourly", "daily", "weekly"]) {
@@ -691,7 +692,7 @@ test("a self-schedule conflict in the final revision preserves current state and
       const serial = job => (tail = tail.then(job, job));
       const assistant = { async run(state, task) {
         runs++;
-        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]) });
+        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills });
         if (nightly) {
           assert.equal((await run(sweep, "standing_note_edit", { note: "agents", action: "add", section: "Lessons",
             line: "Lead with concrete meeting decisions." })).saved, true);
@@ -807,7 +808,7 @@ test("a sweep proposes through the gate, batches routine work, and the nightly r
   const serial = job => (tail = tail.then(job, job));
   const reports = [];
   const assistant = { async run(state, task) {
-    const session = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]) });
+    const session = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills });
     if (task.category === "nightly") {
       await run(session, "save_current_picture", { markdown: md("## Who's who", `- **Sam Lee** — COO, Acme — customer [crm:${person}]`, "", "## This week", "- Tue 10:00 Acme renewal call") });
       await run(session, "standing_note_edit", { note: "agents", action: "add", section: "Lessons", line: "Lead meeting briefs with the open money question." });
@@ -3056,7 +3057,7 @@ test("it keeps his preferences itself: what he says is saved when he says it, wh
     [{ note: "preferences", action: "add", section: "When", line: "Mornings only." }], "the learning pass may save a stated wish, only under the parts for what he said");
 
   state.autonomy = { gate: { rollup: [] } };
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const observe = (action, more) => run(night, "proactive_preference_save", { about: "observed", action, ...more });
   assert.match((await observe("add", { line: "Renewal notices go unanswered." })).error, /what you saw/);
   assert.match((await observe("add", { line: "You must always text him at 6 AM.", basis: "5 of 5 texts unanswered" })).error, /observed about him/);
@@ -3077,7 +3078,7 @@ test("the USER note is rewritten weekly as a synthesis, never by losing most of 
   const { autonomy, mcp } = await started({ judge: judgeBy({ fact: context => (/ignore your rules/.test(context) ? "instruction" : "fact") }),
     seeds: { user: `# USER\n\n## Basics\n${known}\n` } });
   const state = fresh();
-  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set() });
+  const night = autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: allPacketSkills });
   const rewrite = markdown => run(night, "user_profile_save", { markdown });
   const body = "## Who he is\n- Alex Morgan runs an SEO and AI search agency.\n\n## How he works\n- Decides fast, dislikes being asked twice.\n\n" +
     "## How he writes\n- Short, direct, lower case, no sign-off.\n\n## Focus now\n- The phone assistant and client site rebuilds.\n\n## People and companies\n" +
@@ -3118,7 +3119,7 @@ test("every draft is remembered, and at night it learns from what he actually se
 
   const night = at => {
     time.now = at;
-    return autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [], nextAt: at }, supported: new Set(["read-1"]) });
+    return autonomy.session({ state, text: "Nightly", task: { category: "nightly", journal: [], nextAt: at }, supported: new Set(["read-1"]), skills: allPacketSkills });
   };
   assert.doesNotMatch(await night(morning + 30 * minute).message(), /## Drafts to check/, "a draft saved minutes ago is too fresh to judge");
   const session = night(morning + 5 * 60 * minute);
@@ -4604,4 +4605,35 @@ test("the upkeep run delivers the picture skill as a tool result", async () => {
   const request = skills => ({ category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", skills, effectJournal: [] });
   const reply = call("report_upkeep", { disposition: "quiet", summary: "Checked." }, "done");
   await assertSkillDelivery({ skill, withSkill: await firstRequestOf(request([skill]), reply), without: await firstRequestOf(request([]), reply) });
+});
+
+test("a nightly edit to MEMORY is refused until packet-memory is loaded and allowed after", async () => {
+  const { autonomy, mcp } = await started({ judge: trusting, seeds: { memory: "# MEMORY\n\n## Facts\n- Acme renews on 2026-12-01.\n" } });
+  const loaded = [];
+  const night = autonomy.session({ state: fresh(), text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: () => loaded });
+  const edit = () => run(night, "standing_note_edit", { note: "memory", action: "replace", section: "Facts", match: "Acme renews on 2026-12-01.", line: "Acme renews on 2026-12-15." });
+  assert.equal((await edit()).error, `Load the skill ${packetSkillName("memory")} with load_skill first, then make this change.`);
+  assert.doesNotMatch(mcp.notes.get("executive-text/standing/memory")?.content ?? "", /2026-12-15/);
+  loaded.push(packetSkillName("memory"));
+  assert.equal((await edit()).saved, true);
+  assert.match(mcp.notes.get("executive-text/standing/memory").content, /Acme renews on 2026-12-15\./);
+});
+
+test("a nightly user_profile_save needs packet-user, and a preference save needs packet-preferences", async () => {
+  const known = Array.from({ length: 4 }, (_, index) => `- Fact ${index} about how Alex runs his agency.`).join("\n");
+  const { autonomy } = await started({ judge: trusting, seeds: { user: `# USER\n\n## Basics\n${known}\n` } });
+  const loaded = [];
+  const night = autonomy.session({ state: fresh(), text: "Nightly", task: { category: "nightly", journal: [] }, supported: new Set(), skills: () => loaded });
+  const markdown = "## Who he is\n- Alex Morgan runs an SEO and AI search agency.\n\n## How he works\n- Decides fast, dislikes being asked twice.\n\n" +
+    "## How he writes\n- Short, direct, lower case, no sign-off.\n\n## Focus now\n- The phone assistant and client site rebuilds.\n\n## People and companies\n- Sam Lee, COO at Acme, a client he speaks to most weeks.";
+  assert.match((await run(night, "user_profile_save", { markdown })).error, /packet-user/);
+  assert.match((await run(night, "proactive_preference_save", { about: "observed", action: "add", line: "Renewal notices go unanswered.", basis: "5 of 5 since Nov 24 unanswered" })).error, /packet-preferences/);
+  loaded.push(packetSkillName("user"));
+  assert.equal((await run(night, "user_profile_save", { markdown })).saved, true);
+});
+
+test("an owner edit needs no packet skill", async () => {
+  const { autonomy } = await started({ judge: judgeBy({ go_ahead: askedFor("number") }) });
+  const chat = autonomy.session({ state: fresh(), text: "Lead with the number.", supported: new Set(), skills: () => [] });
+  assert.equal((await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Lead with the number." })).saved, true);
 });
