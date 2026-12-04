@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -7,6 +7,7 @@ import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
 import { validateMemoryPath } from "./validate-memory-path.mjs";
+import { writeNoteExport } from "./write-note-export.mjs";
 
 function createReferencePort({ honorsBaseRevision = true } = {}) {
   const notes = new Map();
@@ -122,4 +123,36 @@ test("sqlite memory: a throwing afterWrite does not fail the put", async () => {
   assert.equal(result.ok, true);
   assert.equal((await port.call("memory_get", { path: "hook/throws" })).note.content, "kept");
   assert.equal(lines.some(line => line.includes("kept")), false);
+});
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+
+test("note export: the file holds the exact bytes of the note", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "memory-export-")), "export");
+  const content = "# SOUL\n\n- é — “quoted”\n";
+  const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir, ...entry }) });
+  await port.call("memory_put", { path: "executive-text/standing/soul", content });
+  await settle();
+  assert.equal(readFileSync(join(dir, "executive-text/standing/soul.md"), "utf8"), content);
+});
+
+test("note export: a failing write is logged and does not fail the put", async () => {
+  const blocker = join(mkdtempSync(join(tmpdir(), "memory-export-")), "blocked");
+  writeFileSync(blocker, "a file where a folder should be");
+  const lines = [];
+  const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir: blocker, ...entry }), log: line => lines.push(line) });
+  const result = await port.call("memory_put", { path: "executive-text/standing/soul", content: "private words" });
+  await settle();
+  assert.equal(result.ok, true);
+  assert.equal(lines.some(line => line.includes("after-write step failed")), true);
+  assert.equal(lines.some(line => line.includes("private words")), false);
+});
+
+test("note export: the file has mode 600 and its folders mode 700", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "memory-export-")), "export");
+  const port = createSqlitePort({ afterWrite: entry => writeNoteExport({ dir, ...entry }) });
+  await port.call("memory_put", { path: "executive-text/owner-context-v1", content: "x" });
+  await settle();
+  assert.equal(statSync(join(dir, "executive-text/owner-context-v1.md")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(dir, "executive-text")).mode & 0o777, 0o700);
 });
