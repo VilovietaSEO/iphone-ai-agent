@@ -173,6 +173,13 @@ test("learning makes one call per idle-reviewed packet and none without exchange
   assert.equal(calls.length, idlePackets.length);
 });
 
+test("learning counts the packet calls that failed", async () => {
+  const { complete } = recorder((messages, count) => count === 1 ? Promise.reject(new Error("timeout")) : reply([]));
+  assert.equal((await learn(complete)).failed, 1);
+  assert.equal((await learn(recorder(() => reply([])).complete)).failed, 0);
+  assert.equal((await learn(complete, { exchanges: [] })).failed, 0);
+});
+
 test("the learning system message is constant and the skill arrives as a tool result before the last message", async () => {
   const { calls, complete } = recorder(() => reply([]));
   await learn(complete);

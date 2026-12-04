@@ -803,6 +803,25 @@ test("the learning pass keeps only items backed by Alex's exact words", async ()
   assert.deepEqual(items, [{ note: "memory", action: "add", section: "Facts", line: "Sam Lee is Alex's main contact at Acme." }]);
 });
 
+test("the learning pass does not move learnedThrough past exchanges when a packet call failed", async () => {
+  const answer = learningAnswers({ memory: [] });
+  let failing = true;
+  const complete = async messages => {
+    if (failing && JSON.parse(messages.at(-1).content).packet === "memory") throw new Error("timeout");
+    return answer(messages);
+  };
+  const { autonomy } = await started({ complete, at: Date.parse("2026-11-30T17:15:00Z"), judge: trusting });
+  const store = stateStore({ ...fresh(), history: [{ at: morning, user: "Going forward send briefs the evening before.", assistant: "Will do." }] });
+  const loop = autonomy.attach({ store, serial: job => job(), assistant: { run: async () => ({ summary: "ok" }) }, deliver: async () => {} });
+  loop.observe((await store.load()).state);
+  await loop.tick();
+  assert.equal(store.peek().autonomy?.learnedThrough ?? 0, 0);
+  failing = false;
+  loop.observe((await store.load()).state);
+  await loop.tick();
+  assert.equal(store.peek().autonomy.learnedThrough, morning);
+});
+
 test("a sweep proposes through the gate, batches routine work, and the nightly run snapshots and can be undone", async () => {
   const complete = learningAnswers({ memory: [
     { action: "add", section: "Preferences", line: "Alex wants meeting briefs the evening before.", quote: "send briefs the evening before" }] });

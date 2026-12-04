@@ -20,7 +20,7 @@ const describeExchange = pair => ({ at: new Date(pair.at ?? 0).toISOString(), ow
 const describeInterest = ({ id, title, quote, status }) => ({ id, title, quote, status });
 
 export async function learnPackets({ complete, exchanges, packetTexts, interests = [], loadSkillFor = loadPacketSkill, log = () => {} }) {
-  const combined = { items: [], interests: [], motions: [] };
+  const combined = { items: [], interests: [], motions: [], failed: 0 };
   if (!exchanges.length) return combined;
   for (const packetName of idleReviewed()) {
     try {
@@ -45,6 +45,7 @@ export async function learnPackets({ complete, exchanges, packetTexts, interests
       combined.motions.push(...kept.motions);
       log(`learning ${packetName}: kept ${kept.items.length}, dropped ${parsed.data.items.length - kept.items.length}`);
     } catch (error) {
+      combined.failed += 1;
       log(`learning ${packetName}: skipped (${error?.message ?? "failed"})`);
     }
   }
