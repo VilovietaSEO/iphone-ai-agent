@@ -257,7 +257,7 @@ MCP Scraper's own tools, for mail, Slack, the CRM, the web and more, are not lis
 
 | Tool | What it does |
 | --- | --- |
-| `search_tools` | Your tools from MCP Scraper, and from any other server the owner had you connect, are listed here by name only. |
+| `search_tools` | Your tools from every connected server are listed here by name only. |
 
 ### Other MCP servers
 

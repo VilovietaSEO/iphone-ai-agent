@@ -9,6 +9,7 @@ import { connectionIsReady } from "./adapters/mcp-client.mjs";
 import { ownerContextPath } from "./adapters/memory-store.mjs";
 import { scheduleTools } from "./schedules.mjs";
 import { ageLimit, rewriteOwnerWords } from "./compaction.mjs";
+import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { describeRunMode, plainSystemText, playbooks } from "./prompts.mjs";
 import { buildSkillToolMessages } from "./packets/build-skill-tool-messages.mjs";
 import { buildContextMessages } from "./packets/build-context-messages.mjs";
@@ -118,6 +119,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
   let accounts;
   let accountReadVersion = 0;
   let slackList;
+  const connectedPlaybooks = () => filterAvailablePlaybooks(playbooks, name => mcp.has?.(name) ?? true);
   const hasInventory = () => mcp.connected !== false && Boolean(mcp.connectionInventory || mcp.connections);
   const refreshAccounts = async () => {
     // Starting a read invalidates the cached summary until a complete inventory arrives.
@@ -190,7 +192,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
 
   const runtimeContext = () => buildContextMessages(autonomy
     ? { systemText: autonomy.context.systemText, packetsText: autonomy.context.packetsText() }
-    : { systemText: plainSystemText, packetsText: renderPackets({ playbooks }) });
+    : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks() }) });
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
   async function sayNow(state, { asked, facts = [], guide = "" }, fallback) {
@@ -579,7 +581,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
           query: z.string().trim().min(2).max(300).describe("Exact names as \"select:name_one,name_two\", or a few words for the job, such as \"transcribe facebook video\"."),
           limit: z.number().int().min(1).max(10).optional().describe("How many matches to load for a word search. Five when left out.") }),
         description: [
-          "Your tools from MCP Scraper, and from any other server Alex had you connect, are listed here by name only. A tool must be loaded before you can call it: search here, and the tools it returns are offered to you from your next step with their full instructions. Tools you loaded recently stay loaded. Before you improvise with a general tool, and before you tell Alex something cannot be done, look for the right tool here.",
+          "Your tools from every connected server are listed here by name only. A tool must be loaded before you can call it: search here, and the tools it returns are offered to you from your next step with their full instructions. Tools you loaded recently stay loaded. Before you improvise with a general tool, and before you tell Alex something cannot be done, look for the right tool here.",
           ...(mcp.instructions ? [`How MCP Scraper says to choose among its tools. A name written with hyphens there is the same tool written with underscores here.\n${mcp.instructions}`] : []),
           ...(mcp.added?.() ?? []),
           `Tools that read or look things up:\n${listed("read")}`,
@@ -658,7 +660,7 @@ export function createAssistant({ complete, mcp, statePath, ownerContext = "", n
     let standingMessage = session ? await session.message({ compacted: !transcriptCheckpoint }) : null;
     const turnContext = () => buildContextMessages(session
       ? { systemText: session.system, packetsText: session.packetsText(transcriptCheckpoint) }
-      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks, skills: availableSkills, checkpoint: transcriptCheckpoint }) });
+      : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks(), skills: availableSkills, checkpoint: transcriptCheckpoint }) });
     const rounds = runRequest?.rounds ?? (runRequest?.category === "briefing" ? 30 : runRequest ? 20 : 40);
     const scheduleEffect =name => name.startsWith("scheduled_task_") && name !== "scheduled_task_list";
     const todoEffect = name => name.startsWith("todo_") && name !== "todo_list";

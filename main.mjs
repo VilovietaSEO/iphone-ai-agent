@@ -31,6 +31,7 @@ import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail
 import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
 import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
 import { taskListPath } from "./ontime.mjs";
+import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
 import { listKnownMemoryPaths } from "./memory/list-known-memory-paths.mjs";
@@ -370,7 +371,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit: config.compactAt }) : undefined;
     await transcript?.load().catch(() => { throw new SetupError("The conversation transcript folder could not be opened."); });
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, memoryPort, vault, complete, zone, playbooks: prompts.playbooks ?? {}, log, seeds: { user: seedUser(ownerContext) },
+      mcp, memoryPort, vault, complete, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
       dataDir, usualModel: model,

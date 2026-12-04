@@ -4,6 +4,7 @@ import test from "node:test";
 import { skillCatalog } from "../skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
+import { filterAvailablePlaybooks } from "./filter-available-playbooks.mjs";
 import { keepSupportedItems } from "./keep-supported-items.mjs";
 import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
@@ -210,4 +211,24 @@ test("the combined items never exceed eight", async () => {
   const many = Array.from({ length: 8 }, (_, at) => supported("Facts", `He prefers option number ${at}.`));
   const { complete } = recorder(() => reply(many));
   assert.equal((await learn(complete)).items.length, 8);
+});
+
+const everyPlaybook = { mail: "m", crm: "c", research: "r", documents: "d", cloud: "k", chart: "h", tasks: "t" };
+
+test("playbooks: with every tool present nothing is removed", () => {
+  assert.deepEqual(filterAvailablePlaybooks(everyPlaybook, () => true), everyPlaybook);
+});
+
+test("playbooks: without search_serp the research playbook is removed and only that one", () => {
+  const { research, ...rest } = everyPlaybook;
+  assert.deepEqual(filterAvailablePlaybooks(everyPlaybook, name => name !== "search_serp"), rest);
+});
+
+test("playbooks: without gmail_search_messages the mail playbook is removed", () => {
+  assert.equal("mail" in filterAvailablePlaybooks(everyPlaybook, name => name !== "gmail_search_messages"), false);
+});
+
+test("playbooks: cloud and the other playbooks with no requirement are always kept", () => {
+  const kept = filterAvailablePlaybooks(everyPlaybook, () => false);
+  assert.deepEqual(Object.keys(kept), ["documents", "cloud", "chart", "tasks"]);
 });
