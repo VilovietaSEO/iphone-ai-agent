@@ -28,9 +28,6 @@
   "bin": {
     "iphone-ai-agent": "bin/iphone-ai-agent.mjs"
   },
-  "os": [
-    "darwin"
-  ],
   "files": [
     "*.mjs",
     "!*.test.mjs",
