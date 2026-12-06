@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistant } from "../assistant/create-assistant.mjs";
 import { createUnifiedRecallTool } from "../assistant/create-unified-recall-tool.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { checkpointCap, recoverCheckpoint, validateCheckpoint } from "./checkpoint-contract.mjs";
 import { createTranscript } from "./create-transcript.mjs";
 import { writeCheckpoint } from "./checkpoint-authoring.mjs";

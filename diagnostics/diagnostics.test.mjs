@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stateSchema } from "../autonomy/schedules.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { createFailureJournal, readFailureDay } from "./failure-journal.mjs";
 import { createNightlyDiagnostics } from "./nightly-report.mjs";
 

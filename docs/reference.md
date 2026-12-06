@@ -669,6 +669,11 @@ Remove the leading "# " to use one.
 | `EA_STDIO_SERVERS` | 0 stops the assistant from connecting MCP servers that run as a program on this Mac. Connecting one still needs your approval each time. | `0` |
 | `EA_OWNER_ABOUT` | One or two sentences about you, used once when the assistant is first set up. | Empty |
 | `IMSG_BIN` | Where the imsg program lives, when it is not at /opt/homebrew/bin/imsg. | `/opt/homebrew/bin/imsg` |
+| `EA_WEB_ORIGIN` | Optional installable web app. Use an HTTPS origin you control, without a path or trailing slash. | `https://agent.example.com` |
+| `EA_WEB_PORT` | Local port for the private HTTPS reverse proxy. The web app listens only on 127.0.0.1. | `4177` |
+| `EA_GOOGLE_CLIENT_ID` | Client ID from the Google Web application OAuth client. | Empty |
+| `EA_GOOGLE_CLIENT_SECRET` | Client secret from the same Google OAuth client. Store it in this private host settings file. | Empty |
+| `EA_IMESSAGE` | Set to 0 for web-only operation. Leave the owner number as-is when switching an existing installation. | `0` |
 | `EA_DATA_DIR` | Folder for the assistant's notes database, the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
 | `EA_STATE_PATH` | The note inside the vault that holds the assistant's state. | `executive-text/worker-state-v1` |
 | `IMESSAGE_OPENROUTER_KEY` | A separate OpenRouter key for the assistant, used in place of OPENROUTER_API_KEY. | Empty |

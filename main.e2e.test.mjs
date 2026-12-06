@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { openMemoryDatabase } from "./memory/open-memory-database.mjs";
 import { defaultOpenRouterModel } from "./providers/provider-descriptors.mjs";
+import { openWebStore } from "./web/web-store.mjs";
 
 const main = fileURLToPath(new URL("./main.mjs", import.meta.url));
 const owner = "+12025550142";
@@ -459,6 +463,61 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
 
 const tagged = (seen, event) => seen.filter(item => item.event === event);
 const sent = seen => tagged(seen, "send").length > 0;
+
+test("the CLI serves a web turn alongside iMessage and restarts without imsg in web-only mode", async t => {
+  const fixture = await setup(t, { cursor: 10 });
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  const origin = "https://fixture-agent.example";
+  const env = { EA_WEB_ORIGIN: origin, EA_WEB_PORT: String(port), EA_GOOGLE_CLIENT_ID: "test-client",
+    EA_GOOGLE_CLIENT_SECRET: "test-client-secret" };
+  const inbox = openWebStore(fixture.dataDir);
+  t.after(() => inbox.close());
+  const code = inbox.createPairing();
+  const { handle } = inbox.beginFlow({ state: "test", nonce: "test", verifier: "test" }, code);
+  const { session } = inbox.createSession({ issuer: "https://accounts.google.com", subject: "fixture-owner" }, inbox.takeFlow(handle));
+  const request = (path, options) => fetch("http://127.0.0.1:" + port + path, options);
+  const headers = { cookie: "__Host-agent-session=" + session };
+  const chat = async text => {
+    const response = await request("/api/messages", {
+      method: "POST", headers: { ...headers, origin, "content-type": "application/json" },
+      body: JSON.stringify({ id: randomUUID(), text }),
+    });
+    assert.equal(response.status, 202);
+  };
+  async function waitForAnswers(count) {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const response = await request("/api/messages", { headers }).catch(() => null);
+      if (response?.ok && (await response.json()).entries.filter(item => item.role === "assistant").length === count) return;
+      await delay(20);
+    }
+    assert.fail("The web reply was not delivered to chat.");
+  }
+
+  const phone = "Answer the phone channel.";
+  const web = "Answer the web channel.";
+  const dual = await fixture.start({ env, frames: [row(11, phone)], turns: [phone, web] });
+  await dual.until(sent);
+  await chat(web);
+  await waitForAnswers(1);
+  const { seen } = await dual.finish({ stop: true });
+  assert.equal(tagged(seen, "send").length, 1);
+  assert.equal((await fixture.memory()).cursor, 11);
+  assert.equal((await fixture.memory()).webInbox.cursor, 1);
+
+  const next = "Answer after web-only restart.";
+  inbox.enqueue(randomUUID(), next);
+  const webOnly = await fixture.start({ env: { ...env, EA_IMESSAGE: "0", IMSG_BIN: "/no/imsg" }, turns: [next] });
+  await webOnly.until(events => tagged(events, "model").some(item => item.text === next));
+  await waitForAnswers(2);
+  await webOnly.finish({ stop: true, watchExpected: false });
+  assert.equal((await fixture.memory()).cursor, 11);
+  assert.equal((await fixture.memory()).webInbox.cursor, 2);
+});
 
 test("malformed watcher frames do not admit rows or prevent a later direct reply", async t => {
   const fixture = await setup(t, { directAfter: 100 });

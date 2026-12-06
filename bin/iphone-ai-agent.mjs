@@ -15,20 +15,26 @@ Usage: iphone-ai-agent <command>
 
   install   Set up this Mac: checks it, asks for your keys, and installs the background service
   start     Run the assistant in this terminal
+  web-pair  Generate a one-time setup code for the web app
+  web-revoke  Sign out every web session
   version   Print the version
 
 Guide: https://github.com/VilovietaSEO/iphone-ai-agent/blob/main/docs/getting-started.md
 `;
 
+function runConfigured(mode) {
+  if (!existsSync(settings)) {
+    console.error("No settings found. Run iphone-ai-agent install first.");
+    return 1;
+  }
+  return spawnSync(process.execPath, [`--env-file=${settings}`, join(root, "main.mjs"), mode], { stdio: "inherit" }).status ?? 1;
+}
+
 const commands = {
   install: () => spawnSync("bash", [join(root, "install.sh")], { stdio: "inherit" }).status ?? 1,
-  start: () => {
-    if (!existsSync(settings)) {
-      console.error("No settings found. Run iphone-ai-agent install first.");
-      return 1;
-    }
-    return spawnSync(process.execPath, [`--env-file=${settings}`, join(root, "main.mjs"), "run"], { stdio: "inherit" }).status ?? 1;
-  },
+  start: () => runConfigured("run"),
+  "web-pair": () => runConfigured("web-pair"),
+  "web-revoke": () => runConfigured("web-revoke"),
   version: () => (console.log(version), 0),
 };
 

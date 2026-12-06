@@ -8,7 +8,6 @@ import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
 import { recordActivity } from "../autonomy/todos.mjs";
 import { eventKey } from "../autonomy/unprompted-text-gate.mjs";
 import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
-import { executiveReplyPrefix } from "./routing.mjs";
 
 const gmailConnectRequest = /^(?:please\s+)?(?:connect|link|authorize|set up) (?:my |another )?gmail[.!?]*$/i;
 const gmailLinkRequest = /^(?:(?:send|text) me (?:the )?)?gmail (?:sign[- ]in|oauth|connect)(?: link)?[.!?]*$/i;
@@ -18,47 +17,9 @@ const standingNoticeFeedback = /^(?:going forward|from now on|as a standing pref
 const preferenceStatus = /^(?:show|list) (?:my )?proactive preferences[.!?]*$/i;
 const publishRequest = /^publish (github pages|vercel) ([a-z][a-z0-9]*(?:-[a-z0-9]+)*)[.!]?$/i;
 
-const bubble = 650;
-
-function pieces(paragraph) {
-  if (paragraph.length <= bubble) return [paragraph];
-  const parts = [];
-  let current = "";
-  const add = (unit, joiner) => {
-    if (current && (current + joiner + unit).length > bubble) {
-      parts.push(current);
-      current = "";
-    }
-    current = current ? current + joiner + unit : unit;
-  };
-  for (const sentence of paragraph.split(/(?<=[.!?]["”’)]*)\s+(?=\S)/)) {
-    if (sentence.length <= bubble) add(sentence, " ");
-    else for (const word of sentence.split(/\s+/)) for (const chunk of word.match(new RegExp(`.{1,${bubble}}`, "gs"))) add(chunk, " ");
-  }
-  if (current) parts.push(current);
-  return parts;
-}
-
-export function bubbles(body) {
-  const texts = [];
-  const paragraphs = body.split(/\n\s*\n/).map(item => item.trim()).filter(Boolean)
-    .filter((item, index, all) => index === 0 || item.replace(/\s+/g, " ") !== all[index - 1].replace(/\s+/g, " "));
-  for (const part of paragraphs.flatMap(pieces)) {
-    if (texts.length && (texts.at(-1) + "\n\n" + part).length <= bubble) texts[texts.length - 1] += "\n\n" + part;
-    else texts.push(part);
-  }
-  return texts;
-}
-
-export function formatDelivery(body) {
-  if (typeof body !== "string") {
-    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body }];
-  }
-  const texts = bubbles(body);
-  if (texts.length <= 3) return texts.map(text => ({ text }));
-  return [{ text: `${texts[0]}\n\nThe full version is attached.`, attachment: {
-    title: "iPhone AI Agent", markdown: body, format: "pdf",
-  } }];
+function plainDelivery(body) {
+  if (typeof body === "string") return body.trim() ? [{ text: body }] : [];
+  return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body }];
 }
 
 const sources = [[/^gmail_|^outlook_.*message/, "your mail"], [/calendar|_events?$/, "your calendar"], [/^crm_/, "the CRM"],
@@ -81,25 +42,28 @@ function failureText({ timedOut, status, reason, done, providerId, detail }) {
 
 const scheduleRetry = { quickTries: 2, quickMs: 10 * 60_000, hourlyMs: 60 * 60_000, windowMs: 10 * 60 * 60_000 };
 
-function ownerRowSettled({ cursor, settledOwnerRows }, rowid) {
-  return rowid <= (cursor ?? 0) || (settledOwnerRows?.includes(rowid) ?? false);
+function ownerRowSettled({ cursor, settledOwnerRows }, sequence) {
+  return sequence <= (cursor ?? 0) || (settledOwnerRows?.includes(sequence) ?? false);
 }
 
-function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
+function settleOwnerRows(state, pending, rows, highestOfferedSequence) {
   const settled = new Set([...(state.settledOwnerRows ?? []), ...rows]);
   let nextPending = Infinity;
-  for (const rowid of pending) {
-    if (!settled.has(rowid) && rowid > (state.cursor ?? 0)) nextPending = Math.min(nextPending, rowid);
+  for (const sequence of pending) {
+    if (!settled.has(sequence) && sequence > (state.cursor ?? 0)) nextPending = Math.min(nextPending, sequence);
   }
   let cursor = state.cursor;
-  for (const rowid of settled) {
-    if (rowid <= highestOfferedOwnerRow && rowid < nextPending && rowid > (cursor ?? 0)) cursor = rowid;
+  for (const sequence of settled) {
+    if (sequence <= highestOfferedSequence && sequence < nextPending && sequence > (cursor ?? 0)) cursor = sequence;
   }
-  const settledOwnerRows = [...settled].filter(rowid => rowid > (cursor ?? 0)).sort((a, b) => a - b);
+  const settledOwnerRows = [...settled].filter(sequence => sequence > (cursor ?? 0)).sort((a, b) => a - b);
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
+export function createWorker({ store, assistant, transport, now = Date.now, log = () => {}, recordFailure = () => {},
+  acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents,
+  transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, queuedInbox }) {
+  const { send, label = "Transport", formatAnswer = plainDelivery, fitsText, reactionFor, presence } = transport;
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
@@ -113,8 +77,8 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let presenceCleanup;
   let condensing;
   let running;
-  const pendingOwnerRows = new Set();
-  let highestOfferedOwnerRow = 0;
+  const pendingMessages = new Set();
+  let highestOfferedSequence = 0;
   let ownerSettlement;
   let settlementLoad;
   let settlementFailure;
@@ -157,7 +121,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   }
 
   function rememberOwnerSettlement({ cursor, settledOwnerRows }) {
-    highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
+    highestOfferedSequence = Math.max(highestOfferedSequence, cursor ?? 0);
     ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
   }
   if (initialOwnerSettlement) rememberOwnerSettlement(initialOwnerSettlement);
@@ -166,7 +130,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     deadline.signal.throwIfAborted();
     try {
       if (rows) {
-        const { cursor, settledOwnerRows } = settleOwnerRows(state, pendingOwnerRows, rows, highestOfferedOwnerRow);
+        const { cursor, settledOwnerRows } = settleOwnerRows(state, pendingMessages, rows, highestOfferedSequence);
         if (settledOwnerRows.length > maxSettledOwnerRows) throw new Error("Owner row settlement exceeds its receipt limit.");
         state.cursor = cursor;
         if (settledOwnerRows.length) state.settledOwnerRows = settledOwnerRows;
@@ -174,7 +138,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       }
       const saved = await store.save(state, revision);
       rememberOwnerSettlement(saved.state);
-      for (const rowid of rows ?? []) pendingOwnerRows.delete(rowid);
+      for (const sequence of rows ?? []) pendingMessages.delete(sequence);
       return saved;
     } catch (error) {
       settlementFailure = error;
@@ -241,26 +205,25 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return track(job);
   }
 
-  async function deliver(body, attachment, { reportUnknown = true } = {}) {
+  async function deliver(body, attachment, { origin, reportUnknown = true } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
-      await send(body ? executiveReplyPrefix + body : "", attachment);
+      await send({ text: body, attachment, origin });
       return "accepted";
     } catch {
       recordFailure("messages_send_unknown");
-      if (reportUnknown) log("Messages did not confirm acceptance. The text will not be resent automatically.");
+      if (reportUnknown) log(`${label} did not confirm acceptance. The text will not be resent automatically.`);
       return "unknown";
     }
   }
 
-  async function deliverAnswer(body) {
-    const parts = formatDelivery(body);
+  async function deliverAnswer(body, origin) {
+    const parts = formatAnswer(body);
     const accepted = [];
     for (const part of parts) {
-      const receipt = await deliver(part.text, part.attachment);
+      const receipt = await deliver(part.text, part.attachment, { origin });
       if (receipt !== "accepted") break;
-      // The attachment formatter can change the caption when it falls back to Markdown.
-      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : part.text);
+      accepted.push(part.attachment ? `[${label} accepted the attachment “${part.attachment.title}”.]` : part.text);
     }
     const acceptedParts = accepted.length;
     const totalParts = parts.length;
@@ -272,7 +235,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     if (outcome === "accepted") return "";
     if (!totalParts) return "[No reply parts were dispatched.]";
     const unsent = totalParts - acceptedParts - 1;
-    return `[Messages receipt ${outcome}: ${acceptedParts} of ${totalParts} parts accepted. The next receipt is unknown. ${unsent} later parts were never attempted.]`;
+    return `[${label} receipt ${outcome}: ${acceptedParts} of ${totalParts} parts accepted. The next receipt is unknown. ${unsent} later parts were never attempted.]`;
   }
 
   function withAnnotation(text, annotation) {
@@ -310,32 +273,33 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function receive(rowid, text, origin) {
+  async function receive(sequence, text, origin) {
     const { state: workerState, revision } = await store.load();
     deadline.signal.throwIfAborted();
-    if (ownerRowSettled(workerState, rowid)) {
-      pendingOwnerRows.delete(rowid);
+    if (ownerRowSettled(workerState, sequence)) {
+      pendingMessages.delete(sequence);
       return;
     }
+    const reply = body => deliver(body, undefined, { origin });
     const approval = ownerApprovalCommand(text);
     if (approval) {
       if (approval.mode === "proceed") workerState.approvalMode = approval.mode;
       if (approval.mode === "ask") delete workerState.approvalMode;
-      await commitOwnerState(workerState, revision, [rowid]);
-      await deliver(approvalStatus(ownerApprovalMode(workerState)));
+      await commitOwnerState(workerState, revision, [sequence]);
+      await reply(approvalStatus(ownerApprovalMode(workerState)));
       return;
     }
     const publish = publishSite && publishRequest.exec(text.trim());
     if (publish) {
       const [, host, slug] = publish;
-      await commitOwnerState(workerState, revision, [rowid]);
+      await commitOwnerState(workerState, revision, [sequence]);
       void track((async () => {
         deadline.signal.throwIfAborted();
         try {
           const result = await publishSite(host.toLowerCase() === "vercel" ? "vercel" : "github-pages", slug.toLowerCase());
-          await deliver(result);
+          await reply(result);
         } catch {
-          await deliver("I couldn’t start that publish. Check the provider and exact staged site name.");
+          await reply("I couldn’t start that publish. Check the provider and exact staged site name.");
         }
       })());
       return;
@@ -348,18 +312,18 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
         historyPair(now(), preference, "").user === preference;
       if (clearing) delete workerState.proactivePreference;
       else if (safe) workerState.proactivePreference = preference;
-      await commitOwnerState(workerState, revision, [rowid]);
+      await commitOwnerState(workerState, revision, [sequence]);
       const outcome = clearing ? "Cleared your proactive preferences." : safe ? "Saved. I’ll use that when deciding what to text you."
         : preference ? "Keep it under 800 characters and leave out credentials."
           : workerState.proactivePreference ?? "I use the morning rundown and only text later when something needs your attention.";
-      await deliver(await speak(workerState, { asked: text, facts: [clearing ? "His saved proactive preference was cleared."
+      await reply(await speak(workerState, { asked: text, facts: [clearing ? "His saved proactive preference was cleared."
         : safe ? `His proactive preference was saved as: ${preference}` : preference ? "The preference was not saved: it was over 800 characters or held credentials."
           : `His saved proactive preference is: ${workerState.proactivePreference ?? "none, so the default applies: a morning rundown, and later texts only when something needs him."}`],
       guide: exact }, outcome));
       return;
     }
     if (countGmail && gmailStatusRequest.test(text.trim())) {
-      await commitOwnerState(workerState, revision, [rowid]);
+      await commitOwnerState(workerState, revision, [sequence]);
       let message;
       try {
         const result = await countGmail();
@@ -377,11 +341,11 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       } catch {
         message = "I couldn’t check the Gmail connection right now.";
       }
-      await deliver(await speak(workerState, { asked: text, facts: [message], guide: exact }, message));
+      await reply(await speak(workerState, { asked: text, facts: [message], guide: exact }, message));
       return;
     }
     if (connectGmail && (gmailConnectRequest.test(text.trim()) || gmailLinkRequest.test(text.trim()))) {
-      await commitOwnerState(workerState, revision, [rowid]);
+      await commitOwnerState(workerState, revision, [sequence]);
       let lead;
       let link;
       try {
@@ -394,7 +358,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       }
       const written = await speak(workerState, { asked: text, facts: [lead],
         guide: "The runtime adds the link on its own line right after your text. Do not write a link or mention a URL." }, lead);
-      await deliver(`${written}
+      await reply(`${written}
 
 ${link}`);
       return;
@@ -412,19 +376,20 @@ ${link}`);
     let gesture;
     let reactionDispatched = false;
     const noticed = presence && !presenceCleanup ? track(Promise.resolve()
-      .then(() => presence.noticeOwnerText(() => !answered && !closing)).catch(() => false)) : undefined;
+      .then(() => presence.noticeOwnerText(() => !answered && !closing, origin)).catch(() => false)) : undefined;
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
-    const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
+    const react = !tapbacksRest && tapbackFailures < 1 ? reactionFor?.(origin) : undefined;
+    const tap = react ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
         await noticed;
-        if (answered || closing || progressStarted || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
-        // imsg reacts to the latest or selected message. Text delivery waits once this starts.
+        if (answered || closing || progressStarted || presenceCleanup || sequence < highestOfferedSequence) return false;
+        // Text delivery waits for a reaction already in flight.
         reactionDispatched = true;
         let sent = false;
         try {
-          sent = await react(origin.chatId, reaction);
+          sent = await react(reaction);
         } catch {
           // The failed submission has no reaction receipt.
         }
@@ -443,12 +408,12 @@ ${link}`);
       acknowledgement = track((async () => {
         if (reactionDispatched) await gesture.sent;
         if (!answered && !closing && !turn.controller.signal.aborted) {
-          await deliver(progressLine(steps) ?? "Still working on this.");
+          await reply(progressLine(steps) ?? "Still working on this.");
         }
       })());
     }, acknowledgeAfterMs);
     const onProgress = names => { steps.push(...names); };
-    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
+    const turn = running = { sequence, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, talk: recentTalk(workerState.history) };
     turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
     const originalGoals = workerState.autonomy?.goals ?? [];
@@ -459,7 +424,7 @@ ${link}`);
     const discardStagedContinuation = () => {
       const proposedGoals = proposedWorkerState.autonomy?.goals;
       if (!proposedGoals) return;
-      const kept = proposedGoals.filter(goal => goal.handoff?.sourceRow !== rowid || originalGoalIds.has(goal.id));
+      const kept = proposedGoals.filter(goal => goal.handoff?.sourceRow !== sequence || originalGoalIds.has(goal.id));
       if (kept.length === proposedGoals.length) return;
       // Admission may have aged out the oldest goal. Restore it when admission is cancelled.
       const retained = new Map(kept.map(goal => [goal.id, goal]));
@@ -481,7 +446,7 @@ ${link}`);
     };
     try {
       answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, onUsage: tokens => transcript?.observe(tokens),
-        sourceRow: rowid, canContinue, steer, forget, signal: turn.controller.signal });
+        sourceRow: sequence, canContinue, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
     } catch (error) {
@@ -522,13 +487,13 @@ ${link}`);
       if (noticed) {
         presenceCleanup = track(noticed.then(async () => {
           if (reactionDispatched) await gesture.sent;
-          await presence.stopTyping();
+          await presence.stopTyping(origin);
         }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
       }
     }
-    if (typeof answer === "string" && bubbles(answer).length > 3 && assistant.shape) {
+    if (typeof answer === "string" && fitsText && !fitsText(answer) && assistant.shape) {
       const shaped = await assistant.shape(workerState, text, answer);
-      if (typeof shaped === "string" ? bubbles(shaped).length <= 3 : shaped?.markdown) answer = shaped;
+      if (typeof shaped === "string" ? fitsText(shaped) : shaped?.markdown) answer = shaped;
     }
     if (reactionDispatched) await gesture.sent;
     if (continuation && !canContinue()) {
@@ -542,7 +507,7 @@ ${link}`);
     const absorbed = [...turn.taken, ...turn.stops];
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
     const tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
-    const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
+    const pending = `[${label} receipt pending. Acceptance is unknown until recorded.]`;
     const receivedAt = now();
     proposedWorkerState.history.push(historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
       tapbackText || pending));
@@ -551,14 +516,14 @@ ${link}`);
       proposedWorkerState.autonomy.tapbackOffUntil = receivedAt + 86_400_000;
       tapbackFailures = 0;
     }
-    // Commit schedule edits and claim the text together before touching Messages.
-    const committed = await commitOwnerState(proposedWorkerState, revision, [rowid, ...absorbed.map(item => item.rowid)]);
+    // Commit schedule edits and claim the input before dispatching the final reply.
+    const committed = await commitOwnerState(proposedWorkerState, revision, [sequence, ...absorbed.map(item => item.sequence)]);
     deadline.signal.throwIfAborted();
     if (continuation) {
-      if (!ownerRowSettled(committed.state, rowid)) throw new Error("Owner turn settlement was unconfirmed.");
+      if (!ownerRowSettled(committed.state, sequence)) throw new Error("Owner turn settlement was unconfirmed.");
       const { id, sourceRow } = continuation.continuation;
-      const confirmed = sourceRow === rowid && committed.state.autonomy?.goals?.some(goal =>
-        goal.id === id && goal.handoff?.sourceRow === rowid);
+      const confirmed = sourceRow === sequence && committed.state.autonomy?.goals?.some(goal =>
+        goal.id === id && goal.handoff?.sourceRow === sequence);
       answer = confirmed ? continuation.text : "I couldn’t confirm that the background goal was saved.";
       if (!confirmed) {
         recordFailure("handoff_unconfirmed");
@@ -571,7 +536,7 @@ ${link}`);
     let receiptPersisted = null;
     let transcriptText = tapbackText;
     if (!tapbackText) {
-      const delivery = await deliverAnswer(answer);
+      const delivery = await deliverAnswer(answer, origin);
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
       const annotation = deliveryAnnotation(receipt);
@@ -590,7 +555,7 @@ ${link}`);
       } catch {
         receiptPersisted = false;
         recordFailure("receipt_save_unknown");
-        const uncertain = "Messages receipt persistence was unconfirmed. The reply will not be resent automatically.";
+        const uncertain = `${label} receipt persistence was unconfirmed. The reply will not be resent automatically.`;
         log(uncertain);
         transcriptText = withAnnotation(transcriptText, `[${uncertain}]`);
       }
@@ -612,7 +577,7 @@ ${link}`);
   }
 
   async function steerArrival(turn, item) {
-    const { rowid, text } = item;
+    const { sequence, text } = item;
     const done = progressLine(turn.steps)?.slice(9, -1);
     const queued = turn.inbox.map(item => item.text);
     const wants = judge ? await judge("midturn", [`The request being worked on:\n${turn.text}`,
@@ -620,21 +585,21 @@ ${link}`);
       ...(queued.length ? [`Texts he already sent during this work:\n${queued.join("\n")}`] : []),
       `The new text:\n${text}`].join("\n\n"), { background: turn.talk }) : null;
     deadline.signal.throwIfAborted();
-    if (ownerRowSettled(ownerSettlement, rowid)) {
-      pendingOwnerRows.delete(rowid);
+    if (ownerRowSettled(ownerSettlement, sequence)) {
+      pendingMessages.delete(sequence);
       return true;
     }
     if (running !== turn || wants === "separate") return false;
 
     const stopping = wants === "stop";
-    const committed = [turn.rowid, ...turn.taken.concat(turn.stops).map(item => item.rowid)];
-    const followUps = turn.inbox.map(item => item.rowid);
-    if (stopping) committed.push(rowid);
-    else followUps.push(rowid);
+    const committed = [turn.sequence, ...turn.taken.concat(turn.stops).map(item => item.sequence)];
+    const followUps = turn.inbox.map(item => item.sequence);
+    if (stopping) committed.push(sequence);
+    else followUps.push(sequence);
 
     // steer drains the current inbox together. Check both whether the model
     // takes those rows and whether they remain pending at the commit.
-    const fits = rows => settleOwnerRows(ownerSettlement, pendingOwnerRows, rows, highestOfferedOwnerRow)
+    const fits = rows => settleOwnerRows(ownerSettlement, pendingMessages, rows, highestOfferedSequence)
       .settledOwnerRows.length <= maxSettledOwnerRows;
     if (!fits(committed) || (followUps.length && !fits([...committed, ...followUps]))) return false;
     if (stopping) {
@@ -646,13 +611,13 @@ ${link}`);
     return true;
   }
 
-  async function admit(rowid, text, origin, allowSteering) {
-    if (!Number.isSafeInteger(rowid) || rowid <= 0 || pendingOwnerRows.has(rowid)) return;
+  async function admit(sequence, text, origin, allowSteering) {
+    if (!Number.isSafeInteger(sequence) || sequence <= 0 || pendingMessages.has(sequence)) return;
     if (settlementFailure) throw settlementFailure;
     // Ordered intake offers only verified rows. A saved sparse receipt proves
     // settlement of that row, while intake proves how far this session has read.
-    highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, rowid);
-    pendingOwnerRows.add(rowid);
+    highestOfferedSequence = Math.max(highestOfferedSequence, sequence);
+    pendingMessages.add(sequence);
     if (!ownerSettlement) {
       settlementLoad ??= store.load().then(({ state }) => {
         if (!ownerSettlement) rememberOwnerSettlement(state);
@@ -660,11 +625,11 @@ ${link}`);
       await settlementLoad;
     }
     deadline.signal.throwIfAborted();
-    if (ownerRowSettled(ownerSettlement, rowid)) {
-      pendingOwnerRows.delete(rowid);
+    if (ownerRowSettled(ownerSettlement, sequence)) {
+      pendingMessages.delete(sequence);
       return;
     }
-    const item = { rowid, text };
+    const item = { sequence, text };
     const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
     let decision;
     if (activeTurn) {
@@ -677,7 +642,7 @@ ${link}`);
     // in a different order. Classification and cancellation run outside this queue.
     const job = serial(async () => {
       await decision;
-      if (pendingOwnerRows.has(rowid)) return receive(rowid, text, origin);
+      if (pendingMessages.has(sequence)) return receive(sequence, text, origin);
     });
     item.completed = job.then(async completion => {
       if (!completion) return;
@@ -692,9 +657,40 @@ ${link}`);
     return item.completed;
   }
 
-  function accept(rowid, text, origin, allowSteering) {
-    if (closing) return Promise.reject(new Error("Messages worker admission is closed."));
-    return track(admit(rowid, text, origin, allowSteering));
+  function accept(sequence, text, origin, allowSteering) {
+    if (closing) return Promise.reject(new Error(`${label} worker admission is closed.`));
+    return track(admit(sequence, text, origin, allowSteering));
+  }
+
+  function receiveQueued({ id, text }) {
+    if (closing) return Promise.reject(new Error("Worker admission is closed."));
+    return serial(async () => {
+      const { state, revision } = await store.load();
+      deadline.signal.throwIfAborted();
+      if (state.webInbox && state.webInbox.id !== queuedInbox.id) {
+        throw new Error("The web inbox does not match the saved worker state.");
+      }
+      if (id > (state.webInbox?.cursor ?? 0)) {
+        const context = { owner: state.owner, zone: state.zone, tasks: [], history: queuedInbox.history() };
+        let answer;
+        try {
+          answer = await queuedInbox.assistant.reply(context, text, { signal: deadline.signal });
+        } catch (error) {
+          deadline.signal.throwIfAborted();
+          const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null;
+          recordFailure(status ? "reply_provider" : "reply_failed", status);
+          answer = failureText({ status, reason: error?.reason, timedOut: error?.name === "TimeoutError",
+            providerId: error?.providerId, detail: error?.detail });
+        }
+        deadline.signal.throwIfAborted();
+        const body = typeof answer === "string" && answer.trim() ? answer : "I couldn’t produce a text reply. Please try again.";
+        queuedInbox.stage(id, queuedInbox.scrub(body).slice(0, 24_000));
+        state.webInbox = { id: queuedInbox.id, cursor: id };
+        await store.save(state, revision);
+      }
+      // If the process stopped after the state save, the staged reply can be published without another model call.
+      queuedInbox.finish(id);
+    });
   }
 
   function scheduledTick() {
@@ -788,16 +784,17 @@ ${link}`);
   const worker = {
     compactHistory, compactTranscript, shutdown,
     autonomyTick: () => !closing && loop ? track(loop.tick()) : null,
-    baseline: rowid => closing ? Promise.reject(new Error("Messages worker admission is closed.")) : serial(async () => {
+    baseline: sequence => closing ? Promise.reject(new Error(`${label} worker admission is closed.`)) : serial(async () => {
       const { state, revision } = await store.load();
       if (state.cursor === null) {
-        state.cursor = Math.max(0, rowid - 1);
+        state.cursor = Math.max(0, sequence - 1);
         if (state.settledOwnerRows) state.settledOwnerRows = state.settledOwnerRows.filter(row => row > state.cursor);
         await commitOwnerState(state, revision);
       }
     }),
-    receive: (rowid, text, origin = {}) => accept(rowid, text, origin, false),
-    arrive: (rowid, text, origin = {}) => accept(rowid, text, origin, true),
+    receive: (sequence, text, origin = {}) => accept(sequence, text, origin, false),
+    arrive: (sequence, text, origin = {}) => accept(sequence, text, origin, true),
+    ...(queuedInbox ? { receiveQueued } : {}),
     tick: () => closing ? null : !agents ? scheduledTick() : agents.check().catch(() => log("The agent runs could not be checked.")).then(() => (closing ? null : scheduledTick())),
   };
   return worker;

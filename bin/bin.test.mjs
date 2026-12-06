@@ -58,4 +58,8 @@ test("the packed files include no test file", () => {
   assert.ok(files.includes("packets/render-packets.mjs"));
   assert.ok(files.includes("providers/create-completion-client.mjs"));
   assert.ok(files.includes("permission/create-choice-judge.mjs"));
+  assert.ok(files.includes("worker/create-worker.mjs"));
+  assert.ok(files.includes("imessage/create-messages-worker.mjs"));
+  assert.ok(files.includes("web/public/manifest.webmanifest"));
+  assert.ok(files.includes("web/public/sw.js"));
 });

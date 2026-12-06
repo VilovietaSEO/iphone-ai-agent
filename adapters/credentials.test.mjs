@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFi
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { createAssistant } from "../assistant/create-assistant.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { createCredentials } from "./credentials.mjs";
 import { createImageTools } from "./fal-images.mjs";
 import { createFileTools } from "./local-files.mjs";

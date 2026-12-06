@@ -28,7 +28,7 @@ import { access } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
-import { createWorker } from "./imessage/worker.mjs";
+import { createMessagesWorker } from "./imessage/create-messages-worker.mjs";
 import { connectScraper } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
 import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
@@ -53,6 +53,11 @@ import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
 import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
 import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
+import { createWorker } from "./worker/create-worker.mjs";
+import { startWebChannel } from "./web/web-channel.mjs";
+import { readWebConfig } from "./web/web-config.mjs";
+import { openWebStore } from "./web/web-store.mjs";
+import { webChatInstructions, webToolAllowed } from "./web/web-tools.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -73,8 +78,10 @@ const readinessArguments = z.strictObject({});
 
 function readRuntimeConfig(env, argv) {
   const mode = argv[2] ?? "run";
+  const dataDir = env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
+  if (mode === "web-pair" || mode === "web-revoke") return { mode, dataDir };
   if (!["check", "check-model", "provision", "run", "try-task"].includes(mode)) {
-    throw new SetupError("Use check, check-model, provision, run, or try-task.");
+    throw new SetupError("Use check, check-model, provision, run, try-task, web-pair, or web-revoke.");
   }
   const runsAssistant = mode === "run" || mode === "try-task";
   const modelConfig = readModelConfiguration(env, { required: mode === "check-model" || runsAssistant });
@@ -85,11 +92,12 @@ function readRuntimeConfig(env, argv) {
   const memorySetting = readMemorySetting(env);
   if (memorySetting.error) throw new SetupError(memorySetting.error);
   const { backend } = memorySetting;
-  const owner = env.EA_OWNER_NUMBER;
+  const imessageEnabled = env.EA_IMESSAGE !== "0";
+  const owner = env.EA_OWNER_NUMBER || (imessageEnabled ? undefined : "web-owner");
   const vault = env.EA_STATE_VAULT?.trim() || undefined;
   if (backend === memoryBackend.scraper && !scraperKey) throw new SetupError("Configure MCP_SCRAPER_API_KEY to use the MCP Scraper vault for notes.");
   if (backend === memoryBackend.scraper && mode !== "check" && !vault) throw new SetupError("Configure EA_STATE_VAULT to use the MCP Scraper vault for notes.");
-  if ((mode !== "check" || vault) && !imessagePhonePattern.test(owner ?? "")) {
+  if (imessageEnabled && (mode !== "check" || vault) && !imessagePhonePattern.test(owner ?? "")) {
     throw new SetupError("EA_OWNER_NUMBER must be a valid international phone number.");
   }
   const zone = env.EA_TIME_ZONE || "America/Denver";
@@ -105,8 +113,7 @@ function readRuntimeConfig(env, argv) {
   } catch {
     throw new SetupError("EA_OWNER_NAME must be a plain first name of at most 40 letters.");
   }
-  const state = { mode, backend, scraperKey, owner, vault, zone, namer,
-    dataDir: env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data"),
+  const state = { mode, backend, scraperKey, owner, vault, zone, namer, dataDir,
     path: env.EA_STATE_PATH || "executive-text/worker-state-v1",
     ownerAbout: (env.EA_OWNER_ABOUT ?? "").replace(/\s+/g, " ").trim().slice(0, 1200) };
   const rowId = (key, fallback) => {
@@ -120,6 +127,12 @@ function readRuntimeConfig(env, argv) {
   };
   if (mode === "provision") return { ...state, baseline: rowId("EA_START_ROWID", null) };
   if (!runsAssistant) return state;
+
+  let web;
+  if (mode === "run") {
+    try { web = readWebConfig(env); } catch (error) { throw new SetupError(error.message); }
+    if (!imessageEnabled && !web) throw new SetupError("Set EA_WEB_ORIGIN to enable the web app when iMessage is off.");
+  }
 
   const transcriptEnabled = env.EA_TRANSCRIPT !== "0";
   const compactAt = Number(env.EA_COMPACT_AT_TOKENS ?? 170_000);
@@ -139,7 +152,7 @@ function readRuntimeConfig(env, argv) {
     throw new SetupError("EA_VOICE_MODEL must be an OpenRouter transcription model name such as provider/model.");
   }
   return {
-    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled, imessageEnabled, web,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
@@ -167,6 +180,22 @@ function readRuntimeConfig(env, argv) {
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
   const config = readRuntimeConfig(process.env, process.argv);
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
+  if (mode === "web-pair" || mode === "web-revoke") {
+    const webStore = openWebStore(dataDir);
+    try {
+      if (mode === "web-pair") {
+        const code = webStore.createPairing();
+        if (!code) throw new SetupError("The web app is already paired with its owner.");
+        process.stdout.write(code + "\n");
+      } else {
+        webStore.revokeAll();
+        process.stdout.write("Web sessions revoked.\n");
+      }
+    } finally {
+      webStore.close();
+    }
+    return;
+  }
   const { model, descriptor, keys } = modelConfig ?? {};
   const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
   const journal = diagnosticsDir ? createFailureJournal({ dir: diagnosticsDir, zone, log }) : undefined;
@@ -210,7 +239,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       throw new SetupError("Check EA_GITHUB_OWNER and EA_VERCEL_SCOPE.");
     }
   }
-  if (mode === "run") {
+  if (mode === "run" && config.imessageEnabled) {
     await access(binary, constants.X_OK).catch(() => { throw new SetupError("IMSG_BIN must point to an executable imsg."); });
   }
 
@@ -260,6 +289,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   let selfTimer;
   let diagnosticsTimer;
   let durableMemory;
+  let webStore;
+  let webChannel;
   try {
     if (mode === "check") {
       if (mcp.connected) log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
@@ -303,7 +334,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       }
     }
     const ownerContext = await loadOwnerContext(memoryPort, vault);
-    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
+    const messages = config.imessageEnabled
+      ? macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log }) : undefined;
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
@@ -376,7 +408,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     if (autonomy) await autonomy.start();
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
-    const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
+    const media = messages && config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
     const assistant = createAssistant({ mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
@@ -390,20 +422,50 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       return;
     }
     if (abort.signal.aborted) return;
-    const worker = createWorker({
-      store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents,
+    const connectGmail = mcp.connected ? () => startGmailConnection(scraperKey) : undefined;
+    let queuedInbox;
+    if (config.web) {
+      webStore = openWebStore(dataDir);
+      if (state.webInbox && state.webInbox.id !== webStore.id) {
+        throw new SetupError("The web database does not match this worker state. Restore the web database for this installation.");
+      }
+      queuedInbox = {
+        ...webStore, scrub: credentials.scrub,
+        assistant: createAssistant({ complete, mcp, statePath: path, ownerContext, defaultProvider: descriptor.id,
+          zone, log, recordFailure, toolAllowed: webToolAllowed, channelInstructions: webChatInstructions }),
+      };
+    }
+    const workerOptions = {
+      store, assistant, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents, queuedInbox,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
-      react: config.tapbacksEnabled ? messages.react : undefined,
-      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
-      connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
+      connectGmail,
       countGmail: mcp.connected ? async () => {
         const { connections, omittedConnections } = await gmailConnectionInventory(scraperKey);
         return { count: connections.length, omittedConnections };
       } : undefined,
+    };
+    const worker = messages ? createMessagesWorker({
+      ...workerOptions, send: messages.send, react: config.tapbacksEnabled ? messages.react : undefined,
+      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
+    }) : createWorker({
+      ...workerOptions,
+      transport: { label: "Web inbox", send: ({ text, attachment }) => webStore.sendNotice(attachment?.markdown || text) },
     });
+    if (config.web) {
+      try {
+        webChannel = await startWebChannel({ config: config.web, store: webStore, worker, signal: abort.signal, log, connectGmail });
+      } catch (error) {
+        throw new SetupError(error.message);
+      }
+      log("iPhone AI Agent web app is ready on its loopback port.");
+    }
+    if (abort.signal.aborted) {
+      await worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [webChannel?.stop()].filter(Boolean) });
+      return;
+    }
 
     const timerFailed = event => {
       recordFailure("timer_failed");
@@ -418,55 +480,62 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       recordFailure("nightly_report_failed");
       log("The nightly diagnostic report could not be saved.");
     }, { timerId: "diagnostics" });
-    log("iPhone AI Agent is watching for owner iMessages.");
     const stopWithFailure = message => {
       if (!process.exitCode) log(message);
       process.exitCode = 1;
       stop();
     };
-    const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe, missingOpenRouterKey: config.voiceTranscribes && !keys.openrouter }) : undefined;
-    const intake = createMessagesIntake({
-      cursor: state.cursor,
-      signal: abort.signal,
-      baseline: worker.baseline,
-      route: watchEvent => ownerRoute(watchEvent, { owner, directAfter, voice, media, signal: abort.signal }),
-      verifyChat: messages.verifyChat,
-      admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
-      wakeTimers() {
-        timer.wake();
-        selfTimer?.wake();
-      },
-      fail: message => { recordFailure("watcher_failed"); stopWithFailure(message); },
-    });
-    const watching = messages.watch(state.cursor, intake.receiveWatchEvent, abort.signal,
-      () => log("Messages watcher skipped a malformed frame.")).then(stop, () => {
-      if (!abort.signal.aborted) {
-        recordFailure("watcher_failed");
-        stopWithFailure("Messages watcher stopped unexpectedly.");
-      }
-    });
+    let intake;
+    let watching;
+    if (messages) {
+      log("iPhone AI Agent is watching for owner iMessages.");
+      const voice = config.voiceEnabled ? createVoiceMessages({ log, transcribe, missingOpenRouterKey: config.voiceTranscribes && !keys.openrouter }) : undefined;
+      intake = createMessagesIntake({
+        cursor: state.cursor,
+        signal: abort.signal,
+        baseline: worker.baseline,
+        route: watchEvent => ownerRoute(watchEvent, { owner, directAfter, voice, media, signal: abort.signal }),
+        verifyChat: messages.verifyChat,
+        admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
+        wakeTimers() {
+          timer.wake();
+          selfTimer?.wake();
+        },
+        fail: message => { recordFailure("watcher_failed"); stopWithFailure(message); },
+      });
+      watching = messages.watch(state.cursor, intake.receiveWatchEvent, abort.signal,
+        () => log("Messages watcher skipped a malformed frame.")).then(stop, () => {
+        if (!abort.signal.aborted) {
+          recordFailure("watcher_failed");
+          stopWithFailure("Messages watcher stopped unexpectedly.");
+        }
+      });
+    }
     const draining = new Promise(resolve => {
       stopService = () => {
         const timerStops = Promise.all([timer?.stop(), selfTimer?.stop(), diagnosticsTimer?.stop()]);
-        resolve(worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [watching, timerStops, intake.settled()] }));
+        const waitFor = [watching, timerStops, intake?.settled(), webChannel?.stop()].filter(Boolean);
+        resolve(worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor }));
       };
     });
     const outcome = await draining;
     if (outcome.disposition === "timeout") {
       effects.abort();
       process.exitCode = 1;
-      const [messageCleanup, cloudCleanup] = await Promise.allSettled([messages.settleChildren(), cloud?.settleChildren()]);
+      const [messageCleanup, cloudCleanup] = await Promise.allSettled([messages?.settleChildren(), cloud?.settleChildren()]);
       if (messageCleanup.status === "rejected") log("Messages subprocess cleanup could not be confirmed.");
       if (cloudCleanup.status === "rejected") log("Cloud subprocess cleanup could not be confirmed.");
-      await new Promise(resolve => log("Messages shutdown timed out. Worker work remains unresolved.", resolve));
+      await new Promise(resolve => log(`${messages ? "Messages" : "Web worker"} shutdown timed out. Worker work remains unresolved.`, resolve));
       process.exit(1);
     }
     if (outcome.disposition === "failed") {
-      stopWithFailure("Messages worker shutdown could not confirm completion.");
+      stopWithFailure(`${messages ? "Messages worker" : "Web worker"} shutdown could not confirm completion.`);
     }
-    if (!process.exitCode) log("Messages watcher stopped on request.");
+    if (!process.exitCode) log(messages ? "Messages watcher stopped on request." : "Web worker stopped on request.");
   } finally {
     stop();
+    await webChannel?.stop();
+    webStore?.close();
     try {
       await replicated?.flushNow();
     } finally {

@@ -7,7 +7,7 @@ import { chooseModel, createModelCatalog, describeModel, matchModels, modelPatte
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { openRouter } from "../adapters/openrouter-client.mjs";
 import { createAssistant } from "../assistant/create-assistant.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { createAutonomy } from "../autonomy/create-autonomy.mjs";
 import { settingsOf, settingsSchema } from "../autonomy/autonomy-state.mjs";
 import { skillCatalog, useSkillHome } from "../skill-system/skills.mjs";

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 import { createAssistant } from "../assistant/create-assistant.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { createCodingAgents, doorFolder, doorLabel, setupScript } from "./coding-agents.mjs";
 import { createCredentials } from "./credentials.mjs";
 import { createFileTools } from "./local-files.mjs";

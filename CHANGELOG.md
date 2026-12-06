@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Install the optional Android web app to sign in with Google, chat with your assistant, and receive inbox reminders alongside iMessage.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added
