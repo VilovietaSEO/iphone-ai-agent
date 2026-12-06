@@ -56,7 +56,7 @@ export function describeGoalStep(runRequest, { h1, h2 }) {
     `${h2}Work file\n${runRequest.workFile.characters ? `${runRequest.workFile.characters} characters so far. It ends:\n\n${runRequest.workFile.tail}` : "Empty so far."}`,
     ...describeHandoff(goal.handoff, runRequest.workFile.characters > 0, h2),
     [
-      "Do the next chunk of the work now, as much as this step allows. Do not redo what your notes say is finished.",
+      "Do the next chunk of the work now, as much as this step allows. Do not redo what your notes say is finished. When you pick up saved work, recheck any old assumption or blocker that determines what you do next. If the facts changed, adjust the approach and keep Alex's outcome and explicit choices.",
       "Save finished material with goal_notes_append as you go, so nothing is lost between steps.",
       "Finish this step with goal_progress. Choose continue while work remains and say exactly where you are. Choose done when the objective is met, with the text Alex gets; set attachWorkFile when the work file is the thing he asked for. Choose blocked only when nothing more can be done without him, and give the one question; when only part of the work waits on him, choose continue and tell him in update.",
       "When you are waiting on something slow that a read-only tool can show, such as a job with a status tool, choose continue with waitFor. It is checked on a timer without using your steps, and you are woken when it has happened or failed.",
