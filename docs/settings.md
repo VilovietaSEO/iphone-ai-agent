@@ -95,7 +95,7 @@ These work by using the Messages window the way a person would. Nothing in macOS
 2. **Give Terminal two permissions** in System Settings, Privacy & Security: **Accessibility**, and under **Automation**, both **Messages** and **System Events**.
 3. **For read receipts, turn on Send Read Receipts** in Messages, under Settings, iMessage.
 
-The typing dots are made by typing a full stop into the message box and removing it before the reply is sent. The assistant never presses Return, so the full stop is never sent. Do not turn `EA_PRESENCE` on for a Mac you also type on: it brings Messages to the front each time you text it.
+The typing dots are made by typing a full stop into the message box and clearing it when work ends. The assistant sends its reply directly and clears the typing indicator separately. A quick reply can arrive before the dots appear. Use `EA_PRESENCE` on a dedicated Mac because it brings Messages to the front.
 
 Only the six standard tapbacks can be sent. Any-emoji reactions need a mode of the `imsg` program that requires System Integrity Protection to be turned off, which this project does not use.
 
@@ -107,6 +107,12 @@ If a tapback does not arrive, the log says why:
 | "macOS has not allowed this program to control Messages" | Privacy & Security, Automation, Terminal: switch Messages on. |
 | "macOS has not allowed this program assistive access" | Privacy & Security, Accessibility: switch Terminal on. |
 | "Tapbacks are off for a day" | A tapback failed, so it stopped trying. Fix the cause above; it tries again the next day. |
+
+### Nightly failure reports
+
+At 3 a.m. in `EA_TIME_ZONE`, the worker saves a Markdown report for the previous local day under `diagnostics/reports/YYYY-MM-DD.md` in its data directory (`EA_DATA_DIR`, if set). The report groups recorded failures, shows the evidence, and lists likely causes, proposed fixes, and why each fix may help. It includes uncertainty when the cause is unclear.
+
+The failure journal stores timestamps, fixed failure codes, and HTTP status numbers for model errors. Message text, tool output, and credentials stay out of it. The configured model receives only grouped diagnostic evidence. Quiet days and model failures still get a local report. The worker keeps 30 days of diagnostic files and can catch up on retained failure records after a restart.
 
 ### Pictures, videos and voice
 

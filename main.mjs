@@ -14,6 +14,7 @@ import { hideSkills, loadSkill, skillCatalog, skillTools, useOwnerName, useSkill
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
+import { ownerApprovalMode } from "./permission/owner-approval.mjs";
 import { createChoiceJudge } from "./permission/create-choice-judge.mjs";
 import { createLedger, during } from "./ledger/create-ledger.mjs";
 import { createTranscript } from "./history/create-transcript.mjs";
@@ -50,6 +51,8 @@ import { macMessages, ownerRoute } from "./imessage/mac-messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
+import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
+import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -165,6 +168,9 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   const config = readRuntimeConfig(process.env, process.argv);
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
   const { model, descriptor, keys } = modelConfig ?? {};
+  const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
+  const journal = diagnosticsDir ? createFailureJournal({ dir: diagnosticsDir, zone, log }) : undefined;
+  const recordFailure = journal?.record ?? (() => {});
   if (descriptor) {
     const safeModel = Object.values(keys).filter(Boolean).reduce((name, key) => name.split(key).join("[key]"), model);
     log(`Model: ${descriptor.label} ${safeModel}.`);
@@ -218,10 +224,12 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     mcp = await connectScraper(scraperKey, fetch, {
       onDiscoveryFailure(reason) {
         if (["protocol", "tools", "metadata", "cursor", "http", "timeout", "unavailable"].includes(reason)) {
+          recordFailure("mcp_discovery_failed");
           log(`MCP tool discovery refresh failed (${reason}).`);
         }
       },
     }).then(client => Object.assign(client, { connected: true }), () => {
+      recordFailure("mcp_discovery_failed");
       if (backend === memoryBackend.scraper) throw new SetupError("MCP Scraper connection failed. Check credentials and network.");
       connectionFailed = true;
       return withoutScraper();
@@ -250,6 +258,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   process.on("SIGINT", stop);
   let timer;
   let selfTimer;
+  let diagnosticsTimer;
   let durableMemory;
   try {
     if (mode === "check") {
@@ -305,7 +314,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
       workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
-      repositoryGit: cloud?.repositoryGit }) : undefined;
+      repositoryGit: cloud?.repositoryGit, resolveVercelTarget: cloud?.resolveVercelTarget,
+      readProductionTargets: async () => (await store.load()).state.autonomy?.settings?.siteProductionTargets }) : undefined;
     const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir] }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});
@@ -357,6 +367,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const readRecentMemoryPending = durableMemory && transcript && (limit => transcript.readRecentOwnerTurns(durableMemory.readRecentThrough(), limit));
     const autonomy = config.autonomyEnabled ? createAutonomy({
       mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
+      recordDiagnostic: recordFailure,
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal: abort.signal,
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
       conversation: transcript ? () => transcript.status() : undefined, judge,
@@ -366,7 +377,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const assistant = createAssistant({ mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log,
+    const assistant = createAssistant({ mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure,
+      readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
       const scheduledTask = state.tasks.find(task => task.category !== "reminder" && task.title.toLowerCase() === config.tryTask);
@@ -379,10 +391,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     if (abort.signal.aborted) return;
     const worker = createWorker({
-      store, assistant, send: messages.send, log, zone, publishSite: cloud?.publish, autonomy, agents,
+      store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
       react: config.tapbacksEnabled ? messages.react : undefined,
-      presence: config.presence ? createPresence({ owner, level: config.presence, log }) : undefined,
+      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
@@ -393,9 +405,19 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       } : undefined,
     });
 
-    timer = startLocalTimer(worker.tick, logTimerFailure, { timerId: "scheduled-task", isWorkerStateUnavailable });
+    const timerFailed = event => {
+      recordFailure("timer_failed");
+      logTimerFailure(event);
+    };
+    timer = startLocalTimer(worker.tick, timerFailed, { timerId: "scheduled-task", isWorkerStateUnavailable });
     void worker.compactHistory();
-    if (autonomy) selfTimer = startLocalTimer(worker.autonomyTick, logTimerFailure, { timerId: "autonomy", isWorkerStateUnavailable });
+    if (autonomy) selfTimer = startLocalTimer(worker.autonomyTick, timerFailed, { timerId: "autonomy", isWorkerStateUnavailable });
+    if (journal) diagnosticsTimer = startLocalTimer(createNightlyDiagnostics({ dir: diagnosticsDir, journal, zone,
+      signal: abort.signal, scrub: credentials.scrub, complete: (...args) => during("diagnostics", () => complete(...args)),
+    }), () => {
+      recordFailure("nightly_report_failed");
+      log("The nightly diagnostic report could not be saved.");
+    }, { timerId: "diagnostics" });
     log("iPhone AI Agent is watching for owner iMessages.");
     const stopWithFailure = message => {
       if (!process.exitCode) log(message);
@@ -414,15 +436,18 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         timer.wake();
         selfTimer?.wake();
       },
-      fail: stopWithFailure,
+      fail: message => { recordFailure("watcher_failed"); stopWithFailure(message); },
     });
     const watching = messages.watch(state.cursor, intake.receiveWatchEvent, abort.signal,
       () => log("Messages watcher skipped a malformed frame.")).then(stop, () => {
-      if (!abort.signal.aborted) stopWithFailure("Messages watcher stopped unexpectedly.");
+      if (!abort.signal.aborted) {
+        recordFailure("watcher_failed");
+        stopWithFailure("Messages watcher stopped unexpectedly.");
+      }
     });
     const draining = new Promise(resolve => {
       stopService = () => {
-        const timerStops = Promise.all([timer?.stop(), selfTimer?.stop()]);
+        const timerStops = Promise.all([timer?.stop(), selfTimer?.stop(), diagnosticsTimer?.stop()]);
         resolve(worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [watching, timerStops, intake.settled()] }));
       };
     });
@@ -448,6 +473,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       replicated?.stop();
       await durableMemory?.close();
       notesDatabase?.close();
+      await journal?.drain();
     }
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);

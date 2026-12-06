@@ -15,7 +15,7 @@ function recorder(failing = () => false) {
   return { ran, run };
 }
 
-test("it opens the owner's conversation, types to show the dots, and clears the box before the reply", async () => {
+test("it opens the owner's conversation, types to show the dots, and clears its placeholder", async () => {
   const { ran, run } = recorder();
   const presence = createPresence({ owner, run, wait: noWait, refreshMs: 1_000_000 });
   assert.equal(await presence.noticeOwnerText(), true);
@@ -24,6 +24,37 @@ test("it opens the owner's conversation, types to show the dots, and clears the 
   assert.deepEqual(ran.slice(2), ["clear"]);
   await presence.stopTyping();
   assert.equal(ran.length, 3, "an empty box is not cleared again");
+});
+
+test("the conversation can mark the text read after a quick answer without starting typing", async () => {
+  const { ran, run } = recorder();
+  const settled = Promise.withResolvers();
+  let working = true;
+  const presence = createPresence({ owner, run, wait: () => settled.promise });
+  const noticed = presence.noticeOwnerText(() => working);
+  working = false;
+  settled.resolve();
+  assert.equal(await noticed, true);
+  await presence.stopTyping();
+  assert.deepEqual(ran, ["open imessage://" + owner]);
+});
+
+test("cleanup waits for an in-flight typing refresh and skips overlapping refreshes", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const refreshed = Promise.withResolvers();
+  const { ran, run } = recorder();
+  const presence = createPresence({ owner, wait: noWait, refreshMs: 10, async run(program, args) {
+    const result = await run(program, args);
+    if (ran.length === 3) await refreshed.promise;
+    return result;
+  } });
+  await presence.noticeOwnerText();
+  t.mock.timers.tick(20);
+  const stopped = presence.stopTyping();
+  assert.deepEqual(ran, ["open imessage://" + owner, "type", "type"]);
+  refreshed.resolve();
+  await stopped;
+  assert.deepEqual(ran, ["open imessage://" + owner, "type", "type", "clear"]);
 });
 
 test("the read level opens the conversation and never types", async () => {

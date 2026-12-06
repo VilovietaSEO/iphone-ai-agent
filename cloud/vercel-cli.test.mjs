@@ -85,7 +85,7 @@ async function runHelper(t, { operation, requests, scope = vercelScope, withToke
     writeFile(join(cwd, "calls.jsonl"), ""),
     writeFile(join(cwd, "site.b64"), encodedHtml),
   ]);
-  const args = operation === "publish-static" ? [slug, join(cwd, "site.b64")] : operation === "projects" ? ["guide"] : [];
+  const args = operation === "publish-static" ? [slug, join(cwd, "site.b64")] : operation === "projects" ? ["guide"] : operation === "production-target" ? [slug] : [];
   const result = spawnSync(process.execPath, ["--import", join(cwd, "preload.mjs"), helper, operation, scope, ...args], {
     cwd, env: withToken ? { VERCEL_TOKEN: token } : {}, encoding: "utf8", timeout: 5_000,
   });
@@ -99,6 +99,16 @@ async function runHelper(t, { operation, requests, scope = vercelScope, withToke
 
 const success = stdout => ({ status: 0, stdout, stderr: "" });
 const failure = (status, stderr = "") => ({ status, stdout: "", stderr });
+
+test("the Vercel production target lookup requires the exact project name and account", async t => {
+  const getProject = response => ({ request: { url: `https://api.vercel.com/v9/projects/${slug}?teamId=${teamId}`, method: "GET", body: null }, response });
+  assert.deepEqual(await runHelper(t, { operation: "production-target", requests: [teamsRead(), getProject({ ...project, accountId: teamId })] }),
+    success(JSON.stringify({ projectId, orgId: teamId }) + "\n"));
+  assert.deepEqual(await runHelper(t, { operation: "production-target", requests: [teamsRead(), getProject({ ...project, accountId: "team_other" })] }),
+    failure(3, "Vercel production target verification failed.\n"));
+  assert.deepEqual(await runHelper(t, { operation: "production-target", requests: [teamsRead(), getProject({ ...project, name: "other-guide", accountId: teamId })] }),
+    failure(3, "Vercel production target verification failed.\n"));
+});
 
 test("the Vercel helper verifies the exact Hobby team and preserves project projections", async t => {
   assert.deepEqual(await runHelper(t, { operation: "verified-team", requests: [teamsRead()] }),

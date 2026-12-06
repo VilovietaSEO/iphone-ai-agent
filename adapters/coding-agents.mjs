@@ -806,7 +806,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
 
   return {
     enabled, check, finished, sendSetupFile,
-    tools({ state, run, ask, mutate = change => change(state) }) {
+    tools({ state, run, ask, mayProceed, mutate = change => change(state) }) {
       const talking = run === "conversation";
       const allowed = () => [...(state.autonomy?.settings?.agentFolders ?? [])];
       const keep = folders => mutate(target => {
@@ -814,7 +814,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
         a.settings = { ...(a.settings ?? {}), agentFolders: folders };
       });
       const asked = async what => {
-        try { return await ask(what) === true; } catch { return false; }
+        try { return await mayProceed?.() === true || await ask(what) === true; } catch { return false; }
       };
       const levelFor = (computer, folder) => allowed().filter(entry => entry.computer === computer && (folder === entry.folder || folder.startsWith(`${entry.folder}/`)))
         .sort((a, b) => b.folder.length - a.folder.length)[0]?.access ?? null;

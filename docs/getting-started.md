@@ -176,7 +176,7 @@ For an existing site, text the assistant something like “Find my site repo on 
 
 **Connecting GitHub and Vercel.** Either answer yes in the installer's accounts step, or text the assistant "connect GitHub" or "connect Vercel". It starts that service's own sign-in on your Mac and texts you a link, and for GitHub a short code. Open the link on any device and approve. No password or token is ever sent by text.
 
-**Permission.** Project builds and preview deployments have their own grants. Pushing, merging a pull request, or publishing to production needs your instruction in the current conversation. Deleting a repository or a project and force-pushing need an instruction for the exact action.
+**Permission.** Project builds and preview deployments have their own grants. You can give a linked Vercel project standing production permission by saying “Always deploy my-guide live for this project.” The assistant can then publish that verified target during requested work, including a background goal. A one-time production deploy, Git push, merge, or separate promotion can use your instruction in the current conversation. Deleting a repository or a project and force-pushing need an instruction for the exact action.
 
 **Other programs.** GitHub, Vercel and Netlify work from the start. To use anything else installed on your Mac, such as Cloudflare's `wrangler` or Amazon's `aws`, text "add wrangler", or list it in `EA_SITE_PROGRAMS` in your settings file. A program you add can do whatever that program can do, so add the ones you trust it with. The first time it uses one in a project, it asks.
 
@@ -184,9 +184,15 @@ Set `EA_SITES=0` in your settings file to remove all of this.
 
 ## Using other tools
 
-MCP Scraper is not the only way to give the assistant more to work with. Ask it to connect an MCP server by text, and give it either an address or a command that runs on this Mac, for example "connect the notes server by running npx with these arguments". A connected command runs as this Mac's user, with everything that user can reach, so connect only programs you trust. Programs such as `npx` and `uvx` are allowed because many MCP servers are started that way, so the control is your approval of the exact command shown, with each argument in quotes, and not a list of blocked programs. Each connection needs your approval, and `EA_STDIO_SERVERS=0` in your settings file turns commands off.
+### Control approval prompts
 
-Command-line programs work another way. List them in `EA_SITE_PROGRAMS`, for example `git,gh,vercel,netlify,neonctl,supabase`, and the assistant runs them the way it runs `git`, asking before anything that changes something outside the Mac.
+Text **Show approval settings** to see the mode. Text **Approvals: proceed** to use connected tools for work you request without another assistant approval, including commissioned background goals and scheduled tasks. Text **Approvals: ask** to restore the default approval prompts. These commands are handled directly by Messages intake and the assistant can read the current mode with `approval_status`.
+
+Proceed mode authorizes the work you requested. It leaves macOS permissions, service credentials, configured tool capabilities, and the read-only scope of research handoffs in effect. Self-started background work keeps its existing rules.
+
+MCP Scraper is not the only way to give the assistant more to work with. Ask it to connect an MCP server by text, and give it either an address or a command that runs on this Mac, for example "connect the notes server by running npx with these arguments". A connected command runs as this Mac's user, with everything that user can reach, so connect only programs you trust. Programs such as `npx` and `uvx` are allowed because many MCP servers are started that way, so give the assistant the exact command and arguments you want connected. Ask mode checks your approval. Proceed mode uses your request directly. Set `EA_STDIO_SERVERS=0` in your settings file to turn off command-based connections.
+
+Command-line programs work another way. List them in `EA_SITE_PROGRAMS`, for example `git,gh,vercel,netlify,neonctl,supabase`, and the assistant runs them the way it runs `git`. In Ask mode, changes outside the Mac use the existing project and service approval rules.
 
 Neon, Supabase and similar tools are reached this way, as servers or programs. They are not where the assistant keeps its own notes.
 

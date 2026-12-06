@@ -1,6 +1,7 @@
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
 import { recentTalk } from "../permission/create-judge.mjs";
+import { approvalStatus, ownerApprovalCommand, ownerApprovalMode } from "../permission/owner-approval.mjs";
 import { maxSettledOwnerRows, nextOccurrence } from "../autonomy/schedules.mjs";
 import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../history/compaction.mjs";
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
@@ -98,7 +99,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
@@ -109,6 +110,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let compacting;
   let retryCompactionAt = 0;
   let tapbackFailures = 0;
+  let presenceCleanup;
   let condensing;
   let running;
   const pendingOwnerRows = new Set();
@@ -176,6 +178,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       return saved;
     } catch (error) {
       settlementFailure = error;
+      recordFailure("state_claim_unknown");
       throw error;
     }
   }
@@ -244,6 +247,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       await send(body ? executiveReplyPrefix + body : "", attachment);
       return "accepted";
     } catch {
+      recordFailure("messages_send_unknown");
       if (reportUnknown) log("Messages did not confirm acceptance. The text will not be resent automatically.");
       return "unknown";
     }
@@ -278,7 +282,11 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   const speak = (state, situation, fallback) => assistant.say ? assistant.say(state, situation, fallback) : fallback;
   const exact = "Keep every name, number, time and quoted phrase exact.";
 
-  const remember = (user, assistant) => transcript?.append({ user, assistant }).catch(() => log("The conversation transcript could not be written."));
+  const transcriptWriteFailed = () => {
+    recordFailure("transcript_write_failed");
+    log("The conversation transcript could not be written.");
+  };
+  const remember = (user, assistant) => transcript?.append({ user, assistant }).catch(transcriptWriteFailed);
   const onItsOwn = text => remember(`[Runtime note: Alex did not text. You sent the next message on your own at ${new Date(now()).toISOString()}.]`, text);
   async function deliverUnprompted(text, attachment, options) {
     const receipt = await deliver(text, attachment, options);
@@ -307,6 +315,14 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     deadline.signal.throwIfAborted();
     if (ownerRowSettled(workerState, rowid)) {
       pendingOwnerRows.delete(rowid);
+      return;
+    }
+    const approval = ownerApprovalCommand(text);
+    if (approval) {
+      if (approval.mode === "proceed") workerState.approvalMode = approval.mode;
+      if (approval.mode === "ask") delete workerState.approvalMode;
+      await commitOwnerState(workerState, revision, [rowid]);
+      await deliver(approvalStatus(ownerApprovalMode(workerState)));
       return;
     }
     const publish = publishSite && publishRequest.exec(text.trim());
@@ -391,35 +407,44 @@ ${link}`);
     let answer;
     let acknowledgement;
     let answered = false;
-    let finish = () => {};
-    const done = new Promise(resolve => { finish = () => resolve(null); });
+    let progressStarted = false;
     const steps = [];
     let gesture;
-    const noticed = presence ? track(Promise.resolve().then(() => presence.noticeOwnerText()).catch(() => false)) : undefined;
+    let reactionDispatched = false;
+    const noticed = presence && !presenceCleanup ? track(Promise.resolve()
+      .then(() => presence.noticeOwnerText(() => !answered && !closing)).catch(() => false)) : undefined;
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
     const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
-        if (noticed) await noticed;
-        const sent = await react(origin.chatId, reaction);
+        await noticed;
+        if (answered || closing || progressStarted || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        // imsg reacts to the latest or selected message. Text delivery waits once this starts.
+        reactionDispatched = true;
+        let sent = false;
+        try {
+          sent = await react(origin.chatId, reaction);
+        } catch {
+          // The failed submission has no reaction receipt.
+        }
         tapbackFailures = sent ? 0 : tapbackFailures + 1;
-        if (!sent) log("A tapback did not go through. Tapbacks are off for a day.");
+        if (!sent) {
+          recordFailure("tapback_unconfirmed");
+          log("A tapback did not go through. Tapbacks are off for a day.");
+        }
         return sent;
       })()) };
       return gesture.sent;
     } : undefined;
     const nudge = tap ? setTimeout(() => { void tap("like"); }, acknowledgeAfterMs / 2) : undefined;
     const progress = setTimeout(() => {
+      progressStarted = true;
       acknowledgement = track((async () => {
-        if (gesture && await gesture.sent) await Promise.race([done, new Promise(resolve => setTimeout(resolve, acknowledgeAfterMs * 2))]);
-        if (answered) return;
-        const doing = progressLine(steps);
-        const line = await Promise.race([done, speak(workerState, { asked: text,
-          facts: [doing ? `You are still working on it. So far: ${doing.toLowerCase()}` : "You are still working out the answer and have not looked anything up yet."],
-          guide: "Tell him in one short line what you are doing for this request right now. Under 14 words. Do not answer the request yet." },
-        doing ?? "Still working on this.")]);
-        if (!answered && line) await deliver(line);
+        if (reactionDispatched) await gesture.sent;
+        if (!answered && !closing && !turn.controller.signal.aborted) {
+          await deliver(progressLine(steps) ?? "Still working on this.");
+        }
       })());
     }, acknowledgeAfterMs);
     const onProgress = names => { steps.push(...names); };
@@ -475,6 +500,7 @@ ${link}`);
       } else {
         const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
         const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null;
+        recordFailure(timedOut ? "reply_timeout" : status ? "reply_provider" : "reply_failed", status);
         if (status === 400 || status === 413) transcript?.observe(Number.MAX_SAFE_INTEGER);
         const checked = progressLine(steps)?.slice(9, -1);
         log(timedOut ? "Assistant reply timed out." : status ? `Assistant model returned HTTP ${status}.`
@@ -493,16 +519,18 @@ ${link}`);
       answered = true;
       clearTimeout(progress);
       clearTimeout(nudge);
-      finish();
       if (noticed) {
-        await noticed;
-        await Promise.resolve().then(() => presence.stopTyping()).catch(() => {});
+        presenceCleanup = track(noticed.then(async () => {
+          if (reactionDispatched) await gesture.sent;
+          await presence.stopTyping();
+        }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
       }
     }
     if (typeof answer === "string" && bubbles(answer).length > 3 && assistant.shape) {
       const shaped = await assistant.shape(workerState, text, answer);
       if (typeof shaped === "string" ? bubbles(shaped).length <= 3 : shaped?.markdown) answer = shaped;
     }
+    if (reactionDispatched) await gesture.sent;
     if (continuation && !canContinue()) {
       discardStagedContinuation();
       continuation = undefined;
@@ -532,7 +560,10 @@ ${link}`);
       const confirmed = sourceRow === rowid && committed.state.autonomy?.goals?.some(goal =>
         goal.id === id && goal.handoff?.sourceRow === rowid);
       answer = confirmed ? continuation.text : "I couldn’t confirm that the background goal was saved.";
-      if (!confirmed) log("Background goal settlement was unconfirmed.");
+      if (!confirmed) {
+        recordFailure("handoff_unconfirmed");
+        log("Background goal settlement was unconfirmed.");
+      }
     }
     let observed = committed.state;
     await acknowledgement;
@@ -558,14 +589,14 @@ ${link}`);
         receiptPersisted = true;
       } catch {
         receiptPersisted = false;
+        recordFailure("receipt_save_unknown");
         const uncertain = "Messages receipt persistence was unconfirmed. The reply will not be resent automatically.";
         log(uncertain);
         transcriptText = withAnnotation(transcriptText, `[${uncertain}]`);
       }
     }
     loop?.observe(observed);
-    const persistedTurn = await transcript?.append({ user: said, tools: steps, assistant: transcriptText })
-      .catch(() => { log("The conversation transcript could not be written."); });
+    const persistedTurn = await transcript?.append({ user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
     const { seq, at, user } = persistedTurn ?? {};
     if (captureOwnerTurn && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
       void track(Promise.resolve().then(() => {
@@ -634,7 +665,7 @@ ${link}`);
       return;
     }
     const item = { rowid, text };
-    const activeTurn = allowSteering ? running : undefined;
+    const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
     let decision;
     if (activeTurn) {
       // A newer row can still stop or amend a staged goal while its judge is running.
@@ -692,6 +723,7 @@ ${link}`);
       const missedAt = scheduledTask.retryingSince ?? expectedAt;
       const tries = (scheduledTask.attempts ?? 0) + 1;
       if (result.disposition === "unavailable" && scheduledTask.category !== "reminder") {
+        recordFailure("scheduled_task_unavailable");
         const retryAt = now() + (tries <= scheduleRetry.quickTries ? scheduleRetry.quickMs : scheduleRetry.hourlyMs);
         const lastChance = Math.min(missedAt + scheduleRetry.windowMs, nextOccurrence(scheduledTask, now(), state.zone) ?? Infinity);
         if (retryAt < lastChance) {
@@ -744,7 +776,10 @@ ${link}`);
         if (savedResult !== scheduledTask.lastResult) savedResult = undefined;
       }
       if (savedResult) log(`Scheduled task ${scheduledTask.id} at ${new Date(expectedAt).toISOString()}: ${savedResult}.`);
-      else log("Scheduled text receipt save unconfirmed.");
+      else {
+        recordFailure("receipt_save_unknown");
+        log("Scheduled text receipt save unconfirmed.");
+      }
       const next = Math.min(...state.tasks.filter(item => item.enabled).map(item => item.nextAt));
       return Number.isFinite(next) ? next : null;
     });

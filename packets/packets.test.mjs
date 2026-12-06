@@ -28,8 +28,9 @@ test("systemText holds no packet, playbook or connection wording", () => {
 });
 
 test("both system prompts use the unified recall rule exactly once with scoped search and fallback", () => {
-  assert.match(recallRule, /Use recall_search for uncertain or cross-source lookups/);
-  assert.match(recallRule, /durable facts, saved chats and local work by default/);
+  assert.match(recallRule, /check saved context before answering or acting, even if you think you remember/);
+  assert.match(recallRule, /Use recall_search for durable facts, saved chats and local work/);
+  assert.match(recallRule, /If the first search misses, try the name, project or another phrase/);
   assert.match(recallRule, /Search a connected source only when Alex asks for it in his current text/);
   assert.match(recallRule, /Copy the topic phrase in order from the part of the request that names that source/);
   assert.match(recallRule, /When recall_search is unavailable, use memory_recall or conversation_search if offered/);

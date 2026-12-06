@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-04
+
+### Added
+
+- Text “Show approval settings” to see your current mode. Text “Approvals: proceed” to reduce repeated approvals for work you asked for, including commissioned background work, and “Approvals: ask” to restore the default. The release does not switch your mode. Destructive site commands still require an instruction for the exact action.
+- Give a single linked Vercel project standing permission to publish during requested work. The assistant verifies the project when it saves the grant and checks the target and current grant before publishing. Preview builds and general command permissions are separate.
+- Review a private nightly failure report on the Mac. Reports group recorded failures, distinguish observations from likely causes, and suggest checks. The worker keeps 30 days of diagnostics. The journal records timestamps, failure categories, and applicable HTTP status numbers.
+
+### Changed
+
+- Ask for read-only research in everyday language such as “take a closer look and get back to me.” Clear requests can continue in the background, and uncertain intent stays in the conversation.
+- The assistant checks saved context when earlier work, people, decisions, preferences, or commitments matter. It rechecks changing facts, carries corrections through affected work, and checks current state before delivering background results.
+- Memory guidance explains what is worth keeping, how to attribute it to a source, and how to reconcile corrections without saving competing versions.
+
+### Fixed
+
+- Ready replies can go out while Messages opens or clears the typing indicator. A slow request can get one short update based on progress the assistant actually observed.
+- Site project lookup can find an existing managed folder even when its project record is missing. Production errors distinguish a restriction on the current run from a missing instruction.
+
 ## [0.19.1] - 2026-12-04
 
 ### Changed
