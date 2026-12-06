@@ -40,6 +40,7 @@ export const stateSchema = z.strictObject({
   cursor: epoch.nullable(),
   settledOwnerRows: z.array(z.number().int().positive()).max(maxSettledOwnerRows)
     .refine(rows => new Set(rows).size === rows.length, "Owner row IDs must be unique.").optional(),
+  webInbox: z.strictObject({ id: z.uuid(), cursor: epoch }).optional(),
   tasks: z.array(scheduledTaskSchema).max(maxScheduledTasks),
   todos: z.array(todoSchema).max(60).optional(),
   activity: z.array(activitySchema).max(12).optional(),

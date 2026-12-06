@@ -52,29 +52,32 @@ function listedSounds(row, home) {
 }
 
 export function createTranscriber({ key, model = voiceModel, request = fetch, run = runProgram, onUsage } = {}) {
-  return async function transcribe(path, signal) {
+  async function transcribeBytes(sound, format, signal) {
+    if (!sound.length || sound.length > sendLimit) return null;
+    const limit = AbortSignal.timeout(120_000);
+    const response = await request(transcriptionAddress, {
+      method: "POST", redirect: "error",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+      body: JSON.stringify({ model, input_audio: { data: Buffer.from(sound).toString("base64"), format } }),
+    });
+    if (response?.ok !== true) return null;
+    const body = await response.json();
+    if (isRecord(body?.usage)) onUsage?.(body.usage);
+    return typeof body?.text === "string" && body.text.trim() ? body.text.trim() : null;
+  }
+  async function transcribe(path, signal) {
     const folder = await mkdtemp(join(tmpdir(), "aa-voice-"));
     try {
       const made = join(folder, "voice.m4a");
       const converted = await run("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "32000", "-c", "1", path, made], { signal, timeout: 60_000 });
       if (converted.code !== 0) return null;
-      const sound = await readFile(made);
-      if (!sound.length || sound.length > sendLimit) return null;
-      const limit = AbortSignal.timeout(120_000);
-      const response = await request(transcriptionAddress, {
-        method: "POST", redirect: "error",
-        headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-        signal: signal ? AbortSignal.any([signal, limit]) : limit,
-        body: JSON.stringify({ model, input_audio: { data: sound.toString("base64"), format: "m4a" } }),
-      });
-      if (response?.ok !== true) return null;
-      const body = await response.json();
-      if (isRecord(body?.usage)) onUsage?.(body.usage);
-      return typeof body?.text === "string" && body.text.trim() ? body.text.trim() : null;
+      return await transcribeBytes(await readFile(made), "m4a", signal);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
-  };
+  }
+  return Object.assign(transcribe, { bytes: transcribeBytes });
 }
 
 export function createVoiceMessages({

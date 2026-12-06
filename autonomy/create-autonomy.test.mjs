@@ -6,7 +6,7 @@ import { actionTools, mime } from "../assistant/build-action-tools.mjs";
 import { createLedger, during, periodRange } from "../ledger/create-ledger.mjs";
 import { calendarAccountKey, calendarEvents, calendarRows, decodeCalendarRead, dueReminders, mergeCalendar, taskListPath } from "./on-time.mjs";
 import { createAssistant } from "../assistant/create-assistant.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { maxAutonomousSchedules, maxScheduleDefinitionBytes, maxScheduledTasks, scheduleTools, scheduledTaskSchema, seedSchedules, stateSchema } from "./schedules.mjs";
 import { createAutonomy, pruneSelfSchedules, seedUser, sweepSlot } from "./create-autonomy.mjs";
 import { learnPackets } from "../packets/learn-packets.mjs";

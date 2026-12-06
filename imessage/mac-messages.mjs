@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { reactions } from "../assistant/reactions.mjs";
 import { writeMessageAttachment } from "./write-message-attachment.mjs";
 
 import {
@@ -57,8 +58,6 @@ export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, s
   return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??
     (media ? await media.find(watchEvent, "", { signal }) : null) };
 }
-
-export const tapbacks =["like", "love", "laugh", "emphasis", "question", "dislike"];
 
 export function tapbackFailureReason(failure) {
   const reported = `${failure?.stderr ?? ""}\n${failure?.stdout ?? ""}\n${failure?.message ?? ""}`;
@@ -120,7 +119,7 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
 
   return {
     async react(chatId, reaction) {
-      if (!Number.isSafeInteger(chatId) || chatId < 1 || !tapbacks.includes(reaction)) return false;
+      if (!Number.isSafeInteger(chatId) || chatId < 1 || !reactions.includes(reaction)) return false;
       try {
         await runCommand(["react", "--chat-id", String(chatId), "--reaction", reaction, "--json"], 20_000, effectSignal);
         return true;

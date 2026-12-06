@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Install the optional Android web app to sign in with Google, chat with your assistant, and receive inbox reminders alongside iMessage.
+- Edit, snooze, and cancel web reminders, opt into Chrome notifications, or send a photo or voice note. Web chat can also read connected Outlook and Slack accounts, and the host can enable Microsoft Entra sign-in.
+- Recover the web owner account from the host. A web setup error leaves the iMessage channel running on dual-channel installations.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added

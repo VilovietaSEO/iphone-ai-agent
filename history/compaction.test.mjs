@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAssistant } from "../assistant/create-assistant.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { boundHistory, checkpointPlan, historyPair, summarizeCheckpoint } from "./compaction.mjs";
 import { memoryStore } from "../adapters/memory-store.mjs";
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAutonomy } from "./create-autonomy.mjs";
 import { eventKey, rollUp, submit } from "./unprompted-text-gate.mjs";
-import { createWorker } from "../imessage/worker.mjs";
+import { createMessagesWorker as createWorker } from "../imessage/create-messages-worker.mjs";
 import { stateSchema } from "./schedules.mjs";
 
 const owner = "+15555550043";

@@ -54,6 +54,8 @@
     "skill-system",
     "skills",
     "tools",
+    "web",
+    "worker",
     ".env.example",
     "install.sh",
     "CHANGELOG.md",
@@ -79,6 +81,8 @@
     "!providers/*.test.mjs",
     "!skill-system/*.test.mjs",
     "!tools/*.test.mjs",
+    "!web/*.test.mjs",
+    "!worker/*.test.mjs",
     "!memory/run-memory-port-contract.mjs",
     "!tools/report-test-coverage.mjs"
   ],
@@ -97,6 +101,8 @@
   "dependencies": {
     "docx": "9.16.2",
     "markdown-it": "15.0.3",
+    "openid-client": "6.9.1",
+    "web-push": "4.0.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   }

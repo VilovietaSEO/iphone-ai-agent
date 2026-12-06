@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111a29">
+  <title>iPhone AI Agent</title>
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="header">
+      <div class="brand"><img src="/icon-192.png" width="42" height="42" alt=""><div>iPhone AI Agent<span>Private assistant</span></div></div>
+      <div class="header-actions">
+        <button class="subtle" id="install" type="button">Install</button>
+        <button class="subtle" id="logout" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <p id="install-help" class="banner" role="status" hidden>In Chrome on Android, open the browser menu and choose Add to Home screen or Install app.</p>
+    <section class="welcome" id="sign-in" aria-labelledby="welcome-title">
+      <div class="welcome-content">
+        <h1 id="welcome-title">Sign in to your assistant</h1>
+        <p>Sign in to chat, check connected accounts, and set reminders.</p>
+        <form id="sign-in-form">
+          <label id="pairing" hidden>Setup code
+            <input id="pairing-code" name="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24">
+            <small>Generate this one-time code on the computer running the agent.</small>
+          </label>
+          <button class="primary" id="google" type="submit" value="google" disabled>Sign in with Google</button>
+          <button class="subtle" id="microsoft" type="submit" value="microsoft" disabled hidden>Sign in with Microsoft</button>
+        </form>
+        <p class="feedback" id="auth-feedback" role="status">Checking sign-in…</p>
+      </div>
+    </section>
+
+    <section class="workspace" id="workspace" aria-labelledby="chat-title" hidden>
+      <div class="workspace-bar">
+        <div><h1 id="chat-title">Conversation</h1><p id="account"></p></div>
+        <div class="workspace-actions">
+          <button class="subtle" id="gmail" type="button" hidden>Connect Gmail</button>
+          <button class="subtle" id="show-reminders" type="button" aria-expanded="false" aria-controls="reminders">Reminders</button>
+        </div>
+      </div>
+      <p id="gmail-feedback" class="banner" role="status" hidden></p>
+      <section id="reminders" class="reminders" aria-labelledby="reminder-title" hidden>
+        <h2 id="reminder-title">Set a reminder</h2>
+        <form id="reminder-form">
+          <label>Reminder <input id="reminder-text" type="text" maxlength="500" required placeholder="What should you remember?"></label>
+          <label>When <input id="reminder-time" type="datetime-local" required></label>
+          <button class="primary" id="save-reminder" type="submit">Save reminder</button>
+          <button class="subtle" id="stop-editing" type="button" hidden>Discard edit</button>
+        </form>
+        <button class="subtle" id="push-toggle" type="button" hidden>Enable reminder notifications</button>
+        <p class="feedback" id="reminder-feedback" role="status"></p>
+        <ul id="upcoming" aria-label="Upcoming reminders"></ul>
+      </section>
+      <div class="feed" id="feed" role="log" aria-label="Messages" aria-live="polite" tabindex="0">
+        <p class="empty" id="empty">What can I help with?</p>
+      </div>
+      <div class="composer">
+        <p class="feedback" id="chat-feedback" role="status"></p>
+        <div class="media-controls" id="media-controls" hidden>
+          <button class="subtle" id="pick-photo" type="button" hidden>Add photo</button>
+          <button class="subtle" id="record-voice" type="button" hidden>Record voice</button>
+          <button class="subtle" id="pick-voice" type="button" hidden>Upload audio</button>
+          <input id="photo-file" type="file" accept="image/*" hidden>
+          <input id="voice-file" type="file" accept="audio/*,video/webm" hidden>
+          <button class="subtle" id="remove-media" type="button" hidden>Remove attachment</button>
+        </div>
+        <p class="feedback" id="media-feedback" role="status"></p>
+        <form id="message-form">
+          <label class="visually-hidden" for="message">Message</label>
+          <textarea id="message" rows="1" maxlength="4000" placeholder="Message your assistant…"></textarea>
+          <button class="primary" id="send-message" type="submit">Send</button>
+        </form>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -105,6 +105,10 @@ Use a spare Mac as the host. It needs macOS 14 or newer, Node.js 24 or newer, an
 
    A successful reply lists the schedules currently saved. Once mail and calendar are connected, try “Give me the rundown.”
 
+## Use it on Android
+
+The optional installable web app supports Google or Microsoft Entra sign-in, chat with photo and voice attachments, and reminders with optional Chrome notifications. It can run alongside iMessage on the same host. Follow the [Android web app setup](web/README.md).
+
 ## What you can ask
 
 | When you need to | Text the assistant |
