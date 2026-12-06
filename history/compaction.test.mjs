@@ -194,3 +194,29 @@ test("saves explicit notification preferences without involving the model", asyn
   await worker.receive(20, "Proactive preferences: clear");
   assert.equal(state.proactivePreference, undefined);
 });
+
+test("the owner can inspect, enable and restore approval prompts directly in Messages", async () => {
+  let state = stateOf();
+  let revision = 1;
+  const store = {
+    load: async () => ({ state: structuredClone(state), revision }),
+    save: async (next, baseRevision) => {
+      assert.equal(baseRevision, revision);
+      state = structuredClone(next);
+      return { state, revision: ++revision };
+    },
+  };
+  const sent = [];
+  const worker = createWorker({ store, now: () => now, send: async text => sent.push(text),
+    assistant: { reply: async () => assert.fail("Approval commands bypass the model") } });
+  await worker.receive(18, "Show approval settings");
+  assert.match(sent.at(-1), /Approval mode is Ask/);
+  await worker.receive(19, "Approvals: proceed");
+  assert.equal(state.approvalMode, "proceed");
+  assert.match(sent.at(-1), /Approval mode is Proceed/);
+  await worker.receive(20, "Show approval settings");
+  assert.match(sent.at(-1), /Approval mode is Proceed/);
+  await worker.receive(21, "Approvals: ask");
+  assert.equal(state.approvalMode, undefined);
+  assert.match(sent.at(-1), /Approval mode is Ask/);
+});

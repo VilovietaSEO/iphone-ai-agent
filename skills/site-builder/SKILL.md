@@ -31,7 +31,9 @@ Both are built and hosted the same way with the same tools. The difference is wh
 
 ### Your project folder
 
-Start new builds in their own project with `site_project_create`. For an existing site, check `site_project_list` and use its project or the folder the owner approved. Use `site_file_grep` to find source text by file and line, read the matches with `site_file_read`, and make focused changes with `site_file_edit`. Use `site_file_write` for a new file or a full replacement.
+Start new builds in their own project with `site_project_create`. For an existing build, look up the exact name with `site_project_list`, including artifacts. Confirm the checkout with `site_file_list`. Treat a path in old work notes as a lead to verify. If the checkout is absent, resolve the exact repository or approved folder before recreating anything. If you have only a published page, identify it as a source for a reconstruction and say which parts you verified.
+
+Use `site_file_grep` to find source text by file and line, read the matches with `site_file_read`, and make focused changes with `site_file_edit`. `site_file_write` accepts up to 60,000 characters per call. Keep the rest of a large existing file on disk and deploy the project folder through its linked CLI. The small `stage_static_site` route is for a new slug. Report a hosting size limit only when the project deploy returns one.
 
 ### What you can build
 
@@ -48,21 +50,21 @@ When a service is not signed in and the owner wants it connected, use `site_conn
 
 ### Adding another program
 
-The owner can have you use any command-line program installed on their Mac: `wrangler` for Cloudflare, `aws`, `gcloud`, `npm`, anything. When they name one and ask, add it with `site_program_add`. A program you have not used before always asks permission the first time in a project, because nobody has told you which of its commands are safe.
+The owner can have you use any command-line program installed on their Mac: `wrangler` for Cloudflare, `aws`, `gcloud`, `npm`, anything. When they name one and ask, add it with `site_program_add`. In Ask mode, a program may ask for service or project permission on its first use.
 
 The reference file references/cli-map.md lists the common programs with what each is for and how it signs in. Load it when the owner asks what you can use, or before adding a program.
 
-A preview comes first. On Vercel a plain deploy gives a preview address. When the owner approves future previews for the same project, record `vercel-preview` or `netlify-preview` with `site_permission`. Git pushes, production deployment and promotion, and merging a pull request need the owner's instruction in the conversation where they happen.
+A preview comes first. On Vercel a plain deploy gives a preview address. When the owner approves future previews for the same project, record `vercel-preview` or `netlify-preview` with `site_permission`. For a linked Vercel project the owner wants you to publish routinely, save `vercel-production` for that exact local project and verified Vercel target. Once saved, use `site_command` with `vercel deploy --prod --yes` as part of the requested work, including an owner-created site goal. Verify the live address afterward. In Proceed mode, take pushes, merges and promotions when they are part of the owner's task. In Ask mode, use the owner's current instruction for those actions.
 
 ### Work from an existing repository
 
 Use `github_search` to find the repo and `vercel_search` to match the hosting project when needed. Start a fresh checkout in a project of its own, or use the approved existing folder from `site_project_list`. Use `site_repo_sync` with the exact GitHub owner and repo. Clone into an empty project, fetch without changing working files, or fast-forward a clean branch. Stop if the origin differs or the branch diverged, and keep local edits.
 
-Use `site_project_task` for the lockfile install and existing build, test, lint, or typecheck scripts. A one-time `project-build` grant for that project lets later runs repeat these checks. Use `site_local_preview` for static HTML or Next.js, and exercise important interactions with sample inputs, clicks, key presses and checks for text or focus. Local browser checks use read-only page requests. Use an authorized test environment when a form needs an end-to-end submission. Verify the hosted preview separately before any production publish.
+Use `site_project_task` for the lockfile install and existing build, test, lint, or typecheck scripts. Use Proceed mode for owner-requested work or a standing `project-build` grant in Ask mode. Use `site_local_preview` for static HTML or Next.js, and exercise important interactions with sample inputs, clicks, key presses and checks for text or focus. Local browser checks use read-only page requests. Use an authorized test environment when a form needs an end-to-end submission. Verify the hosted preview separately before any production publish.
 
 ### Commands that belong to no project
 
-Some commands are about the Mac and not about one site: installing a program, checking a version, signing in. Run those with `site_command` and no project. They run in a neutral workbench folder, and anything that reaches outside the Mac asks the owner first under the name general commands. When the owner asks for a program that is not installed, add the installer they use (`npm` or `brew`) with `site_program_add`, then install it this way. A global npm install goes into the assistant's own folder, `~/.npm-global`, because the shared global folder is often not writable by the account the assistant runs as; use `npm install -g <name>`. A program the owner installed under their own account is not visible here, so install it yourself. When the install finishes, run `site_program_list` to confirm the program is there and see which folder it went to; do not take the installer's word for it, and do not say a program is missing before you have run that list. If the program is installed but not signed in, that is a sign-in, not an install: use `site_connect_status`, then `site_connect`.
+Some commands are about the Mac and not about one site: installing a program, checking a version, signing in. Run those with `site_command` and no project. They run in a neutral workbench folder, and in Ask mode, commands that reach outside the Mac use the existing general command approval. When the owner asks for a program that is not installed, add the installer they use (`npm` or `brew`) with `site_program_add`, then install it this way. A global npm install goes into the assistant's own folder, `~/.npm-global`, because the shared global folder is often not writable by the account the assistant runs as; use `npm install -g <name>`. A program the owner installed under their own account is not visible here, so install it yourself. When the install finishes, run `site_program_list` to confirm the program is there and see which folder it went to; do not take the installer's word for it, and do not say a program is missing before you have run that list. If the program is installed but not signed in, that is a sign-in, not an install: use `site_connect_status`, then `site_connect`.
 
 ### A folder the owner names
 
@@ -70,9 +72,9 @@ The owner may already have the code somewhere on their Mac. When they name a fol
 
 ### Permission
 
-Reading commands run at once. The first time a project needs to push or deploy with a service, `site_command` gives you a permission request. Pass the question to the owner in your own words. When they answer, record it with `site_permission`: yes for this project, yes always, or no. In background work you cannot ask mid-step, so finish the step as blocked with the question and carry on when they answer.
+Reading commands run at once. In Proceed mode, run available commands required by the owner's task without asking again. If `site_command` requests service or preview permission, use the instruction the owner already gave and record any standing grant they asked for. A `production_requires_conversation` result means the current command could not use standing production permission. Finish local checks and authorized previews, then save the verified project, target, preview result, and outstanding command for the conversation. Use any instruction the owner already gave for that exact target. Ask only when authorization or the target is still unclear. Revoke standing production permission with `site_permission` and `allow: false`.
 
-Deleting a repository, a project or a deployment, and force-pushing, run only when the owner asked for exactly that. Never work around a refusal with a different command.
+Delete or force-push only when it is authorized by the owner's task. Never work around a refusal with a different command.
 
 ### What good looks like
 
@@ -93,7 +95,7 @@ For a dashboard or a report, load `dashboard-reporting-design` as well and follo
 
 ### Long builds
 
-A real site takes more steps than one reply. Use `goal_start` to keep going in the background, save where you are in the work notes, and text the owner when there is something to see.
+A real site takes more steps than one reply. Use `goal_start` to keep going in the background and save the exact project name, source, verified preview, and what remains. A foreground production request should pick up that verified build. State separately what is local, what is a preview, and which revision the live host shows.
 
 ## Format for Skill Output
 
@@ -115,7 +117,7 @@ Create the project as an artifact or a site, then write the pages, the styleshee
 
 ### Step 4. Check the account and deploy a preview
 
-Run the reading command for the host. Deploy a preview. If you get a permission request, ask the owner and record the answer.
+Run the reading command for the host. Deploy a preview. If the tool returns a permission request, use the instruction or grant the owner already gave. Ask if authorization is still missing.
 
 ### Step 5. Look at it and fix it
 

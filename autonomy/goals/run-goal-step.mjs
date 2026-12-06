@@ -14,7 +14,7 @@ import { classifyStepFailure, failureReason, recordFailure } from "./step-failur
 
 const minute = 60_000;
 
-export function createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, now, zone, limits }) {
+export function createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, recordDiagnostic = () => {}, now, zone, limits }) {
   const retryAt = new Map();
   const nextAt = goal => nextStepAt(goal, retryAt.get(goal.id));
   const activeGoal = (state, id) => state.autonomy?.goals?.find(item => item.id === id && item.status === goalStatus.active);
@@ -45,6 +45,7 @@ export function createGoalStepRunner({ store, work, steps, assistant, settle, ju
       recordFailure(saved, failure, at);
       recoverStuckGoal(saved, stuck, { at, limits });
     });
+    if (expired) recordDiagnostic("goal_wait_expired");
     log(expired ? `Goal ${id} waited ${tries} times and gave up waiting: chose ${stuck}.`
       : `Goal ${id} waiting: not yet, check ${tries} of ${limits.waitTries}, next check ${new Date(at + wait.everyMinutes * minute).toISOString()}.`);
     return null;
@@ -89,6 +90,7 @@ export function createGoalStepRunner({ store, work, steps, assistant, settle, ju
       const interest = latest.autonomy?.interests?.find(entry => entry.goalId === id && entry.status === "inferred");
       if (interest && saved?.status === goalStatus.ready) Object.assign(interest, { status: "investigated", movedAt: at });
     });
+    if (failure) recordDiagnostic("goal_step_failed");
     if (settled?.status === goalStatus.active && (settled.resumeAt ?? 0) > at) retryAt.delete(id);
     log([
       `Goal ${id} step ${plan.step}: ${report?.status ?? `failed, ${failure.reason}`}`,

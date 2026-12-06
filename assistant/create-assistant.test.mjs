@@ -29,6 +29,60 @@ const reminder = {
 };
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 
+test("a direct live-publish follow-up starts with the existing site tools available", async () => {
+  const observed = [];
+  const sites = { tools: () => ["site_project_list", "site_file_list", "site_command"].map(name => ({
+    name, description: "Fixture site tool.", schema: z.strictObject({}), run: () => ({ ok: true }),
+  })) };
+  const assistant = createAssistant({ sites, mcp: createNullMcpClient(), statePath: "ea/state",
+    complete: async (_messages, tools) => {
+      observed.push(tools.map(tool => tool.function.name));
+      return { content: "I’ll check the saved preview." };
+    } });
+  await assistant.reply(initialState(), "Deploy live.");
+  assert.ok(observed[0].includes("site_project_list"));
+  assert.ok(observed[0].includes("site_file_list"));
+  assert.ok(observed[0].includes("site_command"));
+  await assistant.reply(initialState(), "What does deploy live mean?");
+  assert.equal(observed[1].includes("site_command"), false);
+});
+
+test("Proceed applies to commissioned work and a fresh preference can withdraw it", async t => {
+  const write = { name: "email_send_new", args: { connectionId: "fixture", to: "example@example.com",
+    subject: "Progress", body: "The test is complete." } };
+  const job = { id: "owner-job", category: "watch", title: "Send test update", nextAt: instant, instruction: "Email the project status to example@example.com." };
+  for (const scenario of [
+    { name: "owner job", job, current: "proceed", offered: true, sent: true },
+    { name: "revoked after the turn snapshot", job, current: "ask", offered: true, sent: false },
+    { name: "self-started job", job: { ...job, origin: "self" }, current: "proceed", offered: false, sent: false },
+  ]) {
+    await t.test(scenario.name, async () => {
+      let step = 0;
+      let sent = 0;
+      const assistant = createAssistant({
+        statePath: "ea/state",
+        readApprovalMode: async () => scenario.current,
+        mcp: { ...createNullMcpClient(), has: name => name === "gmail_send_message",
+          async call(name) {
+            assert.equal(name, "gmail_send_message");
+            sent++;
+            return { status: "complete", messageId: "fixture" };
+          } },
+        judge: async () => assert.fail("The decision model should not approve this tool"),
+        async complete(_messages, tools) {
+          if (step++ === 0) {
+            assert.equal(tools.some(tool => tool.function.name === write.name), scenario.offered);
+            if (scenario.offered) return call(write.name, write.args);
+          }
+          return call("report_scheduled_result", { disposition: "quiet" });
+        },
+      });
+      await assistant.run({ ...initialState(), approvalMode: "proceed" }, scenario.job);
+      assert.equal(sent, Number(scenario.sent));
+    });
+  }
+});
+
 function fixtureStore() {
   let entry, revision = 0;
   const realStore = memoryStore({
@@ -589,7 +643,7 @@ test("a slow reply gets one progress text that says what is being checked, and a
   const gotAck = new Promise(resolve => { acknowledged = resolve; });
   const worker = createWorker({
     store, acknowledgeAfterMs: 20,
-    assistant: { reply: async (_state, text, hooks) => {
+    assistant: { say: () => assert.fail("Progress should use observed work without calling a model."), reply: async (_state, text, hooks) => {
       if (text === "fast") return "Quick answer.";
       if (text === "tools") hooks.onProgress(["crm_person_search", "gmail_search_messages", "crm_person_get"]);
       return ready;
@@ -626,6 +680,103 @@ test("a slow reply with nothing to report yet says it is still working, once", a
   release("Done thinking.");
   await pending;
   assert.deepEqual(sent, ["Assistant · Still working on this.", "Assistant · Done thinking."]);
+});
+
+test("ready replies pass a stalled Messages window and its typing cleanup", { timeout: 2000 }, async t => {
+  const opened = Promise.withResolvers();
+  const clearing = Promise.withResolvers();
+  const cleared = Promise.withResolvers();
+  t.after(() => { opened.resolve(true); cleared.resolve(); });
+  const sent = [];
+  let openCount = 0;
+  const worker = createWorker({ store: ownerReplayStore(),
+    assistant: { reply: async () => "Quick answer." },
+    presence: {
+      noticeOwnerText() { openCount++; return opened.promise; },
+      stopTyping() { clearing.resolve(); return cleared.promise; },
+    },
+    send: async text => sent.push(text),
+  });
+  await worker.receive(6, "First request.");
+  assert.equal(sent.length, 1);
+  opened.resolve(true);
+  await clearing.promise;
+  await worker.receive(7, "Next request.");
+  assert.equal(sent.length, 2);
+  assert.equal(openCount, 1, "a second turn cannot type while the first turn is cleaning up");
+  cleared.resolve();
+  assert.equal((await worker.shutdown()).disposition, "drained");
+});
+
+test("the progress text passes a tapback still waiting for the Messages window", { timeout: 2000 }, async t => {
+  const opened = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const progress = Promise.withResolvers();
+  t.after(() => { opened.resolve(true); answer.resolve("Done."); });
+  const sent = [];
+  let reactions = 0;
+  const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
+    assistant: { reply: async () => answer.promise },
+    presence: { noticeOwnerText: () => opened.promise, stopTyping: async () => {} },
+    react: async () => { reactions++; return true; },
+    send: async text => { sent.push(text); progress.resolve(); },
+  });
+  const turn = worker.arrive(6, "Look into the report.", { chatId: 1 });
+  await progress.promise;
+  assert.deepEqual(sent, ["Assistant · Still working on this."]);
+  opened.resolve(true);
+  await setImmediate();
+  assert.equal(reactions, 0, "a queued tapback cannot react to the progress text");
+  answer.resolve("Done.");
+  await turn;
+  assert.deepEqual(sent, ["Assistant · Still working on this.", "Assistant · Done."]);
+});
+
+test("a dispatched tapback settles before the final text can change its target", { timeout: 2000 }, async t => {
+  const started = Promise.withResolvers();
+  const reaction = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  t.after(() => { reaction.resolve(true); answer.resolve("Done."); });
+  const sent = [];
+  const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
+    assistant: { reply: async () => answer.promise },
+    react: async () => { started.resolve(); return reaction.promise; },
+    send: async text => sent.push(text),
+  });
+  const turn = worker.arrive(6, "Look into the report.", { chatId: 1 });
+  await started.promise;
+  answer.resolve("Done.");
+  await setImmediate();
+  assert.deepEqual(sent, []);
+  reaction.resolve(true);
+  await turn;
+  assert.deepEqual(sent, ["Assistant · Done."]);
+});
+
+test("a successful tapback leaves the first progress text at the normal deadline", { timeout: 2000 }, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const thinking = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const progress = Promise.withResolvers();
+  t.after(() => answer.resolve("Done."));
+  const sent = [];
+  let reacted = false;
+  const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
+    assistant: { reply: async () => { thinking.resolve(); return answer.promise; } },
+    react: async () => { reacted = true; return true; },
+    send: async text => { sent.push(text); progress.resolve(); },
+  });
+  const turn = worker.arrive(6, "Look into the report.", { chatId: 1 });
+  await thinking.promise;
+  t.mock.timers.tick(10);
+  await setImmediate();
+  assert.equal(reacted, true);
+  assert.deepEqual(sent, []);
+  t.mock.timers.tick(10);
+  await progress.promise;
+  assert.deepEqual(sent, ["Assistant · Still working on this."]);
+  answer.resolve("Done.");
+  await turn;
 });
 
 test("answers stay in texts, and a file always arrives with words", () => {
@@ -1443,6 +1594,64 @@ async function continuationFixture({ complete = async () => ({ content: "Here is
 
 const longResearch = "In the background, research 20 solar installers.";
 const longTodoReview = "Review my open to-dos and compile a report covering 20 tasks.";
+const deferredResearch = "Take a proper look at the solar installers in Denver and get back to me.";
+
+test("background intent classifies indirect research and preserves the foreground fallback", async t => {
+  const cases = [
+    { label: "background", prompt: deferredResearch, verdict: "background", classified: true, saved: true },
+    { label: "foreground", prompt: deferredResearch, verdict: "foreground", classified: true },
+    { label: "uncertain", prompt: deferredResearch, verdict: null, classified: true },
+    { label: "service failure", prompt: deferredResearch, failed: true, classified: true },
+    { label: "stalled decision", prompt: deferredResearch, stalled: true, classified: true },
+    { label: "short request", prompt: "Compare Denver solar installers.", verdict: "background" },
+    { label: "external change", prompt: "Research Denver solar installers, email them and get back to me.", verdict: "background" },
+    { label: "private source", prompt: "Look into my inbox and get back to me.", verdict: "background" },
+    { label: "explicit request", prompt: longResearch, saved: true },
+  ];
+  for (const { label, prompt, verdict, failed, stalled, classified = false, saved = false } of cases) await t.test(label, { timeout: 4000 }, async () => {
+    const decisions = [];
+    const { assistant, store, now } = await continuationFixture({ judge: async (kind, focus, options) => {
+      if (kind !== "background_intent") return null;
+      decisions.push({ focus, options });
+      if (failed) throw new Error("Fixture judge unavailable");
+      if (stalled) return new Promise(() => {});
+      return verdict;
+    } });
+    const sent = [];
+    const worker = createWorker({ assistant, store, now, send: async text => {
+      sent.push(text);
+      if (saved) assert.equal((await store.load()).state.autonomy.goals[0].handoff.sourceRow, 6);
+    } });
+    await worker.receive(6, prompt);
+    assert.deepEqual(decisions, classified ? [{ focus: prompt, options: { timeoutMs: 1500 } }] : []);
+    const { state } = await store.load();
+    assert.equal(state.autonomy?.goals?.length ?? 0, saved ? 1 : 0);
+    if (saved) assert.match(sent[0], /saved this as a background goal/);
+    else assert.equal(sent[0], "Assistant · Here is the answer.");
+  });
+});
+
+test("background intent cannot start a goal after Stop during classification", { timeout: 4000 }, async t => {
+  const classifying = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve("background"));
+  const { assistant, store, now } = await continuationFixture({ judge: async kind => {
+    if (kind !== "background_intent") return null;
+    classifying.resolve();
+    return release.promise;
+  } });
+  const sent = [];
+  const worker = createWorker({ assistant, store, now, judge: async () => "stop", send: async text => sent.push(text) });
+  const start = worker.arrive(6, deferredResearch);
+  await classifying.promise;
+  await worker.arrive(7, "Stop now.");
+  release.resolve("background");
+  await start;
+  const { state } = await store.load();
+  assert.equal(state.cursor, 7);
+  assert.deepEqual(state.autonomy?.goals ?? [], []);
+  assert.doesNotMatch(sent.join("\n"), /saved this as a background goal/);
+});
 
 test("foreground handoff saves the goal before acknowledging and does not duplicate the owner row after restart", async () => {
   const { assistant, store, now } = await continuationFixture();
@@ -1624,8 +1833,11 @@ test("foreground handoff respects staged Stop, shutdown and queued owner amendme
     const release = Promise.withResolvers();
     t.after(() => release.resolve());
     const sent = [];
-    const worker = createWorker({ assistant, store, now, judge: async () => interrupt === "stop" ? "stop" : "steer",
-      presence: { noticeOwnerText: async () => true, stopTyping() { entered.resolve(); return release.promise; } },
+    const worker = createWorker({ assistant: { ...assistant, async reply(...args) {
+      const result = await assistant.reply(...args);
+      if (result?.continuation) { entered.resolve(); await release.promise; }
+      return result;
+    } }, store, now, judge: async () => interrupt === "stop" ? "stop" : "steer",
       send: async text => sent.push(text) });
     const first = worker.arrive(6, longResearch);
     await entered.promise;
@@ -1648,29 +1860,32 @@ test("foreground handoff respects staged Stop, shutdown and queued owner amendme
 
 test("foreground handoff cannot save while a newer owner Stop still awaits classification", { timeout: 4000 }, async t => {
   const { assistant, store, now } = await continuationFixture();
-  const cleanupReached = Promise.withResolvers();
-  const releaseCleanup = Promise.withResolvers();
+  const staged = Promise.withResolvers();
+  const releaseStaged = Promise.withResolvers();
   const judging = Promise.withResolvers();
   const releaseJudge = Promise.withResolvers();
   t.after(() => {
-    releaseCleanup.resolve();
+    releaseStaged.resolve();
     releaseJudge.resolve("stop");
   });
   const sent = [];
   const worker = createWorker({
-    assistant, store, now, send: async text => sent.push(text),
+    assistant: { ...assistant, async reply(...args) {
+      const result = await assistant.reply(...args);
+      if (result?.continuation) { staged.resolve(); await releaseStaged.promise; }
+      return result;
+    } }, store, now, send: async text => sent.push(text),
     judge: async kind => {
       assert.equal(kind, "midturn");
       judging.resolve();
       return releaseJudge.promise;
     },
-    presence: { noticeOwnerText: async () => true, stopTyping() { cleanupReached.resolve(); return releaseCleanup.promise; } },
   });
   const original = worker.arrive(6, longResearch);
-  await cleanupReached.promise;
+  await staged.promise;
   const stop = worker.arrive(7, "Stop now.");
   await judging.promise;
-  releaseCleanup.resolve();
+  releaseStaged.resolve();
   await original;
 
   const afterOriginal = (await store.load()).state;

@@ -5,7 +5,8 @@ const token = process.env.VERCEL_TOKEN;
 if (!token) process.exit(2);
 const [operation, scope, subject = "", path] = process.argv.slice(2);
 if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(scope ?? "")) process.exit(2);
-if (!["verified-team", "projects", "publish-static"].includes(operation)) process.exit(2);
+if (!["verified-team", "projects", "publish-static", "production-target"].includes(operation)) process.exit(2);
+if (operation === "production-target" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(subject)) process.exit(2);
 if (operation === "publish-static" && (!/^[a-z][a-z0-9-]{0,47}$/.test(subject) || !path)) process.exit(2);
 
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -64,10 +65,15 @@ try {
   const plan = team.billing?.plan;
   if (Object.hasOwn(team, "billing") && !isObject(team.billing)) throw new Error();
   if (team.billing && Object.hasOwn(team.billing, "plan") && !isNonemptyString(plan)) throw new Error();
-  if (operation !== "projects" && !isNonemptyString(plan)) throw new Error();
+  if (["verified-team", "publish-static"].includes(operation) && !isNonemptyString(plan)) throw new Error();
 
   if (operation === "verified-team") {
     console.log(JSON.stringify({ slug: team.slug, plan }));
+  } else if (operation === "production-target") {
+    failure = [3, "Vercel production target verification failed."];
+    const project = await decode(await api(`/v9/projects/${encodeURIComponent(subject)}`, { teamId }));
+    if (project.name !== subject || project.accountId !== teamId || !isNonemptyString(project.id)) throw new Error();
+    console.log(JSON.stringify({ projectId: project.id, orgId: teamId }));
   } else if (operation === "projects") {
     failure = [3, "Vercel project listing failed."];
     const found = [];

@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 128 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 129 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -197,36 +197,37 @@ Each is offered in a conversation only, never in background work.
 
 Work that carries on after a reply, people waiting on you, the CRM, the notes the assistant keeps about you, how it runs itself, and which model does what.
 
-When each one is offered differs, so the last column says. Needs `EA_AUTONOMY=1`.
+When each one is offered differs, so the last column says.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `goal_start` | Keep working on something after this reply, on your own, until it is done. | In a conversation only, never in background work. |
-| `interest_update` | Change something you noted the owner is interested in. | In a conversation only, never in background work. |
-| `goal_update` | Cancel a goal the owner no longer wants, resume a blocked one with the owner's answer, or amend a running one when the owner adds to or changes what the owner wants from it. | In a conversation only, never in background work. |
-| `reply_track` | Record that someone is waiting on the owner's reply, or update one already recorded, with how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. |
-| `promise_track` | Record a promise, in either direction: something the owner told someone the owner would do, or something someone told the owner they would do. | In a conversation, the hourly check, background goals and the nightly tidy-up. |
-| `reply_update` | Close a tracked reply or promise that is settled, snooze its reminder, or change how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. |
-| `self_status` | Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. | Always, in a conversation and in every kind of background work. |
-| `models` | Look up the AI models this assistant can use. | Always, in a conversation and in every kind of background work. |
-| `autonomy_settings` | Read or change how you run yourself when the owner asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text the owner, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. | In a conversation only, never in background work. |
-| `skill_model` | Read or change which model a skill uses, when the owner asks. | In a conversation only, never in background work. |
-| `standing_notes_restore` | Put your context packets back to how they were at the last nightly snapshot, or the one before, when the owner asks you to undo changes. | In a conversation only, never in background work. |
-| `refresh_standing_context` | Rebuild your context packets now, for example after the owner edited a note by hand. | In a conversation only, never in background work. |
-| `standing_note_edit` | Change one line of a context packet: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. | In a conversation, the hourly check and the nightly tidy-up. |
-| `proactive_preference_save` | Save, change or remove a standing wish the owner has stated or plainly shown about the texts you send the owner unprompted: what, when and how. | In a conversation and the nightly tidy-up. |
-| `crm_save_person` | Add a CRM person, or fill in and correct fields on an existing one, on your own judgment. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs the matching action in your MCP Scraper account. |
-| `crm_save_organization` | Add a CRM organization, or fill in and correct fields on an existing one, on your own judgment. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs the matching action in your MCP Scraper account. |
-| `crm_log_activity` | Log a call, meeting, email, message or note that really happened on a CRM person or organization. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs the matching action in your MCP Scraper account. |
-| `crm_add_task` | Add a new CRM task. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs the matching action in your MCP Scraper account. |
-| `save_current_picture` | Replace the current picture with a complete rebuilt version. | In the hourly check and the nightly tidy-up only, never in a conversation. |
-| `self_schedule_create` | Propose one of your own watch schedules. | In the hourly check and the nightly tidy-up only, never in a conversation. |
-| `self_schedule_delete` | Delete one of your own schedules by its ID. | In the hourly check and the nightly tidy-up only, never in a conversation. |
-| `draft_outcome_record` | Record what the owner did with a draft you saved, after reading the thread. | In the nightly tidy-up only, never in a conversation. |
-| `user_profile_save` | Replace the USER note with a fresh synthesis of who the owner is. | In the nightly tidy-up only, never in a conversation. |
-| `skill_draft` | Suggest a skill to the owner. | In background goals and the nightly tidy-up only, never in a conversation. |
-| `goal_notes_append` | Add results to this goal's work file so they survive between steps. | In background goals only, never in a conversation. |
-| `goal_notes_read` | Read this goal's work file, 8,000 characters at a time from an offset. | In background goals only, never in a conversation. |
+| `approval_status` | Read the owner's approval preference and the Messages commands for changing it. | In a conversation only, never in background work. |
+| `goal_start` | Keep working on something after this reply, on your own, until it is done. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `interest_update` | Change something you noted the owner is interested in. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `goal_update` | Cancel a goal the owner no longer wants, resume a blocked one with the owner's answer, or amend a running one when the owner adds to or changes what the owner wants from it. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `reply_track` | Record that someone is waiting on the owner's reply, or update one already recorded, with how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
+| `promise_track` | Record a promise, in either direction: something the owner told someone the owner would do, or something someone told the owner they would do. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
+| `reply_update` | Close a tracked reply or promise that is settled, snooze its reminder, or change how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
+| `self_status` | Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. | Always, in a conversation and in every kind of background work. Needs `EA_AUTONOMY=1`. |
+| `models` | Look up the AI models this assistant can use. | Always, in a conversation and in every kind of background work. Needs `EA_AUTONOMY=1`. |
+| `autonomy_settings` | Read or change how you run yourself when the owner asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text the owner, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `skill_model` | Read or change which model a skill uses, when the owner asks. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `standing_notes_restore` | Put your context packets back to how they were at the last nightly snapshot, or the one before, when the owner asks you to undo changes. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `refresh_standing_context` | Rebuild your context packets now, for example after the owner edited a note by hand. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `standing_note_edit` | Change one line of a context packet: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. | In a conversation, the hourly check and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
+| `proactive_preference_save` | Save, change or remove a standing wish the owner has stated or plainly shown about the texts you send the owner unprompted: what, when and how. | In a conversation and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
+| `crm_save_person` | Add a CRM person, or fill in and correct fields on an existing one, on your own judgment. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs `EA_AUTONOMY=1`. Needs the matching action in your MCP Scraper account. |
+| `crm_save_organization` | Add a CRM organization, or fill in and correct fields on an existing one, on your own judgment. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs `EA_AUTONOMY=1`. Needs the matching action in your MCP Scraper account. |
+| `crm_log_activity` | Log a call, meeting, email, message or note that really happened on a CRM person or organization. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs `EA_AUTONOMY=1`. Needs the matching action in your MCP Scraper account. |
+| `crm_add_task` | Add a new CRM task. | In a conversation, scheduled briefings, scheduled watches, the hourly check and background goals. Needs `EA_AUTONOMY=1`. Needs the matching action in your MCP Scraper account. |
+| `save_current_picture` | Replace the current picture with a complete rebuilt version. | In the hourly check and the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `self_schedule_create` | Propose one of your own watch schedules. | In the hourly check and the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `self_schedule_delete` | Delete one of your own schedules by its ID. | In the hourly check and the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `draft_outcome_record` | Record what the owner did with a draft you saved, after reading the thread. | In the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `user_profile_save` | Replace the USER note with a fresh synthesis of who the owner is. | In the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `skill_draft` | Suggest a skill to the owner. | In background goals and the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `goal_notes_append` | Add results to this goal's work file so they survive between steps. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `goal_notes_read` | Read this goal's work file, 8,000 characters at a time from an offset. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 
 ### Skill tools
 
@@ -312,8 +313,8 @@ When each one is offered differs, so the last column says. Skills that use them:
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
 | `site_project_create` | Start a new site project, for an artifact or a site: an empty folder of its own where you write its files. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_project_list` | List the site projects you have, artifacts and sites, with what each is, how many files it holds and when it last changed, and the folders the owner named for you to work in, with where each is. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_write` | Write one text file in a site project, replacing it if it exists. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_project_list` | Find site, artifact, and approved folder projects on this Mac by exact name or list them all. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `site_file_write` | Write or replace a text file of up to 60,000 characters. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_read` | Read a text file in a site project, a page at a time. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_file_list` | List the files in a site project with their sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
@@ -337,7 +338,7 @@ When each one is offered differs, so the last column says. Skills that use them:
 | `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 | `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_permission` | Record the owner's answer about a service the site tools may use. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_permission` | Record the owner's approved permission. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
 
 ### Your private Tailscale network
 
@@ -378,7 +379,7 @@ When each one is offered differs, so the last column says. Needs `EA_GITHUB_OWNE
 | --- | --- | --- |
 | `github_search` | Search GitHub repositories by keywords or qualifiers, or look up an exact repository. | Always, in a conversation and in every kind of background work. |
 | `vercel_search` | Find a project in the connected Vercel team by name or deployed HTTPS URL. | Always, in a conversation and in every kind of background work. |
-| `stage_static_site` | Create a private static draft for GitHub Pages or Vercel. | Only while the `cloud-site` skill is in use, in a conversation only, never in background work. |
+| `stage_static_site` | Create a small private static draft at a new slug for GitHub Pages or Vercel. | Only while the `cloud-site` skill is in use, in a conversation only, never in background work. |
 
 ### Image tools
 
@@ -613,6 +614,8 @@ Durable facts stay on the Mac in `memory/memory.db` regardless of the notes back
 ## Continuing a long request
 
 With `EA_AUTONOMY=1`, try “Research laptop stands in the background.” Eligible read-only requests can start as a background goal immediately. A slow foreground turn can continue as a goal after a verified read when the remaining work fits that scope. The assistant confirms the handoff only after it saves the goal. Short requests can still be answered in the same reply.
+
+If you say “Take a proper look at the solar installers in Denver and get back to me,” the decision model can recognize that you want the result later. If the model is off, unavailable, or unsure, the request stays in the current conversation.
 
 Automatically continued goals use selected reads for public research or local to-dos, plus their own saved work file. A continued goal can carry a bounded snapshot of to-dos it already read. Other reads may need to run again. Drafts, provider changes and commands are outside this automatic route. Paused background work or a full goal list can prevent a handoff.
 

@@ -21,7 +21,7 @@ import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
-  now, zone, log, mcp, memoryPort, judge, vault, complete,
+  now, zone, log, recordDiagnostic = () => {}, mcp, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
@@ -35,7 +35,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let recentMemoryPending = false;
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
-  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, now, zone, limits: selfLimits });
+  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, recordDiagnostic, now, zone, limits: selfLimits });
   const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;
@@ -657,16 +657,25 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
           : runningGoals(cached).filter(goal => !goalSteps.waiting(goal, at)).sort((x, y) => x.updatedAt - y.updatedAt)[0];
         if (night && attempted.nightly !== night) {
           attempted.nightly = night;
-          await nightly(night).catch(() => log("Nightly consolidation did not finish."));
+          await nightly(night).catch(() => {
+            recordDiagnostic("autonomy_pass_failed");
+            log("Nightly consolidation did not finish.");
+          });
         } else if (sweepDue) {
           attempted.upkeep = due;
-          await upkeep({ due }).catch(() => log("Upkeep sweep did not finish."));
+          await upkeep({ due }).catch(() => {
+            recordDiagnostic("autonomy_pass_failed");
+            log("Upkeep sweep did not finish.");
+          });
         } else if (settingsOf(cached).meetingPrep && prepDue(calendar?.events ?? [], at)) {
           await focused("prep", prepDue(calendar.events, at)).catch(() => log("Meeting preparation did not finish."));
         } else if (settingsOf(cached).meetingDebrief && debriefDue(calendar?.events ?? [], at)) {
           await focused("debrief", debriefDue(calendar.events, at)).catch(() => log("Meeting follow-up did not finish."));
         } else if (running) {
-          await goalSteps.runStep(running.id).catch(() => log("A goal step did not finish."));
+          await goalSteps.runStep(running.id).catch(() => {
+            recordDiagnostic("goal_step_failed");
+            log("A goal step did not finish.");
+          });
         }
         const active = goalSteps.dayIsSpent(cached, now()) ? [] : runningGoals(cached);
         if (active.some(goal => !goalSteps.waiting(goal, now()))) return now() + 500;

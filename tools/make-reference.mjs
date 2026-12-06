@@ -162,7 +162,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "The list of things you asked the assistant to keep track of." },
     { id: "schedules", title: "Reminders and schedules", tools: names(scheduleTools(freshState(), Date.now)),
       about: "Reminders, briefings on a schedule, and watches that text you only when something turns up." },
-    { id: "autonomy", title: "Goals, follow-ups, notes, CRM, models and habits", tools: [...new Set(sessions.flatMap(session => names(session.tools)))],
+    { id: "autonomy", title: "Goals, follow-ups, notes, CRM, models and habits", tools: ["approval_status", ...new Set(sessions.flatMap(session => names(session.tools)))],
       about: "Work that carries on after a reply, people waiting on you, the CRM, the notes the assistant keeps about you, how it runs itself, and which model does what." },
     { id: "skill-tools", title: "Skill tools", tools: [loadSkill.name, "skills_list", ...names(skillTools())],
       about: "Listing and loading skills, saving and removing the ones the assistant writes, and handling the drafts it suggests." },
@@ -776,6 +776,7 @@ function durableMemorySection() {
 function continuationSection({ setting }) {
   return [heading(2, "Continuing a long request"),
     `With ${setting("EA_AUTONOMY", 1)}, try “Research laptop stands in the background.” Eligible read-only requests can start as a background goal immediately. A slow foreground turn can continue as a goal after a verified read when the remaining work fits that scope. The assistant confirms the handoff only after it saves the goal. Short requests can still be answered in the same reply.`,
+    "If you say “Take a proper look at the solar installers in Denver and get back to me,” the decision model can recognize that you want the result later. If the model is off, unavailable, or unsure, the request stays in the current conversation.",
     "Automatically continued goals use selected reads for public research or local to-dos, plus their own saved work file. A continued goal can carry a bounded snapshot of to-dos it already read. Other reads may need to run again. Drafts, provider changes and commands are outside this automatic route. Paused background work or a full goal list can prevent a handoff.",
     `Ask “How is the laptop stand research going?” The tasks source in ${code("recall_search")} finds active and retained completed goals by title, objective, request, or exact goal ID. Execution and delivery are separate. A result can be complete while Messages acceptance is still unknown.`,
     "A finished reply longer than 24,000 characters is sent as Markdown. A goal result beyond the PDF or Word rendering limit is also sent in full as Markdown, within the existing 400,000-character goal work-file limit.",

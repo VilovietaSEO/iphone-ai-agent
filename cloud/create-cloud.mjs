@@ -160,7 +160,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
     if (team.plan !== "hobby") throw new Error("The connected Vercel team is not on the free Hobby plan. Publishing needs an approved commercial scope and spending boundary.");
     if (!data.noncommercial) throw new Error("Vercel Hobby is limited to personal or non-commercial use.");
     if ((await findProjects(data.slug)).some(project => project.name === data.slug)) {
-      throw new Error("That Vercel project already exists. Choose a fresh name.");
+      throw new Error("That Vercel project already exists. Find its local project with site_project_list and use the linked Vercel command workflow to update it.");
     }
     const file = join(folder, "site.b64");
     await writeFile(file, Buffer.from(html).toString("base64"), { mode: 0o600 });
@@ -171,6 +171,10 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
 
   return {
     read: (service, args, timeout) => run(service, args, root, timeout),
+    async resolveVercelTarget(name) {
+      await prepare();
+      return JSON.parse(await run("vercel", ["production-target", vercelScope, name]));
+    },
     repositoryGit: (args, directory) => run("github-git", args, directory, 120_000),
     async settleChildren() {
       let timer;
@@ -210,7 +214,7 @@ export function createCloud({ root, githubOwner = "example-owner", vercelScope, 
             projects: matches.slice(0, 50).map(({ name, id, latestProductionUrl, updatedAt, repository, productionBranch }) =>
               ({ name, id, latestProductionUrl, updatedAt, ...(repository ? { repository } : {}), ...(productionBranch ? { productionBranch } : {}) })) };
         } },
-      { name: "stage_static_site", description: "Create a private static draft for GitHub Pages or Vercel. Require a real source property, sourced sections and an exact new slug. It never publishes.",
+      { name: "stage_static_site", description: "Create a small private static draft at a new slug for GitHub Pages or Vercel. Use the site-builder workflow for an existing deployment or a project with full-size local files.",
         schema: site,
         run: async data => {
           await prepare();

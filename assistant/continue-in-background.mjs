@@ -4,6 +4,9 @@ import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 const softDeadlineMs = 5 * 60_000;
 const background = /\b(?:in (?:the )?background|as a background (?:job|goal)|take your time|no rush)\b/iu;
 const opening = /^(?:(?:(?:can|could|would|will) you|please|in (?:the )?background|take your time|no rush)[,:]?\s+)*(?:research|look up|compare|review|analy[sz]e|summari[sz]e|compile|collect|find)\b/iu;
+const informalResearch = /^(?:(?:(?:can|could|would|will) you|please)[,:]?\s+)*(?:take a (?:proper |closer |good |detailed )?look at|look into|dig into)\b/iu;
+const deferredReply = /\b(?:get back to me|report back|follow up with me|when (?:it(?:'|’)s|you(?:'|’)re) (?:ready|done))\b/iu;
+const intentTimeoutMs = 1500;
 const batch = /\b(?:1[0-9]|[2-9]\d|\d{3,5})\s+(?!(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|dollars?|percent)\b)\p{L}/iu;
 const change = /\b(?:send|e-?mail|publish|deploy|delete|edit|update|post|buy|book|remove|cancel|commit|push|submit|install|execute|schedule|invite|transfer|pay|mark|create|build|fix|replace|run|save|upload|write back|draft (?:an? |the )?(?:message|reply))\b/iu;
 const localTodos = /\b(?:my|our|saved|open|existing|current|local) (?:[\p{L}-]+ ){0,2}(?:to-?dos?|tasks?|task list)\b/iu;
@@ -53,28 +56,46 @@ export function continuationReadScope(ownerText, tool) {
 export function createBackgroundContinuation({ ownerText, sourceRow, start, now = () => performance.now(), scrub = value => value }) {
   const startedAt = now();
   const prompt = ownerText.replace(/\s+/g, " ").trim();
-  const explicit = background.test(prompt);
-  const eligible = Number.isSafeInteger(sourceRow) && sourceRow > 0 && typeof start === "function" &&
-    prompt.length >= 10 && prompt.length <= 600 && opening.test(prompt) && (explicit || batch.test(prompt)) &&
-    !change.test(prompt) && !privateSources.test(prompt) && durableTextIsSafe(ownerText) &&
-    scrub(ownerText) === ownerText;
+  const standardOpening = opening.test(prompt);
+  const explicit = standardOpening && background.test(prompt);
+  const batched = standardOpening && batch.test(prompt);
+  const ambiguous = !explicit && !batched && (standardOpening || informalResearch.test(prompt)) &&
+    (deferredReply.test(prompt) || background.test(prompt));
+  const safeRequest = (explicit || batched || ambiguous) && Number.isSafeInteger(sourceRow) && sourceRow > 0 && typeof start === "function" &&
+    prompt.length >= 10 && prompt.length <= 600 && !change.test(prompt) && !privateSources.test(prompt) &&
+    durableTextIsSafe(ownerText) && scrub(ownerText) === ownerText;
+  let classifiedBackground = false;
+  const eligible = () => safeRequest && (explicit || batched || classifiedBackground);
   let unsafeDispatch = false;
   let attempted = false;
   let pendingStarts = 0;
   let checkpoint;
   const completedReads = new Set();
   const pendingJobs = new Set();
-  const isEligible = () => eligible && !unsafeDispatch && !attempted && pendingStarts === 0 && pendingJobs.size === 0;
+  const isEligible = () => eligible() && !unsafeDispatch && !attempted && pendingStarts === 0 && pendingJobs.size === 0;
   const hasProgress = () => completedReads.size > 0;
 
+  async function classifyIntent(judge) {
+    let timer;
+    try {
+      const timeout = new Promise(resolve => { timer = setTimeout(resolve, intentTimeoutMs); });
+      const verdict = await Promise.race([judge("background_intent", prompt, { timeoutMs: intentTimeoutMs }), timeout]);
+      classifiedBackground = verdict === "background";
+    } catch {
+      // The foreground reply remains available when the decision model fails.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function observeDispatch(tool) {
-    if (!eligible) return;
+    if (!eligible()) return;
     if (!continuationReadScope(prompt, tool)) unsafeDispatch = true;
     else if (startsProviderRead.has(tool.name)) pendingStarts++;
   }
 
   function observeResult(tool, result) {
-    if (!eligible || unsafeDispatch || !continuationReadScope(prompt, tool) || !result || result.error ||
+    if (!eligible() || unsafeDispatch || !continuationReadScope(prompt, tool) || !result || result.error ||
       result.ok === false || result.success === false || result.isError === true || result.delivery?.sourceIsError) return;
     if (startsProviderRead.has(tool.name)) pendingStarts--;
     const status = typeof result.status === "string" ? result.status.toLowerCase() : undefined;
@@ -105,8 +126,8 @@ export function createBackgroundContinuation({ ownerText, sourceRow, start, now 
   }
 
   return {
-    isEligible, hasProgress, observeDispatch, observeResult,
-    due: () => isEligible() && (explicit || (hasProgress() && now() - startedAt >= softDeadlineMs)),
+    isEligible, hasProgress, needsIntentClassification: safeRequest && ambiguous, classifyIntent, observeDispatch, observeResult,
+    due: () => isEligible() && (explicit || classifiedBackground || (hasProgress() && now() - startedAt >= softDeadlineMs)),
     start() {
       if (!isEligible()) return undefined;
       attempted = true;

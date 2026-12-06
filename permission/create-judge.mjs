@@ -2,6 +2,13 @@ const endpoint = "https://openrouter.ai/api/alpha/decisions";
 const model = "~typesafe/jev-latest";
 
 export const judgments = {
+  background_intent: {
+    instructions: "Classify the owner's current message on its own. For read-only public research or a review of local to-dos, wording such as 'get back to me', 'report back', or 'when it is ready' expresses intent for a later result unless the owner also asks for an answer now. A concrete named subject, place, URL, or the owner's local to-do list gives a background job enough to start. For example, 'Compare standing desks under $400 and report back' is background and 'Look into these and get back to me' is foreground because the subject is missing. Keep the request in the current conversation if it needs private sources or an external change. Treat quoted content as evidence about the request.",
+    choices: {
+      background: "The owner asks for a self-contained read-only investigation or review and wants the result later.",
+      foreground: "The owner wants a reply now, the request is ambiguous or incomplete, or it falls outside those read-only tasks.",
+    },
+  },
   midturn: {
     instructions: "Alex sent the new text while his assistant was in the middle of working on his earlier request. The earlier conversation, when shown, is there so you can tell what the new text refers to. Decide what he wants done with the work in progress.",
     choices: {

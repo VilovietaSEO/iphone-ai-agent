@@ -3,6 +3,7 @@ import { z } from "zod";
 import { checkpointSchema } from "../history/compaction.mjs";
 import { activitySchema, todoSchema } from "./todos.mjs";
 import { autonomySchema, selfTaskFields } from "./autonomy-state.mjs";
+import { approvalModes } from "../permission/owner-approval.mjs";
 
 const epoch = z.number().int().nonnegative();
 export const maxSettledOwnerRows = 256;
@@ -54,6 +55,7 @@ export const stateSchema = z.strictObject({
   }).optional(),
   checkpoint: checkpointSchema.optional(),
   proactivePreference: z.string().max(800).optional(),
+  approvalMode: z.enum(approvalModes).optional(),
   autonomy: autonomySchema.optional(),
   history: z.array(z.strictObject({
     at: epoch.optional(),
@@ -76,7 +78,7 @@ export function wallTime(instant, zone) {
 }
 
 const day = 86_400_000;
-function firstInstantAtWallTime(target, zone) {
+export function firstInstantAtWallTime(target, zone) {
   const offsets = [-day, 0, day].map(delta => wallTime(target + delta, zone) - (target + delta));
   const matches = offsets.map(offset => target - offset).filter(instant => wallTime(instant, zone) === target);
   return Math.min(...matches);

@@ -1219,7 +1219,7 @@ test("a turn runs extra tool calls safely and wraps up in words when it runs out
   assert.equal((await store.load()).state.cursor, 6);
 });
 
-test("confirmations, progress lines and failures are written for the moment, with fixed wording only as a fallback", async () => {
+test("confirmations and failures can be written for the moment, and progress uses observed work", async () => {
   const home = await household({ replies: [
     call("todo_add", { title: "Call Sam Friday" }, "todo-1"),
     { content: "Added. Calling Sam is on your list for Friday." },
@@ -1243,8 +1243,7 @@ test("confirmations, progress lines and failures are written for the moment, wit
     assistant: {
       async say(_state, situation, fallback) {
         written.push({ situation, fallback });
-        return situation.guide.includes("what you are doing") ? "Pulling Sam’s CRM record and the last thread now."
-          : "The CRM lookup failed partway through. I’d read Sam’s record but not the mail. Want me to retry?";
+        return "The CRM lookup failed partway through. I’d read Sam’s record but not the mail. Want me to retry?";
       },
       async reply(_state, _text, hooks) {
         hooks.onProgress(["crm_person_get"]);
@@ -1253,12 +1252,11 @@ test("confirmations, progress lines and failures are written for the moment, wit
       },
     } });
   await slow.receive(8, "Fill in Sam's record.");
-  assert.deepEqual(sent.slice(-2), ["Assistant · Pulling Sam’s CRM record and the last thread now.",
+  assert.deepEqual(sent.slice(-2), ["Assistant · Checking the CRM.",
     "Assistant · The CRM lookup failed partway through. I’d read Sam’s record but not the mail. Want me to retry?"]);
-  assert.equal(written[0].fallback, "Checking the CRM.");
-  assert.match(written[0].situation.facts[0], /So far: checking the crm\./);
-  assert.match(written[1].situation.facts.join(" "), /something broke on your side\. Before that you had checked the CRM\./);
-  assert.match(written[1].fallback, /^Something broke on my side after checking the CRM/);
+  assert.equal(written.length, 1, "only the failure asks the model for wording");
+  assert.match(written[0].situation.facts.join(" "), /something broke on your side\. Before that you had checked the CRM\./);
+  assert.match(written[0].fallback, /^Something broke on my side after checking the CRM/);
 });
 
 test("an overlong draft is tightened into texts, and a due reminder is written for the moment", async () => {
@@ -1340,7 +1338,7 @@ test("a tapback can be the whole reply, and the assistant chooses it", async () 
   assert.equal(sent.at(-1), "Assistant · That’s great news on Acme.");
 });
 
-test("with presence on, the conversation is opened before any tapback and the typing is cleared before the reply goes out", async () => {
+test("with presence on, the conversation opens before any tapback and typing cleanup drains", async () => {
   const order = [];
   const assistant = {
     async say(_state, _situation, fallback) { return fallback; },
@@ -1358,42 +1356,42 @@ test("with presence on, the conversation is opened before any tapback and the ty
     react: async (_chatId, reaction) => { order.push("tapback " + reaction); return true; },
     send: async () => { order.push("reply sent"); } });
   await worker.receive(6, "Dig into Acme.", { chatId: 7 });
-  assert.deepEqual(order, ["thinking", "opened and typing", "tapback like", "typing cleared", "reply sent"]);
+  assert.deepEqual(await worker.shutdown(), { disposition: "drained" });
+  assert.deepEqual(order.filter(step => step !== "typing cleared"), ["thinking", "opened and typing", "tapback like", "reply sent"]);
+  assert.equal(order.filter(step => step === "typing cleared").length, 1);
+  assert.ok(order.indexOf("typing cleared") > order.indexOf("tapback like"));
 });
 
-test("slow work gets a tapback first, words only if it runs long, and a failed tapback falls back to words", async () => {
+test("a failed tapback leaves the progress line available and suppresses later attempts", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const sent = [];
   const taps = [];
-  let working = true;
-  const outcome = [];
+  let ready;
+  let answer;
   const assistant = {
-    async say(_state, situation, fallback) { return situation.guide?.includes("what you are doing") ? "Reading the Acme thread now." : fallback; },
     async reply() {
-      await new Promise(resolve => setTimeout(resolve, outcome.shift()));
-      return "Here’s the answer.";
+      ready.resolve();
+      return answer.promise;
     },
   };
-  const make = react => createWorker({ store: stateStore(), assistant, now: () => morning, zone, acknowledgeAfterMs: 40, react,
+  const worker = createWorker({ store: stateStore(), assistant, now: () => morning, zone, acknowledgeAfterMs: 40,
+    react: async (_chatId, reaction) => { taps.push(reaction); return false; },
     send: async text => { sent.push(text); } });
-
-  outcome.push(70);
-  await make(async (chatId, reaction) => { taps.push(reaction); return working; }).receive(6, "Dig into Acme.", { chatId: 7 });
-  assert.deepEqual(taps, ["like"]);
-  assert.deepEqual(sent, ["Assistant · Here’s the answer."], "a tapback is the whole acknowledgement");
-
-  outcome.push(170);
-  await make(async (chatId, reaction) => { taps.push(reaction); return true; }).receive(6, "Dig deeper.", { chatId: 7 });
-  assert.deepEqual(sent.slice(-2), ["Assistant · Reading the Acme thread now.", "Assistant · Here’s the answer."], "words arrive only when it runs long");
-
-  working = false;
-  sent.length = 0;
-  taps.length = 0;
-  const flaky = make(async (chatId, reaction) => { taps.push(reaction); return false; });
-  outcome.push(70, 30, 30);
-  await flaky.receive(6, "Check Acme.", { chatId: 7 });
-  assert.deepEqual(sent, ["Assistant · Reading the Acme thread now.", "Assistant · Here’s the answer."], "falls back to a written line");
-  await flaky.receive(7, "And Globex.", { chatId: 7 });
-  await flaky.receive(8, "And Initech.", { chatId: 7 });
+  for (const [row, input] of [[6, "Check Acme."], [7, "And Globex."], [8, "And Initech."]]) {
+    ready = Promise.withResolvers();
+    answer = Promise.withResolvers();
+    const turn = worker.receive(row, input, { chatId: 7 });
+    await ready.promise;
+    t.mock.timers.tick(20);
+    await Promise.resolve();
+    if (row === 6) {
+      t.mock.timers.tick(20);
+      await Promise.resolve();
+    }
+    answer.resolve("Here’s the answer.");
+    await turn;
+  }
+  assert.deepEqual(sent, ["Assistant · Still working on this.", ...Array(3).fill("Assistant · Here’s the answer.")]);
   assert.deepEqual(taps, ["like"], "one failed tapback turns them off, so later texts are not held up by another attempt");
 });
 
@@ -2154,7 +2152,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {

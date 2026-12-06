@@ -10,13 +10,14 @@ const clearMessageBox = ["-e", "tell application \"Messages\" to activate",
   "-e", "keystroke \"a\" using command down", "-e", "key code 51", "-e", "end tell"];
 
 export function createPresence({
-  owner, level = presenceLevel.full, run = runProgram, log = () => {}, settleMs = 1_500, refreshMs = 25_000,
+  owner, level = presenceLevel.full, run = runProgram, log = () => {}, recordFailure = () => {}, settleMs = 1_500, refreshMs = 25_000,
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   if (!ownerNumber.test(owner ?? "")) throw new Error("Invalid assistant owner number.");
   let conversationFailed = false;
   let typingFailed = false;
   let typingTimer;
+  let refreshing;
   let typedSomething = false;
 
   async function openConversation() {
@@ -24,6 +25,7 @@ export function createPresence({
     const opened = await run("/usr/bin/open", ["imessage://" + owner], { timeout: 10_000 });
     if (opened.code !== 0) {
       conversationFailed = true;
+      recordFailure("presence_open_failed");
       log("The owner's conversation could not be opened in Messages, so read receipts and reactions are off until the assistant restarts.");
       return false;
     }
@@ -39,30 +41,39 @@ export function createPresence({
       return;
     }
     typingFailed = true;
+    recordFailure("typing_start_failed");
     log("The typing dots could not be shown, so they are off until the assistant restarts. The Messages window has to be on an unlocked screen.");
   }
 
-  async function startTyping() {
-    if (level !== presenceLevel.full || typingTimer) return;
+  async function startTyping(shouldType) {
+    if (level !== presenceLevel.full || typingTimer || !shouldType()) return;
     await typeIntoMessageBox();
-    if (typingFailed) return;
-    typingTimer = setInterval(() => { void typeIntoMessageBox(); }, refreshMs);
+    if (typingFailed || !shouldType()) return;
+    typingTimer = setInterval(() => {
+      if (!refreshing && shouldType()) {
+        refreshing = typeIntoMessageBox().finally(() => { refreshing = undefined; });
+      }
+    }, refreshMs);
     typingTimer.unref?.();
   }
 
   async function stopTyping() {
     clearInterval(typingTimer);
     typingTimer = undefined;
+    if (refreshing) await refreshing;
     if (!typedSomething) return;
     typedSomething = false;
     const cleared = await run("/usr/bin/osascript", clearMessageBox, { timeout: 10_000 });
-    if (cleared.code !== 0) log("The placeholder typed for the typing dots could not be cleared from the Messages box. It was not sent.");
+    if (cleared.code !== 0) {
+      recordFailure("typing_clear_failed");
+      log("The placeholder typed for the typing dots could not be cleared from the Messages box. It was not sent.");
+    }
   }
 
   return {
-    async noticeOwnerText() {
+    async noticeOwnerText(shouldType = () => true) {
       const opened = await openConversation();
-      if (opened) await startTyping();
+      if (opened) await startTyping(shouldType);
       return opened;
     },
     openConversation,

@@ -20,6 +20,7 @@ import { startStaticPreview, startNextPreview, startPreviewDenyProxy } from "../
 import { previewActions } from "../preview/preview-actions.mjs";
 import { checkPreview } from "../preview/check-preview.mjs";
 import { findChrome, launchChrome } from "../preview/launch-chrome.mjs";
+import { linkedVercelTarget, sameVercelTarget, standingVercelDeploy, vercelTargetSchema } from "./vercel-production-target.mjs";
 
 const projectPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const project = z.string().regex(projectPattern).max(48).describe("The site project's name: lower-case words joined by hyphens.");
@@ -32,6 +33,7 @@ const programFolder = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const purposes = ["artifact", "site"];
 const unlisted = new Set([".git", "node_modules"]);
 const buildPermission = "project-build";
+const productionPermission = "vercel-production";
 const titles = { github: "GitHub", vercel: "Vercel", netlify: "Netlify", [buildPermission]: "local project builds",
   "vercel-preview": "Vercel previews", "netlify-preview": "Netlify previews" };
 const projectOnlyPermissions = new Set([buildPermission, "vercel-preview", "netlify-preview"]);
@@ -82,6 +84,7 @@ function pathProblem(given) {
 
 export function createSites({
   roots, programs = defaultPrograms, execute = promisify(execFile), start = spawn, download = fetch, env = process.env, maxFiles = 400, maxBytes = 100_000_000,
+  resolveVercelTarget, readProductionTargets,
   folders, now = Date.now, waits = {}, workbench = join(dirname(roots.site), "workbench"), protectedFolders = [], credentials: savedKeys, tokenRoutes = [], tokenRun, repositoryGit, chrome,
 }) {
   const home = env.HOME || homedir();
@@ -103,6 +106,7 @@ export function createSites({
   const hide = text => secrets.reduce((shown, secret) => shown.replaceAll(secret, "hidden"), savedKeys ? savedKeys.scrub(text) : String(text ?? "")).replace(tokenShapes, (found, label) => (label ?? "") + "hidden");
   const pending = new Map();
   const syncing = new Set();
+  const publishing = new Set();
   const tokenServices = { GH_TOKEN: "github", VERCEL_TOKEN: "vercel", NETLIFY_AUTH_TOKEN: "netlify" };
   const routes = [...new Set([...tokenRoutes, ...carriedTokens.map(name => tokenServices[name])])];
   const isProgram = async (folder, name) => {
@@ -125,7 +129,7 @@ export function createSites({
     for (const purpose of purposes) {
       try {
         const dir = join(await realpath(roots[purpose]), name);
-        if ((await lstat(dir)).isDirectory()) return { dir };
+        if ((await lstat(dir)).isDirectory()) return { dir, purpose };
       } catch { continue; }
     }
     if (!Object.hasOwn(named, name)) return null;
@@ -134,11 +138,20 @@ export function createSites({
       if (dir !== named[name] || dir === sep || !(await stat(dir)).isDirectory()) return null;
       const places = await withRealPaths([...own, ...credentials]);
       const closed = target => places.some(place => within(target, place));
-      return closed(dir) ? null : { dir, closed };
+      return closed(dir) ? null : { dir, closed, purpose: "folder" };
     } catch { return null; }
   }
 
   const recordOf = (purpose, name) => join(roots[purpose], records, `${name}.json`);
+
+  async function describeProject(name, { purpose, dir }) {
+    if (purpose === "folder") return { name, purpose, path: dir };
+    const about = await readFile(recordOf(purpose, name), "utf8").then(JSON.parse).catch(() => null);
+    const held = await walk(dir);
+    const changed = Math.max(0, ...held.map(item => item.changed));
+    const lastChange = new Date(changed || Date.parse(about?.created) || 0).toISOString();
+    return { name, purpose, ...(about ? { kind: about.kind, about: about.about } : { registered: false }), files: held.length, lastChange };
+  }
 
   async function locate(name, given, named, { followLeaf = true } = {}) {
     const place = await folder(name, named);
@@ -235,7 +248,7 @@ export function createSites({
       await put(place.file, data);
       return { saved: given, bytes: data.length };
     })(),
-    tools({ state, run, ask, mutate = change => change(state), accounts, complete }) {
+    tools({ state, run, ask, mayProceed, mutate = change => change(state), accounts, complete, standingProduction = run === "conversation" || run === "goal" }) {
       const talking = run === "conversation";
       const settings = () => state.autonomy?.settings ?? {};
       const keep = change => mutate(target => {
@@ -279,26 +292,32 @@ export function createSites({
             }
             return { created: name, purpose, kind };
           }) },
-        { name: "site_project_list", schema: z.strictObject({}),
-          description: "List the site projects you have, artifacts and sites, with what each is, how many files it holds and when it last changed, and the folders Alex named for you to work in, with where each is.",
-          run: safely(async () => {
+        { name: "site_project_list", schema: z.strictObject({ name: project.optional().describe("Check this exact project name across artifacts, sites, and approved folders.") }),
+          description: "Find site, artifact, and approved folder projects on this Mac by exact name or list them all. Check a saved name here before saying its folder is missing. Includes managed artifacts and sites even when their project record is missing.",
+          run: safely(async ({ name } = {}) => {
+            const approved = named();
+            if (name) {
+              const place = await folder(name, approved);
+              return { projects: place ? [await describeProject(name, place)] : [] };
+            }
             const projects = [];
             for (const purpose of purposes) {
-              const names = (await readdir(roots[purpose], { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory() && projectPattern.test(entry.name)).map(entry => entry.name);
-              for (const name of names) {
-                let about;
-                try { about = JSON.parse(await readFile(recordOf(purpose, name), "utf8")); } catch { continue; }
-                const held = await walk(join(roots[purpose], name));
-                const changed = Math.max(0, ...held.map(item => item.changed));
-                projects.push({ name, purpose, kind: about.kind, about: about.about, files: held.length, lastChange: new Date(changed || Date.parse(about.created) || 0).toISOString() });
+              const names = (await readdir(roots[purpose], { withFileTypes: true }).catch(() => []))
+                .filter(entry => entry.isDirectory() && project.safeParse(entry.name).success).map(entry => entry.name);
+              for (const candidate of names) {
+                const place = await folder(candidate, approved);
+                if (place?.purpose === purpose) projects.push(await describeProject(candidate, place));
               }
             }
-            for (const [name, path] of Object.entries(named())) projects.push({ name, purpose: "folder", path });
+            for (const candidate of Object.keys(approved)) {
+              const place = await folder(candidate, approved);
+              if (place?.purpose === "folder") projects.push(await describeProject(candidate, place));
+            }
             return { projects: projects.sort((a, b) => a.name.localeCompare(b.name)) };
           }) },
         { name: "site_file_write",
           schema: z.strictObject({ project, path, content: z.string().max(60_000).describe("The whole file.") }),
-          description: "Write one text file in a site project, replacing it if it exists. Folders in the path are made for you. For a small change to a file that exists, use site_file_edit.",
+          description: "Write or replace a text file of up to 60,000 characters. For a large existing file, use site_file_grep, site_file_read and site_file_edit. This limit is per write and does not limit deployment of the project folder.",
           run: safely(async ({ project: name, path: given, content }) => {
             const place = await locate(name, given, named());
             if (place.error) return place;
@@ -429,7 +448,7 @@ export function createSites({
           args: z.array(z.string().max(4000)).max(200).describe("The program's arguments, one per item, such as [\"deploy\", \"--yes\"]."),
           credentials: z.array(z.string().regex(credentialNamePattern)).max(10).optional().describe("Names of saved keys this command needs, such as [\"CLOUDFLARE_API_TOKEN\"]. Each is set in the command's environment under its own name."),
           timeoutSeconds: z.number().int().min(10).max(600).optional().describe("How long the command may run. The default is 120.") }),
-        description: "Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. A command that belongs to no project, such as installing a program or checking a version, can be run without one. Give the program and its arguments as a list; there is no shell, so no pipes or redirects. Reading commands run at once. A command that pushes, deploys or creates something outside this Mac runs when Alex has allowed that service for this project or asked for it just now; otherwise you get a permission request to pass on to him. A command that deletes or force-pushes runs only when he asked for exactly that. Name saved keys in credentials to give them to the program as environment variables; you never see their values.",
+        description: "Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. A command that belongs to no project, such as installing a program or checking a version, can be run without one. Give the program and its arguments as a list; there is no shell, so no pipes or redirects. Reading commands run at once. In owner-requested work with Approval mode set to Proceed, run commands the request calls for without a second approval. In Ask mode, changes outside this Mac follow the project’s existing permissions, and deletion or force-push requires an exact request. Name saved keys in credentials to give them to the program as environment variables; you never see their values.",
         run: safely(async ({ project: name, program, args, credentials: keys = [], timeoutSeconds = 120 }) => {
           const loose = name === undefined;
           const place = loose ? null : await folder(name, named());
@@ -452,10 +471,22 @@ export function createSites({
           const scope = loose ? general : name;
           const wanted = `${loose ? "Run on this Mac, in no project" : `Run in the site project ${name}`}: ${program} ${args.join(" ")}${keys.length ? `, given the saved ${keys.join(", ")}` : ""}`;
           const production = kind !== "destructive" && canPublishProduction(program, args);
-          if (production && (!talking || !await asked(`This command can publish to production. Alex must explicitly request this exact action in this conversation. Publish to production: ${wanted}`))) {
-            return { error: "Publishing to production needs Alex's instruction in this conversation." };
+          let pinnedTarget;
+          if (production && standingProduction && place && keys.length === 0 && standingVercelDeploy(program, args)) {
+            const link = await linkedVercelTarget(dir);
+            const targets = link && await (readProductionTargets ? readProductionTargets() : settings().siteProductionTargets);
+            const saved = targets && Object.hasOwn(targets, name) ? targets[name] : null;
+            if (saved?.directory === dir && sameVercelTarget(saved, link)) pinnedTarget = saved;
           }
-          if (!production && kind === "outward") {
+          const delegated = kind !== "read" && await mayProceed?.() === true;
+          if (production && !delegated && !pinnedTarget && !talking) {
+            return { code: "production_requires_conversation", error: "This background run cannot perform production commands.", project: scope,
+              next: "Continue local checks and authorized preview work. Save the verified project and target for the conversation. This result did not evaluate the owner's approval." };
+          }
+          if (production && !delegated && !pinnedTarget && !await asked(`This command can publish to production. Alex must explicitly request this exact action in this conversation. Publish to production: ${wanted}`)) {
+            return { code: "production_instruction_required", error: "Publishing to production needs Alex's instruction in this conversation.", project: scope };
+          }
+          if (!delegated && !production && kind === "outward") {
             const provider = providerOf(program);
             const allowed = permissions();
             const previewGrant = !loose && previewGrantFor(program, args);
@@ -469,8 +500,18 @@ export function createSites({
           if (kind === "destructive" && !await asked(wanted)) {
             return { error: "That command deletes or force-pushes, so it runs only when Alex asks for exactly that in this conversation. No permission covers it." };
           }
-          const done = await launch(file, args, dir, timeoutSeconds, Object.fromEntries(keys.map(key => [key, savedKeys.value(key)])));
-          return { exitCode: done.exitCode, class: kind, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000), ...(done.note ? { note: done.note } : {}) };
+          const supplied = pinnedTarget ? { VERCEL_PROJECT_ID: pinnedTarget.projectId, VERCEL_ORG_ID: pinnedTarget.orgId }
+            : Object.fromEntries(keys.map(key => [key, savedKeys.value(key)]));
+          const publishId = pinnedTarget?.projectId;
+          if (publishId && publishing.has(publishId)) return { error: "Production deployment is already running for this Vercel project." };
+          if (publishId) publishing.add(publishId);
+          try {
+            const done = await launch(file, publishId ? ["deploy", "--prod", "--yes"] : args, dir, timeoutSeconds, supplied);
+            const note = publishId && done.exitCode !== 0 ? "Check the current Vercel deployment before retrying this publish." : done.note;
+            return { exitCode: done.exitCode, class: kind, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000), ...(note ? { note } : {}) };
+          } finally {
+            if (publishId) publishing.delete(publishId);
+          }
         }) };
 
       const repoSync = { name: "site_repo_sync",
@@ -505,11 +546,11 @@ export function createSites({
       const projectTask = { name: "site_project_task",
         schema: z.strictObject({ project, task: z.enum(["install", "build", "test", "lint", "typecheck"]),
           timeoutSeconds: z.number().int().min(10).max(600).optional() }),
-        description: "Run npm ci from the lockfile with lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. Requires a standing local-project-build permission recorded for this project. Keeps service tokens out of the build environment.",
+        description: "Run npm ci from the lockfile with lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. Uses Proceed mode for owner-requested work or a standing local-project-build permission. Keeps service tokens out of the build environment.",
         run: safely(async ({ project: name, task, timeoutSeconds = 120 }) => {
           const place = await folder(name, named());
           if (!place) return { error: noProject };
-          if (!buildAllowed(name)) return buildNeedsPermission(name);
+          if (!buildAllowed(name) && !await mayProceed?.()) return buildNeedsPermission(name);
           const npm = await find("npm");
           if (!npm) return { error: "npm is not installed on this Mac." };
           const manifest = await locate(name, "package.json", named());
@@ -535,12 +576,12 @@ export function createSites({
       const localPreview = { name: "site_local_preview",
         schema: z.strictObject({ project, kind: z.enum(["static", "nextjs"]), directory: path.optional().describe("Static output directory inside the project, if different from the project root."),
           route: z.string().max(300).regex(/^\/(?!\/)[^\s\\]*$/).optional(), request: z.string().max(1500).optional(), actions: previewActions.optional() }),
-        description: "Open a project in a temporary local browser at phone and desktop sizes. Check screenshots, click, fill sample inputs, use keys and check text or focus. Choose static HTML or Next.js. Next.js requires project build permission. Browser requests stay on the preview origin and are read-only.",
+        description: "Open a project in a temporary local browser at phone and desktop sizes. Check screenshots, click, fill sample inputs, use keys and check text or focus. Choose static HTML or Next.js. Next.js uses Proceed mode for owner-requested work or project build permission. Browser requests stay on the preview origin and are read-only.",
         run: safely(async ({ project: name, kind, directory, route = "/", request, actions }) => {
           const place = await folder(name, named());
           if (!place) return { error: noProject };
           if (kind === "nextjs" && directory) return { error: "A Next.js preview starts at the project root." };
-          if (kind === "nextjs" && !buildAllowed(name)) return buildNeedsPermission(name);
+          if (kind === "nextjs" && !buildAllowed(name) && !await mayProceed?.()) return buildNeedsPermission(name);
           const target = directory ? await locate(name, directory, named()) : { file: place.dir };
           if (target.error) return target;
           if (!(await stat(target.file).catch(() => null))?.isDirectory()) return { error: "That path is not a directory." };
@@ -578,7 +619,7 @@ export function createSites({
           description: "Switch on one more command-line program for the site tools, such as wrangler, aws or npm. Use it only when Alex names the program and asks for it. It must already be installed on this Mac.",
           run: safely(async ({ name }) => {
             if (enabled().includes(name)) return { added: name, programs: enabled() };
-            if (!await asked(`Let the site tools run the program ${name}`)) return { error: notSaid };
+            if (!await mayProceed?.() && !await asked(`Let the site tools run the program ${name}`)) return { error: notSaid };
             if (!await find(name)) return { error: lookedIn(searching()) };
             const added = settings().sitePrograms ?? [];
             if (added.length >= 20) return { error: "20 added programs is the most. Remove one first." };
@@ -616,7 +657,7 @@ export function createSites({
             if (await inside([start, dir], own)) return { error: "That folder belongs to the assistant itself, so the site tools do not work in it." };
             if (await inside([start, dir], credentials)) return { error: "That folder holds credentials, so the site tools do not work in it." };
             if (Object.keys(held).length >= 30) return { error: "30 named folders is the most. Remove one first." };
-            if (!await asked(`Let the site tools work in the folder ${dir} under the name ${name}`)) return { error: notSaid };
+            if (!await mayProceed?.() && !await asked(`Let the site tools work in the folder ${dir} under the name ${name}`)) return { error: notSaid };
             keep({ siteFolders: { ...held, [name]: dir } });
             return { added: name, path: dir };
           }) },
@@ -625,11 +666,14 @@ export function createSites({
           run: safely(async ({ name }) => {
             const { [name]: gone, ...rest } = named();
             if (gone === undefined) return { error: "No folder was given that name." };
-            if (!await asked(`Stop the site tools working in the folder named ${name}`)) return { error: notSaid };
+            if (!await mayProceed?.() && !await asked(`Stop the site tools working in the folder named ${name}`)) return { error: notSaid };
             const allowed = permissions();
             const forgets = Boolean(allowed.projects[name]);
             delete allowed.projects[name];
-            keep({ siteFolders: rest, ...(forgets ? { sitePermissions: allowed } : {}) });
+            const targets = { ...settings().siteProductionTargets };
+            const forgetsProduction = Object.hasOwn(targets, name);
+            delete targets[name];
+            keep({ siteFolders: rest, ...(forgets ? { sitePermissions: allowed } : {}), ...(forgetsProduction ? { siteProductionTargets: targets } : {}) });
             return { removed: name, path: gone };
           }) },
       ];
@@ -647,7 +691,7 @@ export function createSites({
             const refused = checkArguments(known.program, starting, home);
             if (refused) return { error: refused };
           }
-          if (!await asked(`Sign this Mac in to ${titled(known.key)}`)) return { error: notSaid };
+          if (!await mayProceed?.() && !await asked(`Sign this Mac in to ${titled(known.key)}`)) return { error: notSaid };
           if (pending.get(known.key)?.state === "waiting") return { error: "A sign-in for that service is already waiting. Check it with site_connect_status." };
           const file = await find(known.program);
           if (!file) return { error: lookedIn(searching()) };
@@ -739,15 +783,37 @@ export function createSites({
         userFolders: searching().filter(folder => folder.startsWith(home + "/")), listFolder: readdir, isProgram, readAccounts: accounts, tokenRun });
 
       const permission = { name: "site_permission",
-        schema: z.strictObject({ provider: service.describe("github, vercel, netlify, or the name of another program that is switched on."),
+        schema: z.strictObject({ provider: service.describe("github, vercel, netlify, vercel-production, or an enabled program."),
           scope: z.union([z.literal("always"), z.strictObject({ project })]).describe("The word always, or the one project the answer covers. The project general covers commands run without a project."),
+          target: project.optional().describe("For vercel-production, the exact Vercel project name when it differs from the local project name."),
           allow: z.boolean() }),
-        description: "Record Alex's answer about a service the site tools may use. A service grant covers preview deployments and ordinary commands in its scope. Production publishing needs his instruction in this conversation. Use project-build for the build and test scripts of one project. Only record a grant he gave.",
-        run: safely(async ({ provider: given, scope, allow }) => {
+        description: "Record the owner's approved permission. Use vercel-production to let one linked Vercel project deploy live during requested work. Use project-build for the build and test scripts of one project.",
+        run: safely(async ({ provider: given, scope, allow, target }) => {
           const provider = providerOf(given);
-          if (!titles[provider] && !enabled().includes(given)) return { error: notOn };
           const everywhere = scope === "always";
           const loose = !everywhere && scope.project === general;
+          if (provider === productionPermission) {
+            if (everywhere || loose) return { error: "Grant this permission to one project at a time." };
+            const name = scope.project;
+            const held = { ...settings().siteProductionTargets };
+            const remote = target ?? (Object.hasOwn(held, name) ? held[name].remoteName : name);
+            if (!await asked(`Set site permission: standing Vercel production deployments for local project ${name} and Vercel project ${remote}, ${allow ? "allow" : "do not allow"}`)) return { error: notSaid };
+            if (allow) {
+              const place = await folder(name, named());
+              if (!place) return { error: noProject };
+              const link = await linkedVercelTarget(place.dir);
+              if (!link) return { error: "Link this folder to the intended Vercel project before saving production permission." };
+              const response = resolveVercelTarget ? await resolveVercelTarget(remote).catch(() => null) : null;
+              const verified = vercelTargetSchema.safeParse(response).data;
+              if (!sameVercelTarget(verified, link)) return { error: "The linked Vercel project and the requested production target could not be matched." };
+              held[name] = { ...verified, directory: place.dir, remoteName: remote };
+            } else delete held[name];
+            if (Object.keys(held).length > 60) return { error: "At most 60 projects can hold production permission." };
+            keep({ siteProductionTargets: held });
+            return { saved: true, provider, project: name, ...(allow && { target: remote }), allow };
+          }
+          if (target !== undefined) return { error: "A target is only valid for Vercel production permission." };
+          if (!titles[provider] && !enabled().includes(given)) return { error: notOn };
           if (projectOnlyPermissions.has(provider) && (everywhere || loose)) return { error: "Grant this permission to one project at a time." };
           if (!everywhere && !loose && !await folder(scope.project, named())) return { error: noProject };
           const where = everywhere ? "always, for every project" : loose ? "for general commands on this Mac" : `for the project ${scope.project}`;

@@ -175,6 +175,7 @@ export function sweepSlot(at, zone, settings) {
 }
 
 export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+  recordDiagnostic,
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
@@ -382,7 +383,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     };
   }
 
-  function session({ state, text, task, supported, onExternalEffect, skills: inUse = () => [], said = () => text, talk }) {
+  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk }) {
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -397,6 +398,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     const run = { edits: 0 };
     const notAsked = "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so.";
     const mayGoAhead = async change => {
+      if (await mayProceed?.()) return true;
       const verdict = judge ? await judge(goAheadKind, `What Alex just texted:\n${said()}${standingRules(rules())}\n\nThe change his assistant wants to make:\n${change}`,
         { background: talk?.() || recentTalk(state.history) }) : null;
       return verdict ? verdict === goAheadVerdict.go : supported.size === 0;
@@ -972,7 +974,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
 
   function attach(options) {
     return attachBackgroundLoop(options, {
-      now, zone, log, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
+      now, zone, log, recordDiagnostic, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,

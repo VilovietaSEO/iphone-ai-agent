@@ -1,5 +1,6 @@
 import { calendarSchema, trackedCommitmentSchema } from "./on-time.mjs";
 import { z } from "zod";
+import { savedVercelTargetSchema } from "../cloud/vercel-production-target.mjs";
 import { packetNames } from "../packets/packet-registry.mjs";
 import { goalSchema } from "./goals/goal.mjs";
 import { modelReferencePattern } from "../models/model-choice.mjs";
@@ -52,6 +53,8 @@ export const settingsSchema = z.strictObject({
     projects: z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48), z.array(z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,39}$/)).max(24))
       .refine(held => Object.keys(held).length <= 60, "At most 60 projects can hold their own site permissions.").optional(),
   }).optional(),
+  siteProductionTargets: z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48), savedVercelTargetSchema)
+    .refine(held => Object.keys(held).length <= 60, "At most 60 projects can hold production permission.").optional(),
   sitePrograms: z.array(z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,39}$/)).max(20).optional(),
   siteFolders: z.record(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48), z.string().regex(/^\//).max(1024))
     .refine(held => Object.keys(held).length <= 30, "At most 30 folders can be named for the site tools.").optional(),
