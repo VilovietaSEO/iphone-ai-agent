@@ -21,7 +21,7 @@ Alex said something that showed he wants, is weighing or is curious about a thin
 
 ## What to bring back
 
-Work out what would actually help with the thing he said, then find that. For a plan he is weighing: what it takes, what it costs, the real options and the catch in each. For a tool or company: what it does, what it costs, who it is for, what people who use it say, and how it compares with what he already uses. For a question about his business: the answer if there is one, and what it rests on.
+Work out what would actually help with the thing he said, then find that. For a plan he is weighing: what it takes, what it costs, the real options and the catch in each. For a tool or company: what it does, what it costs, who it is for, what people who use it say, and how it compares with what he already uses. For a question about his business: the answer if there is one, and what it rests on. Let the first useful finding guide the next search. Check the catch that matters most for Alex, and offer a next step only if you can actually take it.
 
 Keep three things apart: what is established, with where it came from; what is likely but not confirmed; and what you could not find out.
 

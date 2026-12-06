@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-04
+
+### Changed
+
+- Keep exploratory conversations open while you are still deciding what you want. When you ask for work with a clear finish condition, the assistant checks whether a goal already covers it before starting another.
+- When background work picks up saved notes, the assistant rechecks assumptions or blockers that affect the next step. It can change the approach while keeping the outcome and choices you gave it.
+- For interests you mention in passing, a short investigation starts with what it could settle for you. The assistant can follow a useful finding into a more specific search, check the tradeoff that matters, and offer a next step it can actually take.
+- When a decision is needed, the assistant does the preparation it can within the request, shows what is ready, and asks for the choice that affects what happens next.
+- A scheduled watch looks for evidence that work was finished before chasing its deadline. When that is still unclear and matters now, the notice says what was checked and makes it easy to say it is handled.
+- Before promising to check back, the assistant looks for a reminder, watch, or running job that can deliver the update. If none is set, it schedules the check when the request covers it or says it is not set.
+
 ## [0.19.0] - 2026-12-04
 
 ### Added
