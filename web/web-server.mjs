@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { z } from "zod";
 import { createGoogleSignIn } from "./google-sign-in.mjs";
+import { createMicrosoftSignIn } from "./microsoft-sign-in.mjs";
+import { decodeWebMedia, maxMediaBase64 } from "./web-media.mjs";
+import { validPushSubscription } from "./web-push.mjs";
 
 const flowCookie = "__Host-agent-flow";
 const sessionCookie = "__Host-agent-session";
@@ -16,6 +19,7 @@ const cookieValue = (request, name) => {
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/media.js", ["media.js", "text/javascript; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]],
   ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],
   ["/sw.js", ["sw.js", "text/javascript; charset=utf-8"]],
@@ -25,8 +29,22 @@ const assets = new Map([
 ]);
 
 const signIn = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{24}$/).optional() });
-const message = z.strictObject({ id: z.uuid(), text: z.string().trim().min(1).max(4000) });
-const reminder = z.strictObject({ id: z.uuid(), text: z.string().trim().min(1).max(500), dueAt: z.number().int() });
+const message = z.strictObject({
+  id: z.uuid(), text: z.string().trim().max(4000),
+  media: z.strictObject({ kind: z.enum(["photo", "voice"]), data: z.string().min(1).max(maxMediaBase64) }).optional(),
+}).refine(value => value.text || value.media);
+const reminderText = z.string().trim().min(1).max(500);
+const reminder = z.strictObject({ id: z.uuid(), text: reminderText, dueAt: z.number().int() });
+const revision = z.number().int().nonnegative();
+const reminderChange = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("edit"), id: z.uuid(), revision, text: reminderText, dueAt: z.number().int() }),
+  z.strictObject({ action: z.enum(["cancel", "snooze"]), id: z.uuid(), revision }),
+]);
+const endpointSchema = z.string().min(1).max(4096);
+const pushSubscription = z.strictObject({
+  endpoint: endpointSchema,
+  keys: z.strictObject({ p256dh: z.string().max(100), auth: z.string().max(30) }),
+});
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -35,11 +53,10 @@ class RequestError extends Error {
   }
 }
 
-async function readJson(request, schema) {
+async function readJson(request, schema, limit = 20_000) {
   if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
     throw new RequestError(415, "Send a JSON request.");
   }
-  const limit = 20_000;
   if (Number(request.headers["content-length"]) > limit) throw new RequestError(413, "That request is too large.");
   const chunks = [];
   let size = 0;
@@ -78,7 +95,10 @@ function redirect(response, location, cookies) {
   response.end();
 }
 
-export function createWebServer({ config, store, google = createGoogleSignIn(config), wake, connectGmail, log = () => {} }) {
+export function createWebServer({ config, store, google, microsoft, wake, connectGmail, media = {}, log = () => {} }) {
+  const providers = new Map();
+  if (google || config.clientId) providers.set("google", google ?? createGoogleSignIn(config));
+  if (microsoft || config.microsoft) providers.set("microsoft", microsoft ?? createMicrosoftSignIn({ origin: config.origin, ...config.microsoft }));
   const sendConflict = (response, result) => result.conflict ? json(response, 409, { error: "That request ID has already been used." })
     : result.full ? json(response, 429, { error: "The queue is full. Try again shortly." }) : json(response, 202, result);
 
@@ -102,29 +122,37 @@ export function createWebServer({ config, store, google = createGoogleSignIn(con
 
       const browserSession = cookieValue(request, sessionCookie);
       const current = store.session(browserSession);
+      const requireSession = () => {
+        if (!store.session(browserSession)) throw new RequestError(401, "Sign in to continue.");
+      };
       if (method === "GET" && pathname === "/api/session") {
         return json(response, 200, {
-          signedIn: Boolean(current), setupRequired: !store.hasOwner(),
-          ...(current ? { email: current.email, gmailEnabled: Boolean(connectGmail) } : {}),
+          signedIn: Boolean(current), setupRequired: !store.hasOwner(), providers: [...providers.keys()],
+          ...(current ? { email: current.email, gmailEnabled: Boolean(connectGmail), media,
+            ...(config.push ? { pushPublicKey: config.push.publicKey } : {}) } : {}),
         });
       }
-      if (method === "POST" && pathname === "/auth/google/start") {
+      const auth = /^\/auth\/(google|microsoft)\/(start|callback)$/.exec(pathname);
+      const provider = auth && providers.get(auth[1]);
+      if (method === "POST" && provider && auth[2] === "start") {
         const { code } = await readJson(request, signIn);
-        const flow = await google.begin();
-        const result = store.beginFlow(flow, code);
+        const flow = await provider.begin();
+        const result = store.beginFlow(flow, code, auth[1]);
         if (result.error) return json(response, 403, { error: result.error });
         const previous = cookieValue(request, flowCookie);
         if (previous) store.takeFlow(previous);
         response.setHeader("Set-Cookie", cookie(flowCookie, result.handle, result.lifetime));
         return json(response, 200, { url: flow.url });
       }
-      if (method === "GET" && pathname === "/auth/google/callback") {
+      if (method === "GET" && provider && auth[2] === "callback") {
         const flow = store.takeFlow(cookieValue(request, flowCookie));
         const clearFlow = expired(flowCookie);
-        if (!flow || url.searchParams.get("state") !== flow.state) return redirect(response, "/?sign-in=expired", clearFlow);
+        if (!flow || (flow.provider ?? "google") !== auth[1] || url.searchParams.get("state") !== flow.state) {
+          return redirect(response, "/?sign-in=expired", clearFlow);
+        }
         let identity;
         try {
-          identity = await google.finish(url, flow);
+          identity = await provider.finish(url, flow);
         } catch {
           return redirect(response, "/?sign-in=failed", clearFlow);
         }
@@ -148,27 +176,56 @@ export function createWebServer({ config, store, google = createGoogleSignIn(con
         return json(response, 200, store.timeline(after));
       }
       if (method === "POST" && pathname === "/api/messages") {
-        const { id, text } = await readJson(request, message);
-        if (!store.session(browserSession)) throw new RequestError(401, "Sign in to continue.");
-        const result = store.enqueue(id, text);
+        const { id, text, media: upload } = await readJson(request, message, maxMediaBase64 + 20_000);
+        requireSession();
+        if (upload && !media[upload.kind]) throw new RequestError(403, "That media type is disabled on the agent host.");
+        const attachment = upload && decodeWebMedia(upload);
+        if (upload && !attachment) throw new RequestError(400, "The attachment is invalid or exceeds the upload limit.");
+        const result = store.enqueue(id, text, attachment);
         if (result.id) wake?.();
         return sendConflict(response, result);
       }
       if (method === "GET" && pathname === "/api/reminders") return json(response, 200, { reminders: store.reminders() });
       if (method === "POST" && pathname === "/api/reminders") {
         const { id, text, dueAt } = await readJson(request, reminder);
-        if (!store.session(browserSession)) throw new RequestError(401, "Sign in to continue.");
+        requireSession();
         const result = store.addReminder(id, text, dueAt);
         if (result.invalid) throw new RequestError(400, "Choose a future time within the next year.");
         if (result.id) wake?.();
         return sendConflict(response, result);
       }
+      if (method === "POST" && pathname === "/api/reminders/change") {
+        const { id, ...change } = await readJson(request, reminderChange);
+        requireSession();
+        const result = store.changeReminder(id, change);
+        if (result.missing) throw new RequestError(404, "That reminder was removed.");
+        if (result.conflict) throw new RequestError(409, "That reminder changed. Refresh and try again.");
+        if (result.invalid) throw new RequestError(400, "Choose a future time within the next year.");
+        return sendConflict(response, result);
+      }
+      if (method === "POST" && pathname === "/api/push/subscribe" && config.push) {
+        const subscription = await readJson(request, pushSubscription);
+        requireSession();
+        if (!validPushSubscription(subscription)) throw new RequestError(400, "Use a supported Chrome push subscription.");
+        const result = store.subscribePush(browserSession, subscription);
+        if (result.unauthorized) throw new RequestError(401, "Sign in to continue.");
+        return sendConflict(response, result);
+      }
+      if (method === "POST" && pathname === "/api/push/unsubscribe" && config.push) {
+        const { endpoint } = await readJson(request, z.strictObject({ endpoint: endpointSchema }));
+        requireSession();
+        store.unsubscribePush(browserSession, endpoint);
+        return json(response, 200, { subscribed: false });
+      }
+      if (method === "POST" && pathname === "/api/push/status" && config.push) {
+        const { endpoint } = await readJson(request, z.strictObject({ endpoint: endpointSchema }));
+        requireSession();
+        return json(response, 200, { subscribed: store.pushRegistered(browserSession, endpoint) });
+      }
       if (method === "POST" && pathname === "/api/gmail/connect" && connectGmail) {
-        try {
-          return json(response, 200, { url: await connectGmail() });
-        } catch {
-          return json(response, 200, { url: "https://mcpscraper.dev/dashboard/integrations/google-mail" });
-        }
+        const url = await connectGmail().catch(() => "https://mcpscraper.dev/dashboard/integrations/google-mail");
+        requireSession();
+        return json(response, 200, { url });
       }
       throw new RequestError(404, "Page not found.");
     } catch (error) {

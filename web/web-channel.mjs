@@ -1,10 +1,13 @@
 import { createWebServer } from "./web-server.mjs";
+import { createReminderPush } from "./web-push.mjs";
 
-export async function startWebChannel({ config, store, worker, signal, log, connectGmail }) {
+export async function startWebChannel({ config, store, worker, signal, log, connectGmail, media }) {
   let running;
+  let sending;
   let timer;
   let stopped;
   let retry = false;
+  const push = config.push && createReminderPush({ origin: config.origin, ...config.push });
 
   function wake() {
     if (signal.aborted || stopped || running || retry) return;
@@ -21,12 +24,18 @@ export async function startWebChannel({ config, store, worker, signal, log, conn
   }
   function tick() {
     if (signal.aborted || stopped) return;
-    try { store.deliverReminders(); } catch { log("Web reminder delivery was deferred."); }
+    try { store.deliverReminders({ push: Boolean(push) }); } catch { log("Web reminder delivery was deferred."); }
+    if (push && !sending) sending = Promise.resolve().then(async () => {
+      let item;
+      while (!signal.aborted && !stopped && (item = store.nextPush())) {
+        store.settlePush(item, await push(item.subscription, item.id));
+      }
+    }).catch(() => log("Web reminder push was deferred.")).finally(() => { sending = undefined; });
     retry = false;
     wake();
   }
 
-  const server = createWebServer({ config, store, wake, log, connectGmail });
+  const server = createWebServer({ config, store, wake, log, connectGmail, media });
   try {
     await new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -48,6 +57,7 @@ export async function startWebChannel({ config, store, worker, signal, log, conn
       clearInterval(timer);
       stopped = Promise.all([
         running,
+        sending,
         new Promise(resolve => {
           server.close(resolve);
           server.closeAllConnections();

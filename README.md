@@ -107,7 +107,7 @@ Use a spare Mac as the host. It needs macOS 14 or newer, Node.js 24 or newer, an
 
 ## Use it on Android
 
-The optional installable web app supports Google sign-in, chat, and inbox reminders. It can run alongside iMessage on the same host. Follow the [Android web app setup](web/README.md).
+The optional installable web app supports Google or Microsoft Entra sign-in, chat with photo and voice attachments, and reminders with optional Chrome notifications. It can run alongside iMessage on the same host. Follow the [Android web app setup](web/README.md).
 
 ## What you can ask
 

@@ -662,35 +662,52 @@ ${link}`);
     return track(admit(sequence, text, origin, allowSteering));
   }
 
-  function receiveQueued({ id, text }) {
+  function receiveQueued(job) {
     if (closing) return Promise.reject(new Error("Worker admission is closed."));
-    return serial(async () => {
-      const { state, revision } = await store.load();
+    return track((async () => {
+      if (settlementFailure) throw settlementFailure;
+      const { id, text, staged } = job;
+      const { state } = await store.load();
       deadline.signal.throwIfAborted();
       if (state.webInbox && state.webInbox.id !== queuedInbox.id) {
         throw new Error("The web inbox does not match the saved worker state.");
       }
-      if (id > (state.webInbox?.cursor ?? 0)) {
+      // An already-settled job can publish its staged reply without a second model call.
+      if (id <= (state.webInbox?.cursor ?? 0)) return queuedInbox.finish(id);
+      if (!queuedInbox.jobPending(id)) return;
+
+      // Web turns are read-only. Keep slow provider reads outside the shared state queue.
+      let answer = staged;
+      if (!answer) {
         const context = { owner: state.owner, zone: state.zone, tasks: [], history: queuedInbox.history() };
-        let answer;
+        const signal = AbortSignal.any([deadline.signal, AbortSignal.timeout(90_000)]);
         try {
-          answer = await queuedInbox.assistant.reply(context, text, { signal: deadline.signal });
+          const prepared = queuedInbox.prepare ? await queuedInbox.prepare(job, signal) : { text };
+          answer = prepared.error ?? await queuedInbox.assistant.reply(context, prepared.text, { signal, imageData: prepared.imageData });
         } catch (error) {
           deadline.signal.throwIfAborted();
           const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null;
           recordFailure(status ? "reply_provider" : "reply_failed", status);
-          answer = failureText({ status, reason: error?.reason, timedOut: error?.name === "TimeoutError",
+          answer = failureText({ status, reason: error?.reason, timedOut: signal.aborted || error?.name === "TimeoutError",
             providerId: error?.providerId, detail: error?.detail });
         }
-        deadline.signal.throwIfAborted();
-        const body = typeof answer === "string" && answer.trim() ? answer : "I couldn’t produce a text reply. Please try again.";
-        queuedInbox.stage(id, queuedInbox.scrub(body).slice(0, 24_000));
-        state.webInbox = { id: queuedInbox.id, cursor: id };
-        await store.save(state, revision);
       }
-      // If the process stopped after the state save, the staged reply can be published without another model call.
-      queuedInbox.finish(id);
-    });
+      return serial(async () => {
+        const { state: latest, revision } = await store.load();
+        deadline.signal.throwIfAborted();
+        if (!queuedInbox.jobPending(id)) return;
+        if (latest.webInbox && latest.webInbox.id !== queuedInbox.id) {
+          throw new Error("The web inbox does not match the saved worker state.");
+        }
+        if (id > (latest.webInbox?.cursor ?? 0)) {
+          const body = typeof answer === "string" && answer.trim() ? answer : "I couldn’t produce a text reply. Please try again.";
+          queuedInbox.stage(id, queuedInbox.scrub(body).slice(0, 24_000));
+          latest.webInbox = { id: queuedInbox.id, cursor: id };
+          await store.save(latest, revision);
+        }
+        queuedInbox.finish(id);
+      });
+    })());
   }
 
   function scheduledTick() {

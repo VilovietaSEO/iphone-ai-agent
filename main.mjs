@@ -58,6 +58,8 @@ import { startWebChannel } from "./web/web-channel.mjs";
 import { readWebConfig } from "./web/web-config.mjs";
 import { openWebStore } from "./web/web-store.mjs";
 import { webChatInstructions, webToolAllowed } from "./web/web-tools.mjs";
+import { generatePushKeys } from "./web/web-push.mjs";
+import { prepareWebMedia } from "./web/web-media.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -79,9 +81,16 @@ const readinessArguments = z.strictObject({});
 function readRuntimeConfig(env, argv) {
   const mode = argv[2] ?? "run";
   const dataDir = env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
+  if (mode === "web-push-keys") return { mode };
+  if (mode === "web-recover") {
+    if (argv.length !== 4 || !["--keep-history", "--archive-history"].includes(argv[3])) {
+      throw new SetupError("Choose web-recover --keep-history or web-recover --archive-history.");
+    }
+    return { mode, dataDir, archive: argv[3] === "--archive-history" };
+  }
   if (mode === "web-pair" || mode === "web-revoke") return { mode, dataDir };
   if (!["check", "check-model", "provision", "run", "try-task"].includes(mode)) {
-    throw new SetupError("Use check, check-model, provision, run, try-task, web-pair, or web-revoke.");
+    throw new SetupError("Use check, check-model, provision, run, try-task, web-pair, web-revoke, web-recover, or web-push-keys.");
   }
   const runsAssistant = mode === "run" || mode === "try-task";
   const modelConfig = readModelConfiguration(env, { required: mode === "check-model" || runsAssistant });
@@ -129,8 +138,12 @@ function readRuntimeConfig(env, argv) {
   if (!runsAssistant) return state;
 
   let web;
+  let webError;
   if (mode === "run") {
-    try { web = readWebConfig(env); } catch (error) { throw new SetupError(error.message); }
+    try { web = readWebConfig(env); } catch (error) {
+      if (!imessageEnabled) throw new SetupError(error.message);
+      webError = error.message;
+    }
     if (!imessageEnabled && !web) throw new SetupError("Set EA_WEB_ORIGIN to enable the web app when iMessage is off.");
   }
 
@@ -152,7 +165,7 @@ function readRuntimeConfig(env, argv) {
     throw new SetupError("EA_VOICE_MODEL must be an OpenRouter transcription model name such as provider/model.");
   }
   return {
-    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled, imessageEnabled, web,
+    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled, imessageEnabled, web, webError,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
@@ -180,13 +193,23 @@ function readRuntimeConfig(env, argv) {
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
   const config = readRuntimeConfig(process.env, process.argv);
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
-  if (mode === "web-pair" || mode === "web-revoke") {
+  if (mode === "web-push-keys") {
+    const { publicKey, privateKey } = generatePushKeys();
+    process.stdout.write(`EA_WEB_PUSH_PUBLIC_KEY=${publicKey}\nEA_WEB_PUSH_PRIVATE_KEY=${privateKey}\n`);
+    return;
+  }
+  if (["web-pair", "web-revoke", "web-recover"].includes(mode)) {
     const webStore = openWebStore(dataDir);
     try {
       if (mode === "web-pair") {
         const code = webStore.createPairing();
         if (!code) throw new SetupError("The web app is already paired with its owner.");
         process.stdout.write(code + "\n");
+      } else if (mode === "web-recover") {
+        const recovery = webStore.recoverOwner({ archive: config.archive });
+        if (!recovery) throw new SetupError("There is no paired owner. Run web-pair to make a setup code.");
+        if (recovery.archived) process.stderr.write(`Prior web inbox saved in ${recovery.archived} tables.\n`);
+        process.stdout.write(recovery.code + "\n");
       } else {
         webStore.revokeAll();
         process.stdout.write("Web sessions revoked.\n");
@@ -196,6 +219,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     return;
   }
+  if (config.webError) log(`Web app disabled. ${config.webError}`);
   const { model, descriptor, keys } = modelConfig ?? {};
   const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
   const journal = diagnosticsDir ? createFailureJournal({ dir: diagnosticsDir, zone, log }) : undefined;
@@ -423,17 +447,26 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     if (abort.signal.aborted) return;
     const connectGmail = mcp.connected ? () => startGmailConnection(scraperKey) : undefined;
+    const webMedia = { photo: config.mediaEnabled, voice: config.voiceEnabled && Boolean(transcribe) };
     let queuedInbox;
     if (config.web) {
-      webStore = openWebStore(dataDir);
-      if (state.webInbox && state.webInbox.id !== webStore.id) {
-        throw new SetupError("The web database does not match this worker state. Restore the web database for this installation.");
+      try {
+        webStore = openWebStore(dataDir);
+        if (state.webInbox && state.webInbox.id !== webStore.id) {
+          throw new SetupError("The web database does not match this worker state. Restore the web database for this installation.");
+        }
+        queuedInbox = {
+          ...webStore, scrub: credentials.scrub, prepare: prepareWebMedia(transcribe),
+          assistant: createAssistant({ complete, mcp, statePath: path, ownerContext, defaultProvider: descriptor.id,
+            zone, log, recordFailure, toolAllowed: webToolAllowed, channelInstructions: webChatInstructions }),
+        };
+      } catch (error) {
+        const message = error instanceof SetupError ? error.message : "The web database could not be opened.";
+        if (!messages) throw new SetupError(message);
+        webStore?.close();
+        webStore = undefined;
+        log(`Web app disabled. ${message}`);
       }
-      queuedInbox = {
-        ...webStore, scrub: credentials.scrub,
-        assistant: createAssistant({ complete, mcp, statePath: path, ownerContext, defaultProvider: descriptor.id,
-          zone, log, recordFailure, toolAllowed: webToolAllowed, channelInstructions: webChatInstructions }),
-      };
     }
     const workerOptions = {
       store, assistant, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents, queuedInbox,
@@ -454,13 +487,16 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       ...workerOptions,
       transport: { label: "Web inbox", send: ({ text, attachment }) => webStore.sendNotice(attachment?.markdown || text) },
     });
-    if (config.web) {
+    if (webStore) {
       try {
-        webChannel = await startWebChannel({ config: config.web, store: webStore, worker, signal: abort.signal, log, connectGmail });
+        webChannel = await startWebChannel({ config: config.web, store: webStore, worker, signal: abort.signal, log, connectGmail, media: webMedia });
+        log("iPhone AI Agent web app is ready on its loopback port.");
       } catch (error) {
-        throw new SetupError(error.message);
+        if (!messages) throw new SetupError(error.message);
+        webStore.close();
+        webStore = undefined;
+        log(`Web app disabled. ${error.message}`);
       }
-      log("iPhone AI Agent web app is ready on its loopback port.");
     }
     if (abort.signal.aborted) {
       await worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [webChannel?.stop()].filter(Boolean) });

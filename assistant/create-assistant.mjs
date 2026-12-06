@@ -812,7 +812,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       .slice(-6).flatMap(pair => [
         { role: "user", content: pair.user }, { role: "assistant", content: pair.assistant },
       ]);
-    const request = { role: "user", content: text };
+    const request = { role: "user", content: hooks?.imageData ? [
+      { type: "text", text },
+      { type: "image_url", image_url: { url: hooks.imageData } },
+    ] : text };
     const terminalTools = () => [documentTool, ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
     const exchange = buildSkillToolMessages(loadedSkills);
 

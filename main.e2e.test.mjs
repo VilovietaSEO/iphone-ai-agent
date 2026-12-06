@@ -329,7 +329,7 @@ process.on("exit", code => {
 });
 `;
 
-async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasState = true, tasks = [], autonomy, cloudProvider } = {}) {
+async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasState = true, tasks = [], autonomy, cloudProvider, webInbox } = {}) {
   const home = await mkdtemp(join(tmpdir(), "aa-assistant-e2e-"));
   const eventsPath = join(home, "events.jsonl");
   const memoryPath = join(home, "memory.json");
@@ -374,7 +374,7 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
   await Promise.all([
     writeFile(eventsPath, ""),
     writeFile(memoryPath, JSON.stringify(hasState ? {
-      revision: 1, state: { version: 1, owner, zone, cursor, settledOwnerRows, tasks, history: [], autonomy },
+      revision: 1, state: { version: 1, owner, zone, cursor, settledOwnerRows, tasks, history: [], autonomy, webInbox },
     } : null)),
     writeFile(join(home, "fixture.mjs"), fixtureModule),
     writeFile(binary, messagesProgram, { mode: 0o700 }),
@@ -517,6 +517,36 @@ test("the CLI serves a web turn alongside iMessage and restarts without imsg in 
   await webOnly.finish({ stop: true, watchExpected: false });
   assert.equal((await fixture.memory()).cursor, 11);
   assert.equal((await fixture.memory()).webInbox.cursor, 2);
+});
+
+test("dual mode keeps iMessage available during web startup failures", async t => {
+  const occupied = createServer();
+  occupied.listen(0, "127.0.0.1");
+  await once(occupied, "listening");
+  t.after(() => new Promise(resolve => occupied.close(resolve)));
+  const env = { EA_WEB_ORIGIN: "https://fixture-agent.example", EA_WEB_PORT: String(occupied.address().port),
+    EA_GOOGLE_CLIENT_ID: "test-client", EA_GOOGLE_CLIENT_SECRET: "test-client-secret" };
+  const text = "Reply even when web setup is unavailable.";
+  const cases = [
+    { label: "configuration", override: { EA_WEB_ORIGIN: "http://fixture-agent.example" }, diagnostic: /HTTPS origin/ },
+    { label: "listener", diagnostic: /could not listen on EA_WEB_PORT/ },
+    { label: "database", webInbox: { id: randomUUID(), cursor: 2 }, diagnostic: /web database does not match/ },
+  ];
+  for (const { label, override, webInbox, diagnostic } of cases) {
+    await t.test(label, async t => {
+      const fixture = await setup(t, { cursor: 5, webInbox });
+      const run = await fixture.start({ env: { ...env, ...override }, frames: [row(6, text)], turns: [text] });
+      await run.until(sent);
+      const { stderr } = await run.finish({ stop: true });
+      assert.match(stderr, /Web app disabled/);
+      assert.match(stderr, diagnostic);
+      assert.equal((await fixture.memory()).cursor, 6);
+    });
+  }
+  const fixture = await setup(t);
+  const webOnly = await fixture.start({ env: { ...env, EA_IMESSAGE: "0" } });
+  const { stderr } = await webOnly.finish({ code: 1, watchExpected: false });
+  assert.match(stderr, /could not listen on EA_WEB_PORT/);
 });
 
 test("malformed watcher frames do not admit rows or prevent a later direct reply", async t => {
