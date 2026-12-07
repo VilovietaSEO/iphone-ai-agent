@@ -27,7 +27,7 @@ import { availabilityMeetings, deliveryWindow, eventKey, localDay, rollUp, submi
 import { isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
 import { recordActivity } from "./todos.mjs";
 import { canDraftSkills, draftSkill, skillDraftSchema } from "../skill-system/skills.mjs";
-import { callsTools, chooseModel, describeModel, matchModels, modelReference, sharedModelCatalog, skillModels, smallContext, validModelId } from "../models/model-choice.mjs";
+import { callsTools, chooseModel, describeModel, matchModels, modelReference, sharedModelCatalog, skillModels, smallContext, usualModelChoice, validModelId } from "../models/model-choice.mjs";
 import { parseModelReference } from "../providers/parse-model-reference.mjs";
 import { provider, providerDescriptors } from "../providers/provider-descriptors.mjs";
 import { defaultOpenRouterModel } from "../providers/provider-descriptors.mjs";
@@ -144,6 +144,7 @@ const skillModelChange = z.strictObject({
   model: modelName.nullable().optional().describe("The model name or provider:model. null removes Alex's choice for the skill."),
 }).refine(change => (change.skill === undefined) === (change.model === undefined), "Give a skill and a model together, or neither.");
 const modelsRequest = z.strictObject({
+  provider: z.enum(Object.values(provider)).optional().describe("Name a configured provider to inspect its model list."),
   query: z.string().trim().min(2).max(80).optional().describe("A maker, a model family or a few words about the model, such as claude or gemini flash."),
   limit: z.number().int().min(1).max(12).optional().describe("How many matches to return. 6 when left out."),
 });
@@ -387,6 +388,49 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     };
   }
 
+  const answersTestRequest = async (choice, signal) => {
+    if (!complete) return false;
+    try {
+      const reply = await complete([{ role: "system", content: "This is a readiness check of one model. Do exactly what the next message says." },
+        { role: "user", content: "Call the tool named ready." }], [readyTool], { ...choice, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
+      const calls = reply?.tool_calls;
+      const tested = calls?.[0];
+      if (!Array.isArray(calls) || calls.length !== 1 || tested?.type !== "function" ||
+          tested.function?.name !== "ready" || typeof tested.id !== "string" || !tested.id.trim()) return false;
+      return z.strictObject({}).safeParse(JSON.parse(tested.function.arguments)).success;
+    } catch {
+      return false;
+    }
+  };
+
+  async function commandModel(state, command, signal) {
+    const current = settingsOf(state).models?.usual ?? modelReference({ provider: defaultProvider, model: usualModel });
+    if (command === undefined) return `Usual model: ${current}.`;
+    if (command === "default") {
+      const { models, ...rest } = autonomyOf(state).settings ?? {};
+      autonomyOf(state).settings = models?.skills ? { ...rest, models: { skills: models.skills } } : rest;
+      return `Usual model restored to ${modelReference({ provider: defaultProvider, model: usualModel })}.`;
+    }
+    if (!modelName.safeParse(command).success || !/^(?:openrouter|venice|xfield):/u.test(command)) {
+      return "Use Model: provider:model-name, or Model: default to restore the startup model.";
+    }
+    const choice = parseModelReference(command, defaultProvider);
+    const { label } = providerDescriptors[choice.provider];
+    if (!modelCatalogs[choice.provider]) return `${label} is not configured on this assistant.`;
+    let entry;
+    try { entry = await lookupModel(choice.model, choice.provider); }
+    catch { return `${label}’s model list could not be read. The usual model stayed the same.`; }
+    signal?.throwIfAborted();
+    if (!entry || !validModelId(choice.provider, choice.model)) return `${label} did not list that model. The usual model stayed the same.`;
+    if (!callsTools(entry, choice.provider)) return "That model does not support tools. The usual model stayed the same.";
+    if (!await answersTestRequest(choice, signal)) return `${label} did not complete the tool-call check. The usual model stayed the same.`;
+    signal?.throwIfAborted();
+    const settings = autonomyOf(state).settings ?? {};
+    const chosen = modelReference(choice);
+    autonomyOf(state).settings = { ...settings, models: { ...settings.models, usual: chosen } };
+    return `Usual model switched to ${chosen}. Skills with a specific model can still use their own.`;
+  }
+
   function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal }) {
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
@@ -413,20 +457,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     const currentSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
     const qualifiedModel = model => modelReference(parseModelReference(model, defaultProvider));
     const modelChoices = known => ({
-      usualModel: qualifiedModel(usualModel),
+      usualModel: settingsOf(state).models?.usual ?? qualifiedModel(usualModel),
       skills: skillModels(settingsOf(state), known).map(choice => ({ ...choice, model: qualifiedModel(choice.model) })),
     });
-    const answersTestRequest = async choice => {
-      if (!complete) return false;
-      try {
-        const reply = await complete([{ role: "system", content: "This is a readiness check of one model. Do exactly what the next message says." },
-          { role: "user", content: "Call the tool named ready." }], [readyTool], { ...choice, signal: AbortSignal.timeout(60_000) });
-        const calls = reply?.tool_calls;
-        return Array.isArray(calls) && calls.length === 1 && calls[0]?.type === "function" && calls[0].function?.name === "ready";
-      } catch {
-        return false;
-      }
-    };
+
 
     const perRun = actor === "owner" ? selfLimits.crmPerConversation : selfLimits.crmPerRun;
     const operations = new Map();
@@ -649,24 +683,26 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         description: "Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. Text admissions count against the budget. Accepted receipts mean Messages confirmed acceptance. Held texts and batched work are listed separately.",
         run: ({ section }) => status(state, section) },
       { name: "models", schema: modelsRequest,
-        description: "Look up the AI models this assistant can use. Search by maker or model family for exact model names, prices, context and image support. With no query it shows the active provider, its suggested models first, the usual model and each skill's choice.",
-        run: async ({ query, limit = 6 }) => {
-          const descriptor = providerDescriptors[defaultProvider];
+        description: "Look up the AI models this assistant can use. Search by maker or model family for exact model names, prices, context and image support. Use provider to inspect another configured provider. With no query it shows suggested models, the usual model and each skill's choice.",
+        run: async ({ query, limit = 6, provider: requestedProvider }) => {
+          const listedProvider = requestedProvider ?? usualModelChoice(settingsOf(state), defaultProvider)?.provider ?? defaultProvider;
+          const descriptor = providerDescriptors[listedProvider];
+          if (!modelCatalogs[listedProvider]) return { error: `${descriptor.label} is not configured on this assistant.` };
           const known = query ? [] : await currentSkills();
           let listed;
           try {
-            listed = await modelCatalogs[defaultProvider]();
+            listed = await modelCatalogs[listedProvider]();
           } catch {
             if (query) return { error: "The model list could not be read just now." };
           }
-          if (query) return { provider: defaultProvider, models: matchModels(listed, query, limit, defaultProvider) };
+          if (query) return { provider: listedProvider, models: matchModels(listed, query, limit, listedProvider) };
           const onNow = chooseModel(settingsOf(state), { activeSkills: inUse(), catalog: known, defaultProvider }) ??
             { provider: defaultProvider, model: usualModel };
           const shortList = new Map(descriptor.shortList.map((id, index) => [id, index]));
-          const rank = id => shortList.get(id) ?? (defaultProvider === provider.xfield && /qwen.*(?:abliterat|uncensor)/i.test(id) ? -1 : Number.MAX_SAFE_INTEGER);
-          const models = (listed ?? []).filter(entry => validModelId(defaultProvider, entry.id) && callsTools(entry, defaultProvider))
+          const rank = id => shortList.get(id) ?? (listedProvider === provider.xfield && /qwen.*(?:abliterat|uncensor)/i.test(id) ? -1 : Number.MAX_SAFE_INTEGER);
+          const models = (listed ?? []).filter(entry => validModelId(listedProvider, entry.id) && callsTools(entry, listedProvider))
             .sort((first, second) => rank(first.id) - rank(second.id)).slice(0, limit).map(describeModel);
-          return { provider: defaultProvider, onNow: modelReference(onNow), ...modelChoices(known), models,
+          return { provider: listedProvider, onNow: modelReference(onNow), ...modelChoices(known), models,
             ...(!listed ? { note: "The model list could not be read just now." } : {}) };
         } },
       ...(actor !== "owner" ? [] : [{ name: "autonomy_settings", schema: settingsChange,
@@ -723,7 +759,8 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
             const next = { ...(before?.skills ?? {}) };
             if (model === null) delete next[skill];
             else next[skill] = details.model;
-            a.settings = Object.keys(next).length ? { ...rest, models: { skills: next } } : rest;
+            const models = { ...(before?.usual ? { usual: before.usual } : {}), ...(Object.keys(next).length ? { skills: next } : {}) };
+            a.settings = Object.keys(models).length ? { ...rest, models } : rest;
           });
           return { saved: true, skill, ...details, ...modelChoices(known) };
         } },
@@ -1000,5 +1037,5 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
+  return { start: rebuild, rebuild, session, attach, status, commandModel, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
 }

@@ -100,6 +100,11 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
+function ownerModelCommand(text) {
+  const value = text.trim();
+  return /^model status[.!?]?$/iu.test(value) ? [value] : /^model:\s*(\S+)\s*$/iu.exec(value);
+}
+
 export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
   let tail = Promise.resolve();
   const work = new Set();
@@ -316,6 +321,14 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     deadline.signal.throwIfAborted();
     if (ownerRowSettled(workerState, rowid)) {
       pendingOwnerRows.delete(rowid);
+      return;
+    }
+    const modelControl = autonomy?.commandModel && ownerModelCommand(text);
+    if (modelControl) {
+      const result = await autonomy.commandModel(workerState, modelControl[1], deadline.signal);
+      const saved = await commitOwnerState(workerState, revision, [rowid]);
+      loop?.observe(saved.state);
+      await deliver(result);
       return;
     }
     const approval = ownerApprovalCommand(text);
@@ -666,7 +679,7 @@ ${link}`);
       return;
     }
     const item = { rowid, text };
-    const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
+    const activeTurn = allowSteering && !ownerApprovalCommand(text) && !ownerModelCommand(text) ? running : undefined;
     let decision;
     if (activeTurn) {
       // A newer row can still stop or amend a staged goal while its judge is running.
