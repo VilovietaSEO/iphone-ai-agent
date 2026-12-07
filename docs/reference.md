@@ -667,14 +667,14 @@ Remove the leading "# " to use one.
 
 | Setting | What it does | In the example file |
 | --- | --- | --- |
-| `MCP_SCRAPER_API_KEY` | MCP Scraper key. Recommended, not required. It adds mail, calendar, Slack, CRM, web research and memory search, and its vault keeps a background copy of the assistant's notes. Get one at https://mcpscraper.dev | Empty |
-| `EA_STATE_VAULT` | The exact name of a private, unshared Memory vault in your MCP Scraper account. Optional. With it the assistant keeps a background copy of its notes there, which restores them if the local database is ever empty. Create the vault in MCP Scraper first. | Empty |
+| `MCP_SCRAPER_API_KEY` | MCP Scraper key. Recommended, not required. It adds mail, calendar, Slack, CRM, web research and memory search. Get one at https://mcpscraper.dev | Empty |
+| `EA_STATE_VAULT` | The exact name of a private, unshared Memory vault in your MCP Scraper account. Set this only if you explicitly use an assistant-state vault. | Empty |
 | `EA_MEMORY` | Where the assistant keeps its notes: auto keeps them in the local database and copies them to the vault when MCP Scraper and a vault are set, local never copies them, scraper keeps them only in the vault. The default is auto. | `auto` |
 | `EA_STDIO_SERVERS` | 0 stops the assistant from connecting MCP servers that run as a program on this Mac. Connecting one still needs your approval each time. | `0` |
 | `EA_OWNER_ABOUT` | One or two sentences about you, used once when the assistant is first set up. | Empty |
 | `IMSG_BIN` | Where the imsg program lives, when it is not at /opt/homebrew/bin/imsg. | `/opt/homebrew/bin/imsg` |
 | `EA_DATA_DIR` | Folder for the assistant's notes database, the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
-| `EA_STATE_PATH` | The note inside the vault that holds the assistant's state. | `executive-text/worker-state-v1` |
+| `EA_STATE_PATH` | The path of the note that holds the assistant's state. | `executive-text/worker-state-v1` |
 | `IMESSAGE_OPENROUTER_KEY` | A separate OpenRouter key for the assistant, used in place of OPENROUTER_API_KEY. | Empty |
 | `EA_MODEL` | The usual tool-capable model. Use a bare name with EA_PROVIDER or provider:model to choose a provider. | Empty |
 | `EA_COMPACT_AT_TOKENS` | Maximum prompt size before background compaction. A smaller model window lowers this limit. | `170000` |

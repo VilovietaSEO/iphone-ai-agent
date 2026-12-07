@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-07
+
+### Changed
+
+- New installations save assistant state in SQLite on the Mac, including when MCP Scraper is connected. Existing installations keep their configured storage. Copy and verify existing vault notes before switching to local-only storage.
+
+### Fixed
+
+- Replies can save and send while scheduled CRM updates and other background checks wait on their sources.
+- A scheduled run checks that its task is still current before making changes or sending a result.
+
 ## [0.25.0] - 2026-12-07
 
 ### Changed

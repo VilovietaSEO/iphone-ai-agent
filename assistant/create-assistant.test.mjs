@@ -302,6 +302,76 @@ test("stays quiet on unchanged watch results and rejects evidence IDs it did not
   assert.equal((await store.load()).state.tasks[0].lastResult, "quiet");
 });
 
+test("an owner reply is saved while a scheduled CRM request is still waiting", async () => {
+  const state = initialState();
+  scheduleTools(state, () => instant)[1].run({ ...reminder, title: "CRM update", category: "briefing", frequency: "daily" });
+  const store = ownerReplayStore(state);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const sent = [];
+  const worker = createWorker({
+    store, now: () => Date.parse(reminder.firstAt), parallelRequests: true,
+    send: async text => { sent.push(text); },
+    assistant: {
+      reply: async () => "Local reply.",
+      run: async draft => {
+        started.resolve();
+        await release.promise;
+        draft.activity = [{ at: instant, summary: "Updated the fixture CRM." }];
+        return { disposition: "quiet" };
+      },
+    },
+  });
+  const scheduled = worker.tick();
+  try {
+    await started.promise;
+    const owner = worker.receive(6, "Please reply briefly.");
+    await setImmediate();
+    assert.deepEqual(sent, ["Local reply."]);
+    await owner;
+    assert.equal((await store.load()).state.cursor, 6);
+  } finally {
+    release.resolve();
+    await scheduled;
+  }
+  const { state: settled } = await store.load();
+  assert.equal(settled.cursor, 6);
+  assert.equal(settled.tasks[0].lastResult, "quiet");
+  assert.equal(settled.activity?.[0]?.summary, "Updated the fixture CRM.");
+});
+
+test("a scheduled run detects cancellation before another external action and discards its stale result", async () => {
+  const state = initialState();
+  scheduleTools(state, () => instant)[1].run({ ...reminder, title: "CRM update", category: "briefing", frequency: "daily" });
+  const store = ownerReplayStore(state);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const sent = [];
+  const worker = createWorker({
+    store, now: () => Date.parse(reminder.firstAt),
+    send: async text => { sent.push(text); },
+    assistant: { run: async (_state, task) => {
+      assert.equal(await task.checkCurrent(), true);
+      started.resolve();
+      await release.promise;
+      assert.equal(await task.checkCurrent(), false);
+      return { disposition: "notice", message: "Stale CRM update." };
+    } },
+  });
+  const scheduled = worker.tick();
+  try {
+    await started.promise;
+    const { state, revision } = await store.load();
+    state.tasks = [];
+    await store.save(state, revision);
+  } finally {
+    release.resolve();
+    await scheduled;
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual((await store.load()).state.tasks, []);
+});
+
 test("prevents schedule mutations after connected evidence enters a turn", async () => {
   const state = initialState();
   let phase = 0;

@@ -21,15 +21,11 @@ MCP Scraper is recommended, not required. It adds:
 
 - mail, calendar, Slack, Zoom and CRM, for whichever accounts you connect;
 - web research and search results;
-- semantic search across the notes you save, and saved transcripts and research;
-- a background copy of the assistant's notes, which restores them if the Mac's copy is ever lost.
+- semantic search across notes, transcripts and research you save in MCP Scraper.
 
-If you want it, do these two things in MCP Scraper first. The installer cannot do them for you.
+Connect the accounts you want to use in MCP Scraper. The assistant only sees what you connect, and you can connect more later. New installs keep assistant state in SQLite on the Mac, even when you connect MCP Scraper for CRM and other tools.
 
-1. **Create a private Memory vault** for the assistant, for example `Assistant`. Do not share it with anyone. Write its exact name down.
-2. **Connect your accounts**: Gmail, Google Calendar, Slack, Zoom, whichever you use. The assistant only sees what you connect, and you can connect more later.
-
-Without MCP Scraper, press return at the installer's MCP Scraper question. The assistant keeps its notes in a local database in its data folder, and `EA_MEMORY` (`auto`, `local` or `scraper`) says where they live: see [Memory](reference.md#memory).
+If an existing install was configured to store its notes in a vault, copy and verify those notes in the local database before switching to `EA_MEMORY=local`. Settings for intentional vault use are documented under [Memory](reference.md#memory).
 
 ## Install
 

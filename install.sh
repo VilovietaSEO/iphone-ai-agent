@@ -81,17 +81,13 @@ else
   agents_answer=$(ask "Let the assistant run Codex or Claude Code for you, on this Mac or one you connect (y/N):")
   agents_on=""
   if [ "$agents_answer" = "y" ] || [ "$agents_answer" = "Y" ]; then agents_on=1; fi
-  state_vault=""
-  if [ -n "$scraper_key" ]; then
-    state_vault=$(ask "The name of the private MCP Scraper vault for the assistant's notes:")
-  fi
   zone=$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##' || true)
   [ -n "$zone" ] || zone="America/Denver"
   cp "$here/.env.example" "$env_file"
   chmod 600 "$env_file"
   EA_OWNER_NUMBER="$owner_number" EA_OWNER_NAME="$owner_name" EA_OWNER_ABOUT="$owner_about" EA_PROVIDER="$model_provider" \
   OPENROUTER_API_KEY="$openrouter_key" VENICE_API_KEY="$venice_key" XFIELD_API_KEY="$xfield_key" \
-  MCP_SCRAPER_API_KEY="$scraper_key" FAL_KEY="$fal_key" EA_AGENTS="$agents_on" EA_STATE_VAULT="$state_vault" EA_TIME_ZONE="$zone" IMSG_BIN="$imsg_bin" \
+  MCP_SCRAPER_API_KEY="$scraper_key" FAL_KEY="$fal_key" EA_AGENTS="$agents_on" EA_MEMORY=local EA_TIME_ZONE="$zone" IMSG_BIN="$imsg_bin" \
     node "$here/tools/write-settings.mjs" "$env_file"
   say "Saved to $env_file, readable only by you. Edit that file to change a setting later."
 fi
@@ -102,7 +98,7 @@ step "Checking the model key"
 run check-model || fail "The selected model or key did not pass the check. Check the provider settings in $env_file and run this again."
 
 step "Setting up the assistant's saved state"
-run provision || fail "The saved state could not be created. Run this again, or check the key and vault name if you gave them."
+run provision || fail "The saved state could not be created. Check your memory settings and data folder."
 run check || fail "The saved state could not be read back. Run this again in a minute."
 
 step "Permission to read and send texts"

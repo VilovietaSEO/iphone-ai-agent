@@ -1227,6 +1227,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
               result = looked.value;
             } else {
               upstreamOnly = validation === "unsupported";
+              if (effect(name) && runRequest?.checkCurrent && !(await runRequest.checkCurrent())) {
+                throw new Error("The scheduled work changed before this action.");
+              }
               if (acting.get(name)?.draft) onExternalEffect?.();
               result = await tool.run(parsed);
               if (effect(name) && !result.error) made.add(`${name}\n${given[position]}`);

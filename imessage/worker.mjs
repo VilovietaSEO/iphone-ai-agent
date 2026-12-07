@@ -6,6 +6,7 @@ import { startTurnCheckIns } from "./turn-check-ins.mjs";
 import { goalStatus } from "../autonomy/goals/goal.mjs";
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { approvalStatus, ownerApprovalCommand, ownerApprovalMode } from "../permission/owner-approval.mjs";
 import { maxSettledOwnerRows, nextOccurrence, stateSchema } from "../autonomy/schedules.mjs";
@@ -114,6 +115,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let tail = Promise.resolve();
   let serialVersion = 0;
   let serialRunning = false;
+  let scheduledRun;
   const ownerTurns = new Map();
   const work = new Set();
   const deadline = new AbortController();
@@ -850,28 +852,57 @@ ${link}`);
     return track(admit(rowid, text, origin, allowSteering));
   }
 
-  async function scheduledTick() {
+  const activeSchedules = state => state.tasks
+    .filter(task => task.enabled && !(task.origin === "self" && state.autonomy?.paused))
+    .sort((a, b) => a.nextAt - b.nextAt);
+
+  function scheduledTick() {
+    if (!scheduledRun) scheduledRun = track(runDueSchedule().finally(() => { scheduledRun = undefined; }));
+    return scheduledRun;
+  }
+
+  async function runDueSchedule() {
     const notices = notifyFinishedAgents();
-    const next = await serial(async () => {
-      const { state, revision } = await store.load();
+    const selected = await serial(async () => {
+      const { state } = await store.load();
       deadline.signal.throwIfAborted();
       loop?.observe(state);
-      if (pendingOwnerRows.size) return now() + 1_000;
+      if (pendingOwnerRows.size) return { next: now() + 1_000 };
       if (checkpointPlan(state, now())) void compactHistory();
       void compactTranscript();
-      const activeScheduledTasks = state.tasks.filter(task => task.enabled && !(task.origin === "self" && state.autonomy?.paused))
-        .sort((a, b) => a.nextAt - b.nextAt);
-      const scheduledTask = activeScheduledTasks[0];
-      if (!scheduledTask || scheduledTask.nextAt > now()) return scheduledTask?.nextAt ?? null;
-      const expectedAt = scheduledTask.nextAt;
-      const firedAt = now();
-      let result;
-      try {
-        result = await assistant.run(state, { ...scheduledTask, signal: deadline.signal });
-      } catch {
-        result = { disposition: "unavailable" };
-      }
+      const task = activeSchedules(state)[0];
+      if (!task || task.nextAt > now()) return { next: task?.nextAt ?? null };
+      return { original: state, task };
+    });
+    if (!selected.task) {
+      await notices;
+      return selected.next;
+    }
+    const { original, task } = selected;
+    const expectedAt = task.nextAt;
+    const firedAt = now();
+    const isCurrent = state => isDeepStrictEqual(task, activeSchedules(state).find(item => item.id === task.id));
+    const checkCurrent = async () => {
       deadline.signal.throwIfAborted();
+      const { state } = await store.load();
+      return !closing && isCurrent(state);
+    };
+    const runState = structuredClone(original);
+    let result;
+    try {
+      result = await assistant.run(runState, { ...task, checkCurrent, signal: deadline.signal });
+    } catch {
+      result = { disposition: "unavailable" };
+    }
+    const next = await serial(async () => {
+      const { state: current, revision } = await store.load();
+      deadline.signal.throwIfAborted();
+      if (!isCurrent(current)) {
+        return activeSchedules(current)[0]?.nextAt ?? null;
+      }
+      const { state } = mergeOwnerTurn(original, runState, current);
+      const scheduledTask = state.tasks.find(item => item.id === task.id);
+      if (!scheduledTask) return activeSchedules(current)[0]?.nextAt ?? null;
       const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: state.zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
       const missedAt = scheduledTask.retryingSince ?? expectedAt;
       const tries = (scheduledTask.attempts ?? 0) + 1;
