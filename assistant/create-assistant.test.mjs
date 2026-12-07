@@ -2663,3 +2663,75 @@ test("a model's literal null check-in stays silent in Messages", async () => {
   await worker.arrive(6, "Anything change?", { chatId: 1 });
   assert.deepEqual(messages, ["Here’s what I found."]);
 });
+
+test("acknowledgment and presence can start while background work owns the serial queue", { timeout: 2000 }, async () => {
+  const timerEntered = Promise.withResolvers();
+  const finishTimer = Promise.withResolvers();
+  const earlyText = Promise.withResolvers();
+  const typing = Promise.withResolvers();
+  const sent = [];
+  const store = ownerReplayStore();
+  const { load } = store;
+  let first = true;
+  store.load = async () => {
+    if (first) {
+      first = false;
+      timerEntered.resolve();
+      await finishTimer.promise;
+    }
+    return load();
+  };
+  const worker = createWorker({
+    store, initialOwnerSettlement: initialState(),
+    assistant: { reply: async () => "I found the inbox update." },
+    presence: { async noticeOwnerText() { typing.resolve(); return true; }, async stopTyping() {} },
+    writeCheckIn: async () => "I’ll take a look.",
+    send: async text => { sent.push(text); earlyText.resolve(); },
+  });
+  const tick = worker.tick();
+  await timerEntered.promise;
+  const reply = worker.arrive(6, "Can you see if the inbox has an update?", { chatId: 1 });
+  await Promise.all([typing.promise, earlyText.promise]);
+  assert.deepEqual(sent, ["I’ll take a look."]);
+  finishTimer.resolve();
+  await tick;
+  await reply;
+  assert.deepEqual(sent, ["I’ll take a look.", "I found the inbox update."]);
+});
+
+test("independent Messages requests run in separate foreground sessions and can finish out of order", { timeout: 2000 }, async () => {
+  const primaryStarted = Promise.withResolvers();
+  const finishPrimary = Promise.withResolvers();
+  const sent = [];
+  const store = ownerReplayStore();
+  const worker = createWorker({
+    store, initialOwnerSettlement: initialState(), parallelRequests: true,
+    judge: async kind => kind === "midturn" ? "separate" : null,
+    assistant: { async reply(state, requested, hooks) {
+      if (requested === "Check the mail for the launch.") {
+        primaryStarted.resolve();
+        await finishPrimary.promise;
+        state.proactivePreference = "Keep the mail summary short.";
+        return "The mail check is done.";
+      }
+      assert.deepEqual(hooks.activeRequests(), [{ request: "Check the mail for the launch.", checked: [] }]);
+      state.activity = [{ at: instant, summary: "Checked the calendar" }];
+      return "The calendar is clear.";
+    } },
+    send: async text => { sent.push(text); },
+  });
+  const earlier = worker.arrive(6, "Check the mail for the launch.", { chatId: 1 });
+  await primaryStarted.promise;
+  await worker.arrive(7, "Separately, is my calendar clear?", { chatId: 1 });
+  assert.deepEqual(sent, ["The calendar is clear."]);
+  assert.deepEqual((await store.load()).state.settledOwnerRows, [7]);
+  finishPrimary.resolve();
+  await earlier;
+  assert.deepEqual(sent, ["The calendar is clear.", "The mail check is done."]);
+  const state = (await store.load()).state;
+  assert.equal(state.cursor, 7);
+  assert.equal(state.proactivePreference, "Keep the mail summary short.");
+  assert.deepEqual(state.activity, [{ at: instant, summary: "Checked the calendar" }]);
+  assert.deepEqual(state.history.map(({ sourceRow, assistant }) => [sourceRow, assistant]),
+    [[7, "The calendar is clear."], [6, "The mail check is done."]]);
+});

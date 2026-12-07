@@ -22,7 +22,7 @@ export function startTurnCheckIns({ asked, write, send, track, current, progress
   async function followUp() {
     if (!canSend() || !checkedSources(started).length) return;
     const text = await draft("progress");
-    if (canSend() && valid(text)) progress = track(send(text));
+    if (canSend() && valid(text)) progress = track(send(text, "progress"));
   }
 
   function scheduleProgress() {
@@ -39,7 +39,7 @@ export function startTurnCheckIns({ asked, write, send, track, current, progress
 
   function acknowledge(text) {
     if (first || openingSuppressed || !canSend() || !valid(text)) return false;
-    first = track(Promise.resolve().then(() => canSend() ? send(text) : undefined).then(outcome => {
+    first = track(Promise.resolve().then(() => canSend() ? send(text, "opening") : undefined).then(outcome => {
       if (outcome === "accepted") acceptedOpening();
     }));
     return true;

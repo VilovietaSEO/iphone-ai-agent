@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { summarizeCheckpoint } from "./history/compaction.mjs";
 import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
@@ -390,14 +390,16 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       return;
     }
     if (abort.signal.aborted) return;
+    const canUseConsole = async () => (await stat("/dev/console").catch(() => null))?.uid === process.getuid();
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
-      react: config.tapbacksEnabled ? messages.react : undefined,
-      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
+      react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
+      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       writeCheckIn: assistant.checkIn,
+      parallelRequests: true,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
       countGmail: mcp.connected ? async () => {
@@ -432,6 +434,9 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       baseline: worker.baseline,
       route: watchEvent => ownerRoute(watchEvent, { owner, directAfter, voice, media, signal: abort.signal }),
       verifyChat: messages.verifyChat,
+      observeAdmission: ({ total, verification }) => {
+        if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
+      },
       admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
       wakeTimers() {
         timer.wake();

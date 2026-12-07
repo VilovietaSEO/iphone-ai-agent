@@ -59,6 +59,7 @@ export const stateSchema = z.strictObject({
   autonomy: autonomySchema.optional(),
   history: z.array(z.strictObject({
     at: epoch.optional(),
+    sourceRow: z.int().positive().optional(),
     user: z.string().max(2000),
     assistant: z.string().max(1600),
   })).max(12),

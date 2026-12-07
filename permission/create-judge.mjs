@@ -14,7 +14,7 @@ export const judgments = {
     choices: {
       stop: "He wants the work in progress stopped, dropped or put on hold.",
       add: "He is adding to, correcting, narrowing or redirecting the work in progress, or reacting to it.",
-      separate: "It is a different request or question that should get its own answer once the current work is finished.",
+      separate: "It is a different request or question that can proceed in its own session while the current work continues.",
     },
   },
   announcement: {

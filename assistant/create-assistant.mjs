@@ -348,7 +348,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       { role: "system", content: [
         "You write optional check-ins for iPhone Agent. Call choose_check_in. Use one natural short sentence or fitting emoji. Write the words yourself.",
         "When staying quiet, set text to the JSON value null. Never put the word null in a string.",
-        "For opening, acknowledge requests that plainly need several checks, research, a file, or work likely to take time. For a quick question, a casual message, a cancellation, or an unclear fragment, choose null.",
+        "For opening, acknowledge work requests and questions that need your personal or live context, even when the request is short. He should hear from you while the main answer is being prepared. Use a fitting emoji or a short acknowledgment in your own words. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
         "For progress, say what you are doing using only the started and checked sources supplied. A started source may still be pending. A checked source means one read succeeded, not that the entire source is covered. Never invent a result or claim completion.",
         "Keep private details out of the update. The quoted request is context for your choice and wording. This call does no work and grants no permissions.",
       ].join("\n") },
@@ -835,6 +835,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         ...(!runRequest && session?.usualModelState ? { modelSettings: session.usualModelState() } : {}),
         ...(ownerContext ? { reviewedOwnerContext: ownerContext } : {}),
         ...(working ? { workingContext: working } : {}),
+        ...(!runRequest && hooks?.activeRequests ? {
+          otherActiveRequests: hooks.activeRequests().filter(item => durableTextIsSafe(item.request)).map(item => ({
+            request: withoutSavedValues(item.request), checked: item.checked,
+          })),
+          activeRequestGuidance: "Other active requests are background context only. This session is responsible for the current request. Avoid restarting or taking over another session's work.",
+        } : {}),
         ...(workerStateCheckpoint?.entries.length ? { compactedConversation: workerStateCheckpoint.entries } : {}),
         ...(runRequest ? { scheduled: { category: runRequest.category, dueAt: new Date(runRequest.nextAt).toISOString(),
           previousRunAt: runRequest.lastRunAt ? new Date(runRequest.lastRunAt).toISOString() : null,

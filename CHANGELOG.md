@@ -5,6 +5,7 @@
 ### Changed
 
 - For requests that take several checks, the assistant can acknowledge the request while it loads context and send one progress text based on the checks it has started or completed.
+- Independent questions can start in their own model session and reply while earlier work is still running. Additions and stop requests still apply to the work they refer to.
 - Reports can include a separate Messages text with a recommendation and a decision you can reply to without opening the attachment.
 
 ### Fixed
