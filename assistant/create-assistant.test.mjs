@@ -2585,3 +2585,81 @@ test("a model-written acknowledgment can arrive while its source check runs, wit
   await turn;
   assert.deepEqual(sent, [text, "Your meeting is at 10."]);
 });
+
+test("a long owner request can get an acknowledgment before the state read and one sourced progress text", { timeout: 2000 }, async () => {
+  const stateGate = Promise.withResolvers();
+  const noticed = Promise.withResolvers();
+  const progress = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const first = "I’ll compare the inboxes with the CRM.";
+  const update = "I’ve found the email threads and I’m checking the CRM.";
+  const messages = [];
+  const store = ownerReplayStore();
+  const { load } = store;
+  let reads = 0;
+  store.load = async () => {
+    if (++reads === 1) await stateGate.promise;
+    return load();
+  };
+  const worker = createWorker({ store, initialOwnerSettlement: initialState(), progressAfterMs: 3,
+    writeCheckIn: async ({ phase, started, checked }) => {
+      if (phase === "opening") return first;
+      assert.deepEqual(started, ["your mail", "the CRM"]);
+      assert.deepEqual(checked, ["your mail"]);
+      return update;
+    },
+    assistant: { async reply(_state, _text, hooks) {
+      assert.equal(hooks.acknowledge("I’ll check it again."), false);
+      hooks.onProgress(["gmail_search_messages", "crm_find_person"]);
+      hooks.onChecked(["gmail_search_messages"]);
+      await finished.promise;
+      return "Here are the verified results.";
+    } },
+    send: async text => {
+      messages.push(text);
+      if (text === first) noticed.resolve();
+      if (text === update) progress.resolve();
+    },
+  });
+  const turn = worker.arrive(6, "Please check four inboxes and the CRM and make me a report.", { chatId: 1 });
+  await noticed.promise;
+  assert.equal(reads, 1);
+  assert.deepEqual(messages, [first]);
+  stateGate.resolve();
+  await progress.promise;
+  finished.resolve();
+  await turn;
+  assert.deepEqual(messages, [first, update, "Here are the verified results."]);
+});
+
+test("a PDF recommendation is delivered as its own text and kept in conversation history", async () => {
+  const followUp = "I’d draft the two replies with deadlines first. Want me to prepare both?";
+  const document = { title: "Inbox review", caption: "Two threads need replies.", format: "pdf",
+    markdown: "# Inbox review\n\nDetails belong here.", followUp };
+  const assistant = createAssistant({ statePath: "fixture/state", mcp: createNullMcpClient(),
+    complete: async () => call("format_markdown_document", document) });
+  const store = ownerReplayStore();
+  const sent = [];
+  const worker = createWorker({ store, assistant, send: async (text, file) => {
+    sent.push({ text, format: file?.format });
+  } });
+  await worker.arrive(6, "Review the inboxes and give me a PDF.", { chatId: 1 });
+  assert.deepEqual(sent, [{ text: document.caption, format: "pdf" }, { text: followUp, format: undefined }]);
+  assert.ok((await store.load()).state.history.at(-1).assistant.includes(followUp));
+});
+
+test("a model's literal null check-in stays silent in Messages", async () => {
+  const messages = [];
+  const opening = Promise.withResolvers();
+  const worker = createWorker({ store: ownerReplayStore(), initialOwnerSettlement: initialState(),
+    writeCheckIn: async () => { opening.resolve(); return "null"; },
+    assistant: { async reply() {
+      await opening.promise;
+      await setImmediate();
+      return "Here’s what I found.";
+    } },
+    send: async text => { messages.push(text); },
+  });
+  await worker.arrive(6, "Anything change?", { chatId: 1 });
+  assert.deepEqual(messages, ["Here’s what I found."]);
+});

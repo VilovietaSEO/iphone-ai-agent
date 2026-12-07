@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- For requests that take several checks, the assistant can acknowledge the request while it loads context and send one progress text based on the checks it has started or completed.
+- Reports can include a separate Messages text with a recommendation and a decision you can reply to without opening the attachment.
+
+### Fixed
+
+- A model’s empty check-in choice stays quiet instead of appearing as “null”.
+
 ## [0.24.0] - 2026-12-07
 
 ### Changed

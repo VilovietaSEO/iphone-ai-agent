@@ -1,3 +1,6 @@
+import { checkedSources } from "../autonomy/checked-sources.mjs";
+import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
+import { startTurnCheckIns } from "./turn-check-ins.mjs";
 import { goalStatus } from "../autonomy/goals/goal.mjs";
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
@@ -50,22 +53,28 @@ export function bubbles(body) {
   return texts;
 }
 
+function closingQuestion(markdown) {
+  const last = markdown.trim().split(/\n\s*\n/u).at(-1)?.trim();
+  return last && last.length <= 500 && last.endsWith("?") && !last.startsWith("#") && durableTextIsSafe(last) ? last : undefined;
+}
+
 export function formatDelivery(body) {
   if (typeof body !== "string") {
-    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body }];
+    const followUp = body.followUp?.trim() ?? (body.format === "markdown" && body.markdown?.length > 24_000 ? closingQuestion(body.markdown) : undefined);
+    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body },
+      ...(followUp && durableTextIsSafe(followUp) ? [{ text: followUp }] : [])];
   }
   const texts = bubbles(body);
   if (texts.length <= 3) return texts.map(text => ({ text }));
+  const question = closingQuestion(body);
+  const followUp = question && !texts[0].includes(question) ? [{ text: question }] : [];
   return [{ text: `${texts[0]}\n\nThe full version is attached.`, attachment: {
     title: "iPhone AI Agent", markdown: body, format: "pdf",
-  } }];
+  } }, ...followUp];
 }
 
-const sources = [[/^gmail_|^outlook_.*message/, "your mail"], [/calendar|_events?$/, "your calendar"], [/^crm_/, "the CRM"],
-  [/^slack_/, "Slack"], [/^memory_|^standing_|^self_|^todo_|^scheduled_task_/, "my notes"], [/search_serp|youtube|extract_url/, "the web"]];
-
 export function progressLine(names) {
-  const seen = [...new Set(names.flatMap(name => sources.find(([pattern]) => pattern.test(name))?.[1] ?? []))].slice(0, 2);
+  const seen = checkedSources(names).slice(0, 2);
   return seen.length ? `Checking ${seen.join(" and ")}.` : null;
 }
 
@@ -99,7 +108,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, writeCheckIn, progressAfterMs = 25_000 }) {
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
@@ -337,7 +346,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function receive(rowid, text, origin, timing) {
+  async function receive(rowid, text, origin, timing, checkIns) {
     const { state: workerState, revision } = await store.load();
     timing.stateLoaded = performance.now();
     deadline.signal.throwIfAborted();
@@ -433,7 +442,6 @@ ${link}`);
     deadline.signal.throwIfAborted();
     let proposedWorkerState = structuredClone(workerState);
     let answer;
-    let acknowledgement;
     let answered = false;
     const steps = [];
     let gesture;
@@ -446,7 +454,8 @@ ${link}`);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
         await noticed;
-        if (answered || acknowledgement || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        if (answered || checkIns.acknowledged || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        checkIns.suppressOpening();
         // imsg reacts to the latest or selected message. Text delivery waits once this starts.
         reactionDispatched = true;
         let sent = false;
@@ -460,23 +469,16 @@ ${link}`);
           recordFailure("tapback_unconfirmed");
           log("A tapback did not go through. Tapbacks are off for a day.");
         }
+        if (sent) checkIns.acceptedReaction();
         return sent;
       })()) };
       return gesture.sent;
     } : undefined;
-    const onProgress = names => { steps.push(...names); };
+    const onProgress = names => { steps.push(...names); checkIns.onProgress(names); };
     const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, talk: recentTalk(workerState.history) };
     turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
-    const acknowledge = reply => {
-      const stillCurrent = () => !closing && !turn.controller.signal.aborted && rowid === highestOfferedOwnerRow;
-      if (answered || acknowledgement || !stillCurrent()) return false;
-      acknowledgement = track((async () => {
-        if (reactionDispatched) await gesture.sent;
-        if (stillCurrent()) await deliver(reply);
-      })());
-      return true;
-    };
+    turn.controller.signal.addEventListener("abort", () => checkIns.close(), { once: true });
     const originalGoals = workerState.autonomy?.goals ?? [];
     const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
     let continuation;
@@ -507,7 +509,7 @@ ${link}`);
     };
     timing.modelStarted = performance.now();
     try {
-      answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, acknowledge, onUsage: tokens => transcript?.observe(tokens),
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress, onChecked: checkIns.onChecked, react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
         sourceRow: rowid, canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
@@ -543,6 +545,7 @@ ${link}`);
       }
     } finally {
       timing.modelFinished = performance.now();
+      checkIns.close();
       if (!continuation) running = undefined;
       answered = true;
       if (noticed) {
@@ -593,7 +596,7 @@ ${link}`);
       }
     }
     let observed = committed.state;
-    await acknowledgement;
+    await checkIns.settled();
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
@@ -694,7 +697,8 @@ ${link}`);
     }
     const timing = { admitted: performance.now() };
     const item = { rowid, text };
-    const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
+    const approval = ownerApprovalCommand(text);
+    const activeTurn = allowSteering && !approval ? running : undefined;
     let decision;
     if (activeTurn) {
       // A newer row can still stop or amend a staged goal while its judge is running.
@@ -708,9 +712,14 @@ ${link}`);
       await decision;
       if (!pendingOwnerRows.has(rowid)) return;
       timing.started = performance.now();
+      const checkIns = startTurnCheckIns({ asked: text, write: approval ? undefined : writeCheckIn,
+        send: deliver, track, progressAfterMs,
+        current: () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow });
       try {
-        return await receive(rowid, text, origin, timing);
+        checkIns.begin();
+        return await receive(rowid, text, origin, timing, checkIns);
       } finally {
+        checkIns.close();
         const finished = performance.now();
         if (finished - timing.admitted >= 2_000) {
           const pieces = [["queue", "admitted", "started"], ["state", "started", "stateLoaded"],

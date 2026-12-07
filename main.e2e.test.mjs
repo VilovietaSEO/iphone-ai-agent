@@ -256,6 +256,13 @@ globalThis.fetch = async (url, init) => {
       record("readiness", { model: body.model, url });
       return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [config.readinessCall] } }] });
     }
+    if (body.tools?.length === 1 && body.tools[0]?.function?.name === "choose_check_in") {
+      const status = JSON.parse(body.messages.at(-1).content);
+      if (status.phase !== "opening" || typeof status.request !== "string") return reject("check-in input");
+      return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
+        { id: "fixture-check-in", type: "function", function: { name: "choose_check_in", arguments: '{"text":null}' } },
+      ] } }] });
+    }
     if (config.durableFixture) {
       const tools = body.tools?.map(tool => tool.function?.name) ?? [];
       const call = (name, args, id = name) => Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [

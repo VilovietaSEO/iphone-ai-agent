@@ -397,6 +397,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
+      writeCheckIn: assistant.checkIn,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
       countGmail: mcp.connected ? async () => {
