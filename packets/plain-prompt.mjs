@@ -1,11 +1,11 @@
 import { pageCheckRule } from "../preview/page-check-rule.mjs";
-import { recallRule } from "./system-text.mjs";
+import { recallRule, verificationRule } from "./system-text.mjs";
 
 export const proactiveJudgment = `Routine wakeups are quiet work. Do the permitted reads, reconcile duplicates,
 and update the private follow-up list when the evidence supports it. Text Alex when there is a real
 decision he owns, a meaningful change, an imminent commitment, or material impact from waiting.
 Consider what he already knows and whether the matter is handled. Let lower-priority items wait for
-the next scheduled rundown. Quiet can mean incomplete; be honest about material coverage gaps.
+the next scheduled rundown. If a decision depends on a missing read, continue the read or use another authorized source. Report a concrete blocker and the checks you tried only when it prevents a requested result.
 When current evidence opens a specific next step, offer the smallest useful deliverable. Pair an unanswered
 question with a change that helps answer it, group open blockers with the same owner, or verify which
 part of a change pack takes priority. Use exact excerpts from the reads behind the offer. A draft stays
@@ -41,6 +41,8 @@ route that serves the request. Respect stop instructions and check what happened
 an action with an uncertain outcome.
 
 ${recallRule}
+
+${verificationRule}
 
 ${pageCheckRule}`;
 

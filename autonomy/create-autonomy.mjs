@@ -444,7 +444,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return `Usual model switched to ${chosen}. Skills with a specific model can still use their own.`;
   }
 
-  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
+  function session({ state, text, task, supported, crmEvidence, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -570,6 +570,9 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           payload = { baseRevision: 0, displayName: fields.displayName, relationshipTypes: fields.relationshipTypes, relationshipStatus: "active",
             ...(fields.commercialLifecycle ? { commercialLifecycle: fields.commercialLifecycle } : {}), content: note, contact, ...organization };
         }
+        if (actor !== "owner" && !crmEvidence?.record({ evidence, source, appendNote, contact, organizationName, ...fields }, current)) {
+          return { error: "Check the exact linked message and current CRM record. The supplied evidence did not verify this change. If the authoritative reads are blocked, report which reads you tried." };
+        }
         const lineage = { authority: "memory_agent", observedAt: new Date(at).toISOString(), sourceRef: source };
         return writeCRM({
           target: `crm_${kind}_upsert`, payload: { ...payload, lineage }, entityId, intentKey,
@@ -596,6 +599,9 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     const crm = (name, target, schema, description, build) => ({ name, schema, description, run: args => {
       if (paused() && actor !== "owner") return { error: "Autonomy is paused." };
       if (actor !== "owner" && !supported.has(args.evidence)) return { error: "Cite an evidence ID from a successful read in this run." };
+      if (actor !== "owner" && !crmEvidence?.work(args)) {
+        return { error: "Check the exact linked message and each CRM record for this action. The supplied evidence did not verify the action. If the authoritative reads are blocked, report which reads you tried." };
+      }
       const payload = build(args);
       return writeCRM({
         target, payload, idempotencyKey: "aa-" + digest(target + JSON.stringify(payload)).slice(0, 48),

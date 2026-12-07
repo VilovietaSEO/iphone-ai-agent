@@ -76,6 +76,8 @@ Save the draft in his Gmail, in the thread it answers, and show him the text. Se
 
 **Meeting prep.** For the meeting he names, or the next one that matters: the event and who is in it; each person's CRM record and saved research; the last thread with them; what was promised on either side; and what is still open. Give him who they are, why this meeting is happening, what they want, what he wants, and two or three things worth asking or settling. This is something he reads before walking in, so it is usually a file.
 
+Scheduled CRM writes need the full source behind each change. Open the exact Gmail or Slack thread. For HTML-only Gmail, reopen the exact message in text mode. For a Slack user ID, open that profile on the same connection. Match the identity to each affected CRM record. If the source still cannot establish the change, explain which read blocked it and what you tried.
+
 **CRM update pass.** The CRM should hold every real person Alex works with and what has happened with them. Bringing it up to date means adding the people who are missing, not only checking the ones already there. Do it whenever he asks, and in the scheduled CRM update.
 
 1. **Collect the people in the window.** From mail: every real person who wrote to him or whom he wrote to. From Slack: every person in his direct messages, his group chats, his private channels, and the threads he is in; the export gives user IDs, so name each one with `read_service_connection` and the tool `get-user-info`, which returns the real name and email. From the calendar: everyone in his meetings. Seven days when he asks, the last 24 hours in the scheduled update.
