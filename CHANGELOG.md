@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-07
+
+### Added
+
+- When a fresh source makes a draft or checklist useful now, the assistant can offer it in Messages. Start or hide an offer by replying. The assistant rechecks the sources before preparing anything and keeps the result private.
+
+### Fixed
+
+- If preparation of a coding-run completion text is interrupted, the notice stays pending. Run status shows what Messages confirmed once sending starts, and an uncertain send does not repeat after restart.
+
 ## [0.21.0] - 2026-12-07
 
 ### Added

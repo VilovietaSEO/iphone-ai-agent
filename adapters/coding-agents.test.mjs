@@ -164,8 +164,9 @@ async function household(t, { replies = [], enabled = true, withAutonomy = false
   const time = { now: evening };
   const credentials = createCredentials({ dataDir: data });
   await credentials.ready();
-  const agents = createCodingAgents({ dataDir: data, home, env: { USER: "sam" }, credentials, enabled, now: () => time.now, execute: machines.execute, start: machines.start,
+  const makeAgents = () => createCodingAgents({ dataDir: data, home, env: { USER: "sam" }, credentials, enabled, now: () => time.now, execute: machines.execute, start: machines.start,
     tailscale: { address: async () => assistantAddress } });
+  const agents = makeAgents();
   const judged = [];
   const judge = async (kind, context) => {
     if (kind !== "go_ahead") return { fact: "fact", midturn: "add", announcement: "answer" }[kind] ?? null;
@@ -187,11 +188,15 @@ async function household(t, { replies = [], enabled = true, withAutonomy = false
   const sent = [];
   const attached = [];
   const transcript = createTranscript({ dir: data, now: () => time.now });
-  const worker = createWorker({ store, assistant, now: () => time.now, zone, autonomy, agents, acknowledgeAfterMs: 60_000, transcript, judge,
+  const makeWorker = (currentAgents, overrides) => createWorker({
+    store, assistant, now: () => time.now, zone, autonomy, agents: currentAgents, acknowledgeAfterMs: 60_000, transcript, judge,
     send: async (text, attachment) => {
       sent.push(text);
       if (attachment) attached.push(attachment);
-    } });
+    }, ...overrides,
+  });
+  const worker = makeWorker(agents);
+  const restart = overrides => makeWorker(makeAgents(), overrides);
   const settings = async () => (await store.load()).state.autonomy?.settings ?? {};
   const records = async () => JSON.parse(await readFile(join(data, "agent-runs.json"), "utf8")).runs;
   const apart = {};
@@ -199,7 +204,7 @@ async function household(t, { replies = [], enabled = true, withAutonomy = false
     const tool = agents.tools({ state: apart, run: kind, ask: async () => true }).find(item => item.name === name);
     return tool.run(tool.schema.parse(args));
   };
-  return { base, data, machines, time, credentials, autonomy, judged, store, worker, seen, sent, attached, transcript, replies, settings, records, direct };
+  return { base, data, machines, time, credentials, autonomy, judged, store, worker, seen, sent, attached, transcript, replies, settings, records, direct, assistant, restart };
 }
 
 const loadSkill = id => call("load_skill", { skill: "coding-agents" }, id);
@@ -647,7 +652,7 @@ test("how a run ended is read from the agent's own output: a Codex failure names
   await allow("this-mac", "full");
   const refusal = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'sample-model' model is not supported with this account." } });
   const codex = await use("agent_run_start", { agent: "codex", folder, brief });
-  machines.end("local", codex.run, { code: 1, seconds: 4, errors: "a line of noise\n", output: [{ type: "thread.started", thread_id: session },
+  machines.end("local", codex.run, { code: 0, seconds: 4, last: "An older success message.", errors: "a line of noise\n", output: [{ type: "thread.started", thread_id: session },
     { type: "item.completed", item: { id: "item_0", type: "error", message: "A setting was ignored." } }, { type: "turn.started" }, { type: "error", message: refusal },
     { type: "turn.failed", error: { message: refusal } }].map(event => JSON.stringify(event)).join("\n") + "\n" });
   const claude = await use("agent_run_start", { agent: "claude", folder, brief });
@@ -767,8 +772,13 @@ test("running runs are looked in on at most once a minute with one call for each
   time.now += 2 * minute;
   await agents.check();
   assert.equal(machines.scripts("status").length, 6, "with nothing left running, no computer is called");
-  assert.equal((await agents.finished()).length, 3);
-  assert.deepEqual(await agents.finished(), [], "an ended run is handed over for telling once");
+  const pending = await agents.finished();
+  assert.equal(pending.length, 3);
+  assert.deepEqual(await agents.finished(), pending, "reading the pending notices does not claim them");
+  const first = pending[0].id;
+  assert.deepEqual(await Promise.all([agents.claimNotice(first), agents.claimNotice(first)]), [true, false]);
+  assert.equal((await agents.finished()).length, 2);
+  assert.equal((await use("agent_run_status", { run: first })).notice.outcome, "unknown");
 });
 
 test("a run that finishes produces one text to the owner, written by the assistant from the run's facts and the agent's last message, through the same path as a scheduled result", async t => {
@@ -809,7 +819,8 @@ test("a run that finishes produces one text to the owner, written by the assista
   assert.ok(note.includes(`It was asked to: ${brief}`) && note.includes("It ran with edit access."));
   assert.ok(note.includes("All 212 tests pass. I published with [NPM_TOKEN] and did not push."), "the agent's last message is given, with the saved value scrubbed");
   assert.ok(!JSON.stringify(seen).includes("npm-token-value"));
-  assert.deepEqual((await records()).map(item => [item.state, item.told]), [["finished", true]]);
+  assert.deepEqual((await records()).map(item => [item.state, item.told, item.notice]), [["finished", true,
+    { claimedAt: time.now, settledAt: time.now, outcome: "accepted", totalParts: 1, acceptedParts: 1 }]]);
   assert.match(await readFile(join(data, "transcript.jsonl"), "utf8"), /You sent the next message on your own.*Codex finished in my-app after 23 minutes/s, "and the conversation remembers the text was sent unasked");
 
   time.now += 5 * minute;
@@ -818,6 +829,49 @@ test("a run that finishes produces one text to the owner, written by the assista
   await worker.tick();
   assert.equal(sent.length, 2, "the owner is told once");
   assert.equal(seen.length, 5);
+});
+
+test("an interrupted draft stays pending, while an ambiguous send is not replayed after restart", async t => {
+  const { assistant, direct, machines, time, worker, restart, records, sent } = await household(t);
+  await direct("agent_folder_allow", { computer: "this-mac", folder, access: "edit" }, "conversation");
+  const started = await direct("agent_run_start", { agent: "codex", folder, brief });
+  machines.end("local", started.run, { last: "Checked the fixture and finished." });
+  time.now += 2 * minute;
+
+  const preparing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  assistant.say = async () => {
+    preparing.resolve();
+    return release.promise;
+  };
+  const tick = worker.tick();
+  await preparing.promise;
+  assert.deepEqual((await direct("agent_run_status", { run: started.run })).notice, { outcome: "pending" });
+  const shuttingDown = worker.shutdown();
+  release.resolve("The finished run is ready.");
+  await tick;
+  assert.deepEqual(await shuttingDown, { disposition: "drained" });
+  assert.equal((await records())[0].notice, undefined);
+  assert.deepEqual(sent, []);
+
+  let attempts = 0;
+  assistant.say = async () => "The finished run is ready.";
+  const restarted = restart({ send: async () => {
+    attempts++;
+    const { notice } = (await records())[0];
+    assert.deepEqual(notice, { claimedAt: time.now });
+    throw new Error("Messages did not confirm this send.");
+  } });
+  await restarted.tick();
+  assert.deepEqual((await records())[0].notice, {
+    claimedAt: time.now, settledAt: time.now, outcome: "unknown", totalParts: 1, acceptedParts: 0,
+  });
+  assert.deepEqual(await restarted.shutdown(), { disposition: "drained" });
+  await restart({ send: async () => { attempts++; } }).tick();
+  assert.equal(attempts, 1);
+  assert.deepEqual((await direct("agent_run_status", { run: started.run })).notice, {
+    outcome: "unknown", at: new Date(time.now).toISOString(), totalParts: 1, acceptedParts: 0,
+  });
 });
 
 test("an unreachable computer leaves the run running, and after 24 hours without reaching it the run is marked lost and the owner is told once", async t => {

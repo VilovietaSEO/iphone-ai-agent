@@ -1,3 +1,4 @@
+import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
@@ -276,6 +277,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   const scopedReads = (artifacts, continuationRead) => scoped(artifacts, mcp.reads, 16_000, 10_000, continuationRead);
   const gates = new WeakMap();
   const trustedContinuationReads = new WeakSet();
+  const scopedConnectorReads = new WeakSet();
+  const offerSourceArguments = new WeakMap();
   const scoped = (artifacts, list, limit = 16_000, window = 10_000, continuationRead = false) => list.map(tool => {
     const scopedTool = { ...tool, run: async args => {
       const gate = (gates.get(list) ?? gates.set(list, createLargeResultGate({ limit })).get(list));
@@ -318,10 +321,13 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       if (!encoded || reservedPaths.some(path => encoded.toLowerCase().includes(path))) {
         return { error: "Result withheld or too large. Narrow the request." };
       }
-      return gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded) ?? result;
+      const withheld = gate.check(`${tool.name}:${JSON.stringify(args)}`, encoded);
+      if (!withheld && result && typeof result === "object") offerSourceArguments.set(result, args);
+      return withheld ?? result;
     } };
     // Only the primary connector's fixed, unnamespaced reads enter this wrapper.
     if (isContinuationRead(tool) && tool.name !== "todo_list") trustedContinuationReads.add(scopedTool);
+    if (!tool.server && !tool.write && !tool.outward && (tool.kind === undefined || tool.kind === "read")) scopedConnectorReads.add(scopedTool);
     return scopedTool;
   });
 
@@ -818,6 +824,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
+    const offerReferences = new Map();
     const meetingEvidence = new Set();
     const meetingMemoryTools = runRequest?.category === "upkeep" && runRequest.focus?.kind === "prep" && durableStore
       ? createMeetingMemoryTools({ event: runRequest.focus.event, store: durableStore, transcript, scrub: withoutSavedValues }) : [];
@@ -863,7 +870,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const onExternalEffect = runRequest?.focus ? runRequest.onExternalEffect : undefined;
     const steered = [];
     const said = () => (steered.length ? `${text}\n\nThen, while the assistant was working on that, he texted:\n${steered.join("\n")}` : text);
-    const session = autonomy?.session({ state, text, task: runRequest, supported, onExternalEffect, mayProceed, skills: () => [...activeSkills],
+    const signal = AbortSignal.any([AbortSignal.timeout(runRequest?.timeoutMs ?? (runRequest?.category === "briefing" ? 900_000 : runRequest ? 300_000 : 480_000)),
+      ...[hooks?.signal, runRequest?.signal].filter(Boolean)]);
+    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, onExternalEffect, mayProceed, skills: () => [...activeSkills],
       said, talk: () => talk, canStartGoal: () => !hooks?.signal?.aborted && hooks?.canStartGoal?.() !== false });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = session?.report ?? report;
@@ -953,8 +962,6 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           : `The ${tool?.outward && !tool.write ? "action that reaches other people, which" : "change"} his assistant wants to make` });
     };
     const secondLook = goAhead.secondLookHint;
-    const signal = AbortSignal.any([AbortSignal.timeout(runRequest?.timeoutMs ?? (runRequest?.category === "briefing" ? 900_000 : runRequest ? 300_000 : 480_000)),
-      ...[hooks?.signal, runRequest?.signal].filter(Boolean)]);
     let settled;
     const made = new Set();
     for (let round = 0; round < rounds; round++) {
@@ -1099,6 +1106,13 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             } else if (runRequest?.category === "briefing" && finish === report) {
               if (parsed.disposition !== "notice" || supported.size > 0) return parsed;
               result = { error: "Nothing was read in this run. Read the sources the briefing covers first, then report." };
+            } else if (parsed.offers?.length) {
+              const offers = runRequest?.category === "upkeep" && !runRequest.focus && bindOfferProposals(parsed.offers, offerReferences);
+              if (offers && (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id) || meetingEvidence.has(id))) &&
+                  durableTextIsSafe(JSON.stringify(offers)) && withoutSavedValues(JSON.stringify(offers)) === JSON.stringify(offers)) {
+                return { ...parsed, offers };
+              }
+              result = { error: "Offer only drafts or checklists supported by exact successful thread, message, or document reads in this sweep." };
             } else if (!parsed.evidence?.length || parsed.evidence.every(id => supported.has(id) || meetingEvidence.has(id))) return parsed;
             else result = { error: "Use only evidence IDs from successful reads in this run: the evidenceId value each of those results carried." };
           } else {
@@ -1167,7 +1181,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             }
             if (continuedRead(tool)) continuation?.observeResult(tool, result);
             if (name === reactTool.name && parsed.only && result.sent) return { tapback: parsed.reaction };
-            if (typeof result?.final === "string") return result.final;
+            if (name === "offer_respond" && result?.finalDocument) {
+              return { ...result.finalDocument, markdown: withoutSavedValues(result.finalDocument.markdown) };
+            }
+            if (typeof result?.final === "string") return name === "offer_respond" ? withoutSavedValues(result.final) : result.final;
             if (todoEffect(name) && !result.error) {
               const { item, completed, duplicate, updated } = result;
               settled = completed ? `Checked off “${item.title}”.`
@@ -1185,6 +1202,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             }
             if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
+              if (runRequest?.category === "upkeep" && !runRequest.focus && scopedConnectorReads.has(tool) &&
+                  offerSourceArguments.has(result) && offerReferences.size < 16) {
+                const reference = offerSource(name, offerSourceArguments.get(result), result);
+                if (reference) offerReferences.set(call.id, { source: reference, result });
+              }
               if (name === "extract_url" && typeof parsed.url === "string") {
                 verifiedPages.add(new URL(parsed.url).href);
               }

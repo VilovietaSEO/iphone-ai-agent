@@ -1,3 +1,5 @@
+import { offerProposalSchema } from "./offers/proactive-offers.mjs";
+import { respondToOfferTool } from "./offers/respond-to-offer.mjs";
 import { createPublicResearchWorker, publicResearchReady } from "./research/public-research-worker.mjs";
 import { demotePacketLine } from "../durable-memory/demote-packet-line.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -121,6 +123,8 @@ const crmWriteReceipt = z.object({
 });
 const crmUnconfirmed = { outcome: "unknown", error: "The CRM did not confirm whether the write took effect. Check the record before trying again." };
 const upkeepReport = z.strictObject({
+  offers: z.array(offerProposalSchema).max(3).optional()
+    .describe("For the general sweep. Propose one draft or checklist when an open question, dependency or change makes it useful now. Cite exact excerpts from fresh direct reads. A draft stays private."),
   disposition: z.enum(["quiet", "did", "look", "decide", "prepared"]),
   summary: z.string().trim().min(1).max(300).describe("What this sweep checked and changed. Your next sweep reads it."),
   message: z.string().trim().min(1).max(900).optional().describe("The one text for Alex, in your voice. Omit when quiet."),
@@ -383,6 +387,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       ...(conversation ? { conversation: describeConversation(conversation(), when) } : {}),
       learnedThrough: when(a.learnedThrough),
       interests: liveInterests(a, at).map(item => ({ id: item.id, title: item.title, status: item.status, noticed: when(item.at) })),
+      offers: (a.offers ?? []).filter(offer => offer.expiresAt > at).slice(-6).map(offer => ({
+        id: offer.id, title: offer.title, status: offer.status, whyNow: offer.whyNow, deliverable: offer.deliverable,
+        expires: when(offer.expiresAt), reason: offer.reason, position: offer.position,
+      })),
       textsToday: { ...counts, limit: settings.dailyTexts, preparedLimit: settings.preparedTexts,
         held: (gate.outbox ?? []).length, waitingForRundown: (gate.rollup ?? []).length },
     };
@@ -431,7 +439,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return `Usual model switched to ${chosen}. Skills with a specific model can still use their own.`;
   }
 
-  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal }) {
+  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -620,7 +628,11 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         judgeStart: judge && ((owner, { title, asked, objective, ownerAmendment, kind, everyMinutes }) => judge("goal_activation",
           JSON.stringify({ owner, goal: { title, asked, objective, ownerAmendment, kind, everyMinutes } }), { background: goalBackground() })) }),
     ] : actor === "goal" ? workFileTools(work, task.goal.id, selfLimits, goalRevision(task.goal), task.signal) : [];
+    const offerModel = settingsOf(state).models?.usual;
     const tools = [
+      ...(actor === "owner" && complete && state.autonomy?.offers?.some(offer => offer.status === "offered" && offer.expiresAt > now())
+        ? [respondToOfferTool({ state, now, mutate, ownerText: said, mcp, complete, signal, canStart: canStartGoal,
+          model: offerModel ? parseModelReference(offerModel, defaultProvider) : undefined })] : []),
       ...goalTools,
       ...(actor === "scheduled" ? [] : [
         { name: "reply_track", schema: z.strictObject({
@@ -945,7 +957,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     ];
 
     const report = actor === "upkeep" ? { name: "report_upkeep", schema: upkeepReport,
-      description: "Finish the sweep. Choose quiet, or propose one text with evidence IDs from this run." }
+      description: "Finish the sweep. Choose quiet, propose one notice, or offer a specific draft or checklist grounded in fresh direct reads. An offer can accompany quiet when there is no separate notice." }
       : actor === "nightly" ? { name: "report_nightly", schema: nightlyReport, description: "Finish the nightly consolidation." }
         : actor === "goal" ? { name: "goal_progress", schema: stepReportSchema({ updateRequired: task.plan?.updateRequired, mustFinish: task.plan?.mustFinish }),
           description: "Finish this step: continue when more remains, with an update for Alex when this step asks for one or he should hear something now; done with the text for Alex; or blocked with the one question only he can answer." }

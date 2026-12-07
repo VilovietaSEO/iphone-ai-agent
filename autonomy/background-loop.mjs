@@ -1,3 +1,4 @@
+import { addOffers, offersFor, readOfferSources, renderOfferText } from "./offers/proactive-offers.mjs";
 import { randomUUID } from "node:crypto";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
 import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
@@ -8,8 +9,8 @@ import {
 } from "./on-time.mjs";
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
-  deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
-  setUpkeepMeetings, settleGateDelivery, submit, takeRollup,
+  assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
+  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
 import { openTodos } from "./todos.mjs";
@@ -369,7 +370,40 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   async function flush(source, revision) {
     const state = structuredClone(source);
     const before = JSON.stringify(state.autonomy?.gate ?? null);
+    const checkedOffers = new Set();
     for (const item of [...(state.autonomy?.gate?.outbox ?? [])]) {
+      if (item.offerIds) {
+        if (hasPendingOwnerMessages() || assessOfferNotice(state, item, { now: now(), zone }).action !== "send") continue;
+        const grouped = offersFor(state, item.offerIds);
+        const signal = AbortSignal.timeout(6500);
+        const valid = [];
+        const since = (state.history ?? []).filter(pair => (pair.at ?? 0) > item.createdAt);
+        if (since.length) {
+          const verdict = await judge?.("still_worth_sending",
+            `The prepared offer:\n${item.message}\n\nWhat Alex has said since:\n${recentTalk(since)}`);
+          if (verdict !== "send") {
+            settleOffers(state, item.offerIds, "stale", "New conversation made the offer moot or uncertain.");
+            state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
+            continue;
+          }
+        }
+        const readings = await Promise.all(grouped.map(async offer => {
+          if (offer.status !== "queued" || offer.expiresAt <= now()) return;
+          return await readOfferSources(mcp, offer, signal) ? offer : undefined;
+        }));
+        for (const candidate of readings) if (candidate) valid.push(candidate);
+        if (hasPendingOwnerMessages()) continue;
+        settleOffers(state, grouped.filter(offer => offer.status === "queued" && !valid.includes(offer)).map(offer => offer.id),
+          "stale", "The supporting work changed or could not be rechecked.");
+        if (!valid.length) {
+          state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
+          continue;
+        }
+        item.offerIds = valid.map(offer => offer.id);
+        item.message = renderOfferText(valid);
+        checkedOffers.add(item.id);
+        continue;
+      }
       const since = (state.history ?? []).filter(pair => (pair.at ?? 0) > item.createdAt);
       if (!judge || !since.length) continue;
       const verdict = await judge("still_worth_sending", `The held text, prepared ${moment(item.createdAt, zone)}:\n${item.message}\n\nWhat was said since it was prepared:\n${
@@ -378,7 +412,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
       log("A held text was dropped because the conversation since made it moot.");
     }
-    const due = release(state, { now: now(), zone });
+    const due = release(state, { now: now(), zone,
+      canReleaseOffer: item => !hasPendingOwnerMessages() && checkedOffers.has(item.id) });
     if (JSON.stringify(state.autonomy.gate) === before) return revision;
     const saved = await saveCached(state, revision);
     const settled = structuredClone(saved.state);
@@ -390,8 +425,23 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         log("Gated text delivery claim missing from saved state.");
         continue;
       }
+      const offers = item.offerIds ? offersFor(settled, item.offerIds) : undefined;
+      if (offers && (hasPendingOwnerMessages() || offers.length !== item.offerIds.length ||
+          offers.some(offer => offer.status !== "queued" || offer.expiresAt <= now()))) {
+        settleOffers(settled, item.offerIds, "stale", "Owner context changed or the offer expired before dispatch.");
+        admitted.log = admitted.log.filter(entry => entry.deliveryKey !== item.id);
+        changed = true;
+        continue;
+      }
       const outcome = await dispatchText("Gated text", item.message, item.document ? { ...item.document, format: "pdf" } : undefined);
       settleGateDelivery(settled, item.id, outcome, now());
+      if (offers) {
+        settleOffers(settled, item.offerIds, outcome === "accepted" ? "offered" : "stale",
+          outcome === "accepted" ? undefined : "Messages did not confirm this offer.");
+        if (outcome === "accepted") offers.forEach((offer, index) => Object.assign(offer, {
+          offeredAt: now(), groupId: item.id, position: index + 1,
+        }));
+      }
       changed = true;
     }
     return changed ? saveDeliverySettlement(settled, saved.revision, "Gated text") : saved.revision;
@@ -527,6 +577,15 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         setUpkeepMeetings(latest, result.meetings.map(item => ({ start: parseTime(item?.start), end: parseTime(item?.end) })), context);
       }
       if (result.handled?.length) rollUp(latest, result.handled.filter(credentialFree), context);
+      if (Array.isArray(result.offers) && result.offers.length && !a.paused) {
+        const offers = addOffers(latest, result.offers, at);
+        if (offers.length) {
+          const offerIds = offers.map(offer => offer.id);
+          const queued = submit(latest, { kind: "look", message: renderOfferText(offers), key: eventKey(offerIds.join(":")),
+            expiresAt: Math.max(...offers.map(offer => offer.expiresAt)), offerIds }, context);
+          if (!queued) settleOffers(latest, offerIds, "stale", "The proactive queue was full.");
+        }
+      }
       if (result.disposition && result.disposition !== "quiet" && result.message && credentialFree(result.message)) {
         submit(latest, { kind: result.disposition, message: result.message, key: eventKey(result.eventKey),
           urgent: result.urgent === true, expiresAt: result.expiresAt ? Date.parse(result.expiresAt) : undefined,

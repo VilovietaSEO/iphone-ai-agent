@@ -583,8 +583,11 @@ function codexResult({ last, head, tail }) {
   const session = events(head).find(event => event?.type === "thread.started")?.thread_id;
   const closing = events(tail);
   const said = closing.findLast(event => event?.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string")?.item.text;
-  const failure = closing.findLast(event => event?.type === "turn.failed" || event?.type === "error");
-  return { session, failed: false, message: last.trim() || said || (failure ? plain(failure.error?.message ?? failure.message) : "") };
+  const terminal = closing.findLast(event => event?.type === "turn.failed" || event?.type === "turn.completed");
+  const failure = terminal?.type === "turn.failed" ? terminal : closing.findLast(event => event?.type === "error");
+  const failed = terminal?.type === "turn.failed";
+  const reason = failure ? plain(failure.error?.message ?? failure.message) : "";
+  return { session, failed, message: failed ? reason || "Codex reported that its turn failed." : last.trim() || said || reason };
 }
 
 function claudeResult({ head }) {
@@ -650,8 +653,16 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
     }
   }
   const readRuns = async () => {
-    const held = (await readJson(runsFile()))?.runs;
-    return Array.isArray(held) ? held.filter(run => runPattern.test(run?.id ?? "") && Number.isFinite(run.started)) : [];
+    const content = await readFile(runsFile(), "utf8").catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (content === null) return [];
+    const held = JSON.parse(content)?.runs;
+    if (!Array.isArray(held) || held.some(run => !runPattern.test(run?.id ?? "") || !Number.isFinite(run.started))) {
+      throw new Error("The coding run record could not be verified.");
+    }
+    return held;
   };
   const changeRuns = change => exclusive(async () => {
     const runs = await readRuns();
@@ -779,12 +790,28 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
     }
   }
 
+  const pendingNotice = run => run.told === false && !run.notice && ["finished", "failed", "lost"].includes(run.state);
+
   async function finished() {
-    if (!enabled || !dataDir || !(await readRuns()).some(run => run.told === false)) return [];
-    return changeRuns(runs => runs.filter(run => run.told === false).map(run => {
+    return enabled && dataDir ? (await readRuns()).filter(pendingNotice).map(announcement) : [];
+  }
+
+  async function claimNotice(id) {
+    return changeRuns(runs => {
+      const run = runs.find(item => item.id === id);
+      if (!run || !pendingNotice(run)) return false;
+      // The old marker also keeps this claim from being replayed after a downgrade.
       run.told = true;
-      return announcement(run);
-    }));
+      run.notice = { claimedAt: now() };
+      return true;
+    });
+  }
+
+  async function settleNotice(id, { outcome, totalParts, acceptedParts }) {
+    return changeRuns(runs => {
+      const notice = runs.find(run => run.id === id)?.notice;
+      if (notice && notice.outcome === undefined) Object.assign(notice, { outcome, totalParts, acceptedParts, settledAt: now() });
+    });
   }
 
   const safely = run => async args => {
@@ -805,7 +832,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
     }) };
 
   return {
-    enabled, check, finished, sendSetupFile,
+    enabled, check, finished, claimNotice, settleNotice, sendSetupFile,
     tools({ state, run, ask, mayProceed, mutate = change => change(state) }) {
       const talking = run === "conversation";
       const allowed = () => [...(state.autonomy?.settings?.agentFolders ?? [])];
@@ -819,7 +846,11 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
       const levelFor = (computer, folder) => allowed().filter(entry => entry.computer === computer && (folder === entry.folder || folder.startsWith(`${entry.folder}/`)))
         .sort((a, b) => b.folder.length - a.folder.length)[0]?.access ?? null;
       const shown = (record, at) => ({ run: record.id, agent: record.agent, computer: record.computer, folder: record.folder, access: record.access, state: record.state,
-        started: when(record.started), ranFor: span((record.ended ?? at) - record.started), ...(record.about ? { about: record.about } : {}), ...(record.continues ? { continues: record.continues } : {}) });
+        started: when(record.started), ranFor: span((record.ended ?? at) - record.started), ...(record.about ? { about: record.about } : {}),
+        ...(record.continues ? { continues: record.continues } : {}),
+        ...(record.notice ? { notice: { outcome: record.notice.outcome ?? "unknown", at: when(record.notice.settledAt ?? record.notice.claimedAt),
+          ...(record.notice.outcome ? { totalParts: record.notice.totalParts, acceptedParts: record.notice.acceptedParts } : {}) } }
+          : pendingNotice(record) ? { notice: { outcome: "pending" } } : {}) });
       const computer = z.string().regex(namePattern).max(48);
       const runId = z.string().regex(runPattern).describe("The run's id, as agent_run_start or agent_run_list gave it.");
 
@@ -1004,7 +1035,6 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
           if (record.state === "running") {
             await settle(record.computer);
             record = await find();
-            if (talking && record.told === false) await changeRuns(all => { all.find(item => item.id === id).told = true; });
           }
           const at = now();
           const described = { ...shown(record, at), ...(record.summary ? { summary: record.summary } : {}) };
@@ -1043,7 +1073,6 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
           const at = now();
           if (outcome === "ended") {
             await settle(record.computer);
-            await changeRuns(all => { all.find(item => item.id === id).told = true; });
             const after = (await readRuns()).find(item => item.id === id);
             return { ...shown(after, at), ...(after.summary ? { summary: after.summary } : {}), note: "It had already ended by itself, so there was nothing to stop." };
           }
