@@ -1,3 +1,4 @@
+import { goalProgress } from "../ongoing/describe-ongoing-work.mjs";
 import { offerProposalSchema } from "./offers/proactive-offers.mjs";
 import { respondToOfferTool } from "./offers/respond-to-offer.mjs";
 import { createPublicResearchWorker, publicResearchReady } from "./research/public-research-worker.mjs";
@@ -155,7 +156,7 @@ const modelsRequest = z.strictObject({
 const readyTool = { type: "function", function: { name: "ready", description: "Report readiness.", parameters: z.toJSONSchema(z.strictObject({}), { io: "input" }) } };
 const statusRequest = z.strictObject({
   section: z.enum(["overview", "texts", "schedules", "notes"]).optional()
-    .describe("overview: cadence, next and last runs, today's budget, and goal results and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
+    .describe("overview: cadence, next and last runs, today's budget, and current goal progress, next action and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
 });
 const nightlyReport = z.strictObject({ summary: z.string().trim().min(1).max(400) });
 export const seedUser = ownerContext => ownerContext
@@ -376,9 +377,13 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         : when(at + (hoursToFour || 24) * 60 * minute - local.getUTCMinutes() * minute),
       lastNightly: a.nightly?.lastDate ?? null, lastNightlySummary: a.nightly?.summary ?? null,
       standingContextBuilt: when(builtAt),
-      goals: openGoals(state).map(goal => ({ id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt),
-        ...(goal.research ? { progress: goal.notes, research: { brief: goal.research.brief, fields: goal.research.fields,
-          items: goal.research.items.map(item => item.label), sourceDomains: goal.research.sourceDomains } } : {}) })),
+      goals: openGoals(state).map(goal => {
+        const { nextAt, ...current } = goalProgress(goal, at, { paused: a.paused });
+        return { id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt),
+          ...current, ...(nextAt ? { nextAt: when(nextAt) } : {}),
+          ...(goal.research ? { progress: goal.notes, research: { brief: goal.research.brief,
+            items: goal.research.items.map(item => item.label), fields: goal.research.fields, sourceDomains: goal.research.sourceDomains } } : {}) };
+      }),
       goalResults: (a.goals ?? []).filter(goal => goal.deliveryOutcome || goalReady(goal)).map(goal => ({
         id: goal.id, title: goal.title, executionOutcome: goal.executionOutcome ?? null, deliveryOutcome: goal.deliveryOutcome ?? "pending",
         ...(goal.text === undefined ? {} : { resultText: goal.text }),

@@ -4,7 +4,7 @@ import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { durableKind } from "../durable-memory/durable-memory-schema.mjs";
 import { exchangeId, exchangeSeq } from "../history/describe-exchange.mjs";
 import { searchWords } from "../history/find-exchanges.mjs";
-import { ongoingWork } from "../ongoing/describe-ongoing-work.mjs";
+import { goalProgress, ongoingWork } from "../ongoing/describe-ongoing-work.mjs";
 
 const localSources = ["memory", "history", "tasks"];
 const sources = [...localSources, "meetings", "crm", "communications"];
@@ -65,9 +65,10 @@ function taskMatches(state, query, now, scrub) {
     return exact || hits ? [{ work, goal, exact, hits }] : [];
   }).sort((a, b) => Number(b.exact) - Number(a.exact) || b.hits - a.hits).map(({ work, goal }) => {
     const outcome = goal?.executionOutcome;
-    const delivery = goal?.deliveryOutcome ?? (goal?.status === goalStatus.ready ? "pending" : undefined);
+    const progress = goal ? goalProgress(goal, now, { paused: state.autonomy?.paused }) : {};
+    const { delivery } = progress;
     return item(work.title, [
-      work.status.replaceAll("_", " "), work.note,
+      work.status.replaceAll("_", " "), work.note, outcome ? progress.coverage : progress.last, progress.next,
       outcome && `execution: ${outcome.replaceAll("_", " ")}`,
       delivery && `delivery: ${delivery}`,
     ].filter(Boolean).join(" · "), work.at, { provider: "local", type: work.kind, id: work.id });
