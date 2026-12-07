@@ -259,8 +259,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function deliverAnswer(body) {
-    const parts = formatDelivery(body);
+  async function deliverAnswer(body, parts = formatDelivery(body)) {
     const accepted = [];
     for (const part of parts) {
       const receipt = await deliver(part.text, part.attachment);
@@ -308,8 +307,24 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       return [];
     }) : [];
     for (const run of ended) {
-      const body = await speak(state, { facts: run.facts, guide: run.guide }, run.fallback);
-      const { receipt } = await deliverAnswer(body);
+      let body;
+      let parts;
+      try {
+        body = await speak(state, { facts: run.facts, guide: run.guide }, run.fallback);
+        parts = formatDelivery(body);
+      } catch {
+        log("An agent completion text could not be prepared. It is still pending.");
+        continue;
+      }
+      if (closing || deadline.signal.aborted) return;
+      if (!parts.length || !await agents.claimNotice(run.id).catch(() => {
+        log("The agent completion text claim could not be saved.");
+        return false;
+      })) continue;
+      const { receipt } = await deliverAnswer(body, parts);
+      await agents.settleNotice(run.id, receipt).catch(() => {
+        log("The agent completion text receipt could not be saved.");
+      });
       deadline.signal.throwIfAborted();
       if (receipt.outcome === "accepted" && typeof body === "string") await onItsOwn(body);
       log(`Agent run ${run.id} ${run.state}: text to the owner ${receipt.outcome}.`);

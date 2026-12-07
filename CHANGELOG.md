@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- If preparation of a coding-run completion text is interrupted, the notice stays pending. Run status shows what Messages confirmed once sending starts, and an uncertain send does not repeat after restart.
+
 ## [0.21.0] - 2026-12-07
 
 ### Added
