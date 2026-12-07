@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Switch the usual model across configured providers by text after a live tool-call check. You can ask for a specific provider’s model list or restore the startup model.
+
+
 ## [0.20.0] - 2026-12-04
 
 ### Added

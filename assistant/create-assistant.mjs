@@ -28,7 +28,7 @@ import { createLargeResultGate } from "./create-large-result-gate.mjs";
 import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { settingsOf } from "../autonomy/autonomy-state.mjs";
-import { chooseModel, refusedByProvider, validModelId } from "../models/model-choice.mjs";
+import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "../models/model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
@@ -391,14 +391,16 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     let credentialChanged = false;
     const catalog = await skillCatalog();
     const think = async (messages, offeredTools, options) => {
-      const choice = chooseModel(settingsOf(state), { activeSkills: [...activeSkills], catalog, defaultProvider });
+      const modelSettings = settingsOf(state);
+      const choice = chooseModel(modelSettings, { activeSkills: [...activeSkills], catalog, defaultProvider });
+      const usual = usualModelChoice(modelSettings, defaultProvider);
       if (!choice || !validModelId(choice.provider, choice.model)) return complete(messages, offeredTools, options);
       try {
         return await complete(messages, offeredTools, { ...options, ...choice });
       } catch (error) {
-        if (!refusedByProvider(error)) throw error;
+        if (!refusedByProvider(error) || (usual && usual.provider === choice.provider && usual.model === choice.model)) throw error;
         log("The model named by a skill was refused; the usual model was used.");
-        return complete(messages, offeredTools, options);
+        return complete(messages, offeredTools, usual ? { ...options, ...usual } : options);
       }
     };
     const explicit = runRequest ? (runRequest.skills ?? []).filter(name => catalog.some(skill => skill.name === name)) : requestedSkills(text, catalog);

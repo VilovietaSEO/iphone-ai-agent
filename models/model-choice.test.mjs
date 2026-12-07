@@ -50,7 +50,7 @@ async function skillHome(skills) {
   return dir;
 }
 
-async function household({ replies = [], judge = trusting } = {}) {
+async function household({ replies = [], judge = trusting, modelCatalogs } = {}) {
   const mcp = fakeVault();
   const store = memoryStore(mcp, { vault: "Private", path: "ea/state", owner, zone });
   await store.provision(5);
@@ -58,11 +58,11 @@ async function household({ replies = [], judge = trusting } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
   const complete = async (messages, tools, options) => {
-    seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name), model: options?.model });
+    seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name), model: options?.model, provider: options?.provider });
     return replies.shift();
   };
   const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks: {}, now: () => time.now, dataDir, judge, complete, usualModel: usual,
-    skills: () => skillCatalog(), modelCatalog: async () => [] });
+    skills: () => skillCatalog(), modelCatalog: async () => [], ...(modelCatalogs ? { modelCatalogs } : {}) });
   await autonomy.start();
   const assistant = createAssistant({ mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, zone });
   const sent = [];
@@ -479,4 +479,31 @@ test("new uncensored or abliterated xfield Qwen models go ahead of the saved sho
   });
   const listed = await run("models");
   assert.deepEqual(listed.models.map(item => item.id), ["qwen-new-abliterated", "qwen-3.8-27b-uncensored", "generic-text-model"]);
+});
+
+
+test("an owner can switch the usual provider by text, rejects a failed check, and can reset without using a provider", async () => {
+  const venice = "zai-org-glm-5-2";
+  const xfield = "qwen-4-35b-a3b-uncensored";
+  const home = await household({ replies: [call("ready", {}), { content: "Hello." }, call("ready", { unexpected: true }), call("ready", {}), { content: "Hello again." }],
+    modelCatalogs: { openrouter: async () => [], venice: async () => [listed(venice, "GLM", 300)], xfield: async () => [listed(xfield, "Qwen", 250)] } });
+  const origin = { chatId: 1 };
+  await home.worker.arrive(6, "Model: venice:" + venice, origin);
+  assert.match(home.sent.at(-1), /switched to venice/);
+  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "venice:" + venice);
+  await home.worker.arrive(7, "Hello there", origin);
+  assert.deepEqual(home.seen.map(({ provider, model }) => [provider, model]), [["venice", venice], ["venice", venice]]);
+  await home.worker.arrive(8, "Model: xfield:" + xfield, origin);
+  assert.match(home.sent.at(-1), /did not complete the tool-call check/);
+  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "venice:" + venice);
+  await home.worker.arrive(9, "Model: xfield:" + xfield, origin);
+  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "xfield:" + xfield);
+  await home.worker.arrive(10, "Model status", origin);
+  assert.match(home.sent.at(-1), /Usual model: xfield/);
+  assert.equal(home.seen.length, 4);
+  await home.worker.arrive(11, "Model: default", origin);
+  assert.equal((await home.store.load()).state.autonomy.settings.models?.usual, undefined);
+  assert.equal(home.seen.length, 4);
+  await home.worker.arrive(12, "Hello again", origin);
+  assert.equal(home.seen.at(-1).provider, undefined);
 });
