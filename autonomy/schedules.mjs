@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { permissionRoutingSchema } from "../permission/permission-router.mjs";
 import { checkpointSchema } from "../history/compaction.mjs";
 import { activitySchema, todoSchema } from "./todos.mjs";
 import { autonomySchema, selfTaskFields } from "./autonomy-state.mjs";
@@ -56,6 +57,7 @@ export const stateSchema = z.strictObject({
   checkpoint: checkpointSchema.optional(),
   proactivePreference: z.string().max(800).optional(),
   approvalMode: z.enum(approvalModes).optional(),
+  permissionRouting: permissionRoutingSchema.optional(),
   autonomy: autonomySchema.optional(),
   history: z.array(z.strictObject({
     at: epoch.optional(),
