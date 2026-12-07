@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Vault sync keeps newer edits when an older push is retried or a restore overlaps a local change.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added
