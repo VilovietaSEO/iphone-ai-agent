@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-07
+
+### Added
+
+- Review and approve an exact supported action in your direct iMessage chat. iPhone Agent resumes the approved action and reports the outcome in the same chat.
+- With a connected Gmail account that supports filing, approve one filing action or give the same operation limited standing permission on that account. Provider-side Google approval stays with Google.
+- Text `Test permissions` to try one-time approval and get a local receipt without contacting a service.
+
 ## [0.25.1] - 2026-12-07
 
 ### Changed

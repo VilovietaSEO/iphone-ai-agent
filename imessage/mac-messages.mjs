@@ -141,7 +141,7 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
       }
       return chat.service === "iMessage" && chat.is_group === false;
     },
-    async send(text, attachment) {
+    async send(text, attachment, { chatId } = {}) {
       effectSignal?.throwIfAborted();
       let directory;
       let finishCleanup;
@@ -161,6 +161,10 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
           }
         }
         const args = directSendArgs(owner, text).filter(arg => arg !== "--text=");
+        if (chatId !== undefined) {
+          if (!isRowId(chatId)) throw new Error("Invalid verified Messages chat.");
+          args.splice(1, 2, "--chat-id", String(chatId));
+        }
         if (file) {
           args.push("--file", file);
           // Keep the offered file until the child closes, then wait for its cleanup at shutdown.
