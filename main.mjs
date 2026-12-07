@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { summarizeCheckpoint } from "./history/compaction.mjs";
 import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
@@ -51,6 +51,7 @@ import { macMessages, ownerRoute } from "./imessage/mac-messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
+import { canUseConsole } from "./imessage/desktop-session.mjs";
 import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
 import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
 
@@ -390,7 +391,6 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       return;
     }
     if (abort.signal.aborted) return;
-    const canUseConsole = async () => (await stat("/dev/console").catch(() => null))?.uid === process.getuid();
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
