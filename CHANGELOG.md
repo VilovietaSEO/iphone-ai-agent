@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-### Changed
+## [0.23.1] - 2026-12-07
+
+### Fixed
 
 - The assistant checks current evidence before answering about ongoing work. If the first read is incomplete, it continues or checks another relevant source. If access or a tool blocks the work, it explains the blocker and which checks it tried.
 - Scheduled CRM changes require an exact message and matching record evidence. Gmail threads with HTML-only messages use a second, text-mode read of the exact message.
