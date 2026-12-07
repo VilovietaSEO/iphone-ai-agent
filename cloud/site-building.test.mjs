@@ -104,7 +104,7 @@ test("with the site-builder skill loaded the assistant builds a site, asks befor
   assert.deepEqual(ran, [], "the first deploy ran nothing");
   assert.equal(judged.length, 1);
   assert.match(judged[0], /^What Alex just texted:\nBuild a landing page for Acme's spring sale and get a preview up\.\n\nThe change his assistant wants to make:\nRun in the site project acme-landing: vercel deploy --yes$/);
-  assert.equal(sent.at(-1), "Assistant · The page is written. May I use Vercel for acme-landing? Yes for this project, yes always, or no.");
+  assert.equal(sent.at(-1), "The page is written. May I use Vercel for acme-landing? Yes for this project, yes always, or no.");
   assert.equal((await settings()).sitePermissions, undefined);
 
   replies.push(loadBuilder("k2"), grant("acme-landing", "p1"), deploy("acme-landing", "d2"), { content: `The preview is up: ${preview}` });
@@ -113,7 +113,7 @@ test("with the site-builder skill loaded the assistant builds a site, asks befor
   assert.deepEqual(lastResult(seen[8]), { exitCode: 0, class: "outward", stdout: `${preview}\n`, stderr: "" });
   assert.deepEqual(ran, [{ file: join(base, "bin", "vercel"), args: ["deploy", "--yes"], cwd: join(base, "sites", "acme-landing"), shell: false }]);
   assert.deepEqual((await settings()).sitePermissions, { always: [], projects: { "acme-landing": ["vercel"] } }, "the grant is kept in the assistant's saved settings");
-  assert.equal(sent.at(-1), `Assistant · The preview is up: ${preview}`);
+  assert.equal(sent.at(-1), `The preview is up: ${preview}`);
 });
 
 test("in a goal the same deploy for a new project runs nothing and blocks the goal with the question, and the goal deploys after Alex's answer is recorded", async t => {
@@ -128,7 +128,7 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
   ] });
   const { base, judged, worker, seen, sent, replies, settings, goal, deploys } = home;
   await worker.receive(6, "Build a one-page site for the Bakers Guild in the background and put a preview on Vercel.");
-  assert.deepEqual(sent, ["Assistant · On it. I’ll text you the preview."]);
+  assert.deepEqual(sent, ["On it. I’ll text you the preview."]);
   assert.deepEqual((await goal()).skills, ["site-builder"]);
 
   await worker.tick();
@@ -143,7 +143,7 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
   assert.deepEqual((await settings()).siteAccounts, { vercel: "acme-team-owner" }, "what a background run learns about the account is kept");
 
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), `Assistant · ${question("bakers-guild")}`);
+  assert.equal(sent.at(-1), `${question("bakers-guild")}`);
   const blocked = await goal();
   assert.equal(blocked.status, "blocked");
   assert.equal(await worker.autonomyTick(), null, "the goal waits for his answer");
@@ -160,7 +160,7 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
   assert.deepEqual(lastResult(seen.at(-1)), { exitCode: 0, class: "outward", stdout: `${preview}\n`, stderr: "" });
   assert.deepEqual(deploys().map(item => [item.args, item.cwd]), [[["deploy", "--yes"], join(base, "sites", "bakers-guild")]]);
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), `Assistant · The Bakers Guild preview is up: ${preview}`);
+  assert.equal(sent.at(-1), `The Bakers Guild preview is up: ${preview}`);
   assert.equal((await goal()).status, "done");
 });
 
@@ -170,7 +170,7 @@ test("without the site tools switched on, loading the site-builder skill offers 
   assert.deepEqual(siteTools(seen[1]), []);
   assert.deepEqual(seen[1].tools.filter(name => name.startsWith("files_")), [], "and no file tool is offered unless the file tools were given");
   assert.ok(seen[1].tools.includes("view_image"), "the skill still loads, with the tools that exist");
-  assert.equal(sent.at(-1), "Assistant · I can’t build sites on this Mac yet.");
+  assert.equal(sent.at(-1), "I can’t build sites on this Mac yet.");
 });
 
 test("the tools that find, list and read files on the Mac are offered in a conversation and in a background goal with no skill loaded", async t => {
@@ -187,13 +187,13 @@ test("the tools that find, list and read files on the Mac are offered in a conve
   assert.deepEqual(fileTools(seen[0]), ["files_find", "files_list", "files_read"]);
   assert.deepEqual(siteTools(seen[0]), [], "the site tools still wait for a skill that names them");
   assert.deepEqual(lastResult(seen[1]), { path: "~/notes.txt", page: 1, pages: 1, content: "Call the bank.\n" });
-  assert.deepEqual(sent, ["Assistant · On it."]);
+  assert.deepEqual(sent, ["On it."]);
 
   await worker.tick();
   await worker.autonomyTick();
   assert.deepEqual(fileTools(seen[2]), ["files_find", "files_list", "files_read"], "a background goal has them too");
   assert.deepEqual(lastResult(seen[3]).entries.map(entry => entry.name), ["notes.txt"], "and the credential folder is left out there as well");
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Your home folder holds one file, notes.txt.");
+  assert.equal(sent.at(-1), "Your home folder holds one file, notes.txt.");
   assert.equal((await goal()).status, "done");
 });

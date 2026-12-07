@@ -274,7 +274,7 @@ The two keys the assistant itself runs on, for the AI model and for MCP Scraper,
 
 ## Choosing models
 
-Text `Model: venice:zai-org-glm-5-2` or another exact `provider:model` to change the usual model after a live tool-call check. Use `Model status` to check it or `Model: default` to restore the startup model. Enable the provider key in settings and restart before selecting a newly added provider.
+Ask which model it uses, tell it to switch to a model such as GLM 5.2 on Venice, or ask it to go back to the model it started with. A new choice has to pass a live tool-call check. Enable the provider key in settings and restart before selecting a newly added provider.
 
 The assistant runs on one usual model, set by `EA_MODEL` in your settings file. A skill can name a different model for its own work: while that skill is in use its model does the thinking, and it is handed the whole conversation so far, so nothing said earlier is lost. Your next text starts on the usual model again.
 

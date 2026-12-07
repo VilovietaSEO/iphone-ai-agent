@@ -112,7 +112,7 @@ async function assistantParts(catalog, places, without) {
     servers: createServers({ request: refuse, connect: refuse, presets: without === "thorbit" ? [] : thorbitPresets }),
     cloud: without === "cloud" ? undefined : createCloud({ root: join(places.data, "cloud-drafts"), githubOwner: "owner", vercelScope: "scope", command: refuse, request: refuse }),
     transcript: without === "transcript" ? undefined : { view: async () => ({ messages: [], checkpoint: "" }), search: async () => [] },
-    hooks: without === "tapbacks" ? {} : { react: async () => true } };
+    hooks: { acknowledge: () => true, ...(without === "tapbacks" ? {} : { react: async () => true }) } };
 }
 
 class Captured extends Error {}
@@ -156,7 +156,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
     { id: "research", title: "Research helpers", tools: ["view_image", "reddit_threads_find", "reddit_threads_read"],
       about: "Looks at an image, and finds and opens Reddit threads, for the research skills." },
-    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "recall_search", "conversation_search", "conversation_open", "memory_recall", "react_to_message", "spending_report"],
+    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
       about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request." },
     { id: "todos", title: "To-do list", tools: names(todoTools(freshState(), Date.now, true)),
       about: "The list of things you asked the assistant to keep track of." },
@@ -553,7 +553,7 @@ const areas = [
   { area: "Other MCP servers", texts: ["Connect the MCP server at https://mcp.example.com/mcp and call it notes", "Which MCP servers are connected?", "Disconnect notes"],
     skills: [], families: ["servers"], tools: [] },
   { area: "Models", texts: ["What models can you use?", "Use that model for site building", "Which model does each skill use?"],
-    skills: [], families: ["autonomy"], tools: ["models", "skill_model"] },
+    skills: [], families: ["autonomy"], tools: ["usual_model", "models", "skill_model"] },
   { area: "Settings and spending", texts: ["Only text me between 9 and 6", "Stop the morning rundown", "What have you cost me this week?"],
     skills: [], families: ["autonomy", "schedules", "reply"], tools: ["autonomy_settings", "scheduled_task_update", "spending_report"] },
   { area: "Stopping it", texts: ["Stop", "Cancel the competitor research", "Pause everything you do on your own until I say so"],

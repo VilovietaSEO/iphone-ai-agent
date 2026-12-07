@@ -196,7 +196,7 @@ test("switching to a skill's model and back keeps the whole conversation: the ne
     assert.deepEqual([toolCall.role, toolCall.tool_calls[0].id, toolCall.tool_calls[0].function.name], ["assistant", "load-1", "load_skill"]);
     assert.deepEqual([toolResult.role, toolResult.tool_call_id], ["tool", "load-1"]);
     assert.match(toolResult.content, /Design the page for page-design\./, "the new model is handed what the previous model asked for and what came back");
-    assert.equal(sent.at(-1), "Assistant · Here is the plan for the bakery page.");
+    assert.equal(sent.at(-1), "Here is the plan for the bakery page.");
 
     time.now += minute;
     home.replies.push({ content: "A hero, the menu, and the map." });
@@ -482,28 +482,39 @@ test("new uncensored or abliterated xfield Qwen models go ahead of the saved sho
 });
 
 
-test("an owner can switch the usual provider by text, rejects a failed check, and can reset without using a provider", async () => {
+test("the assistant reads, switches and restores the usual model from ordinary owner requests", async () => {
   const venice = "zai-org-glm-5-2";
   const xfield = "qwen-4-35b-a3b-uncensored";
-  const home = await household({ replies: [call("ready", {}), { content: "Hello." }, call("ready", { unexpected: true }), call("ready", {}), { content: "Hello again." }],
-    modelCatalogs: { openrouter: async () => [], venice: async () => [listed(venice, "GLM", 300)], xfield: async () => [listed(xfield, "Qwen", 250)] } });
+  const home = await household({
+    replies: [
+      call("usual_model", { model: "venice:" + venice }), call("ready", {}), { content: "I’ve switched to GLM 5.2 on Venice." },
+      { content: "I’m using GLM 5.2 on Venice." },
+      call("usual_model", { model: "xfield:" + xfield }), call("ready", { unexpected: true }), { content: "The Qwen tool check failed. I’m still on Venice." },
+      call("usual_model", { model: "xfield:" + xfield }), call("ready", {}), { content: "I’m on Qwen through xField now." },
+      call("usual_model", { model: null }), { content: "Back on my startup model." },
+      { content: "Hello again." },
+    ],
+    modelCatalogs: { openrouter: async () => [], venice: async () => [listed(venice, "GLM", 300)], xfield: async () => [listed(xfield, "Qwen", 250)] },
+  });
   const origin = { chatId: 1 };
-  await home.worker.arrive(6, "Model: venice:" + venice, origin);
-  assert.match(home.sent.at(-1), /switched to venice/);
-  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "venice:" + venice);
-  await home.worker.arrive(7, "Hello there", origin);
-  assert.deepEqual(home.seen.map(({ provider, model }) => [provider, model]), [["venice", venice], ["venice", venice]]);
-  await home.worker.arrive(8, "Model: xfield:" + xfield, origin);
-  assert.match(home.sent.at(-1), /did not complete the tool-call check/);
-  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "venice:" + venice);
-  await home.worker.arrive(9, "Model: xfield:" + xfield, origin);
-  assert.equal((await home.store.load()).state.autonomy.settings.models.usual, "xfield:" + xfield);
-  await home.worker.arrive(10, "Model status", origin);
-  assert.match(home.sent.at(-1), /Usual model: xfield/);
-  assert.equal(home.seen.length, 4);
-  await home.worker.arrive(11, "Model: default", origin);
-  assert.equal((await home.store.load()).state.autonomy.settings.models?.usual, undefined);
-  assert.equal(home.seen.length, 4);
-  await home.worker.arrive(12, "Hello again", origin);
+  const usualChoice = async () => (await home.store.load()).state.autonomy.settings.models?.usual;
+  assert.equal(home.seen.length, 0);
+  await home.worker.arrive(6, "Can you use GLM 5.2 through Venice for our chats from now on?", origin);
+  assert.equal(home.sent.at(-1), "I’ve switched to GLM 5.2 on Venice.");
+  assert.equal(await usualChoice(), "venice:" + venice);
+  const beforeStatus = home.seen.length;
+  await home.worker.arrive(7, "Which model are you using right now?", origin);
+  assert.equal(home.sent.at(-1), "I’m using GLM 5.2 on Venice.");
+  assert.equal(home.seen.slice(beforeStatus).length, 1);
+  assert.match(home.seen[beforeStatus].messages.map(message => message.content).join("\n"), /"usualModel":"venice:zai-org-glm-5-2"/u);
+  await home.worker.arrive(8, "Try using the xField Qwen model for our chats.", origin);
+  assert.equal(home.sent.at(-1), "The Qwen tool check failed. I’m still on Venice.");
+  assert.equal(await usualChoice(), "venice:" + venice);
+  await home.worker.arrive(9, "Try that xField switch again, please.", origin);
+  assert.equal(await usualChoice(), "xfield:" + xfield);
+  await home.worker.arrive(10, "Let’s go back to whichever model you started with.", origin);
+  assert.equal(await usualChoice(), undefined);
+  assert.equal(home.sent.at(-1), "Back on my startup model.");
+  await home.worker.arrive(11, "Hello again", origin);
   assert.equal(home.seen.at(-1).provider, undefined);
 });

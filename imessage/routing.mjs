@@ -1,4 +1,3 @@
-export const executiveReplyPrefix = "Assistant · ";
 export const executiveTextPrefix = /^\/ea(?=\s|$)/i;
 export const imessagePhonePattern = /^\+[1-9][0-9]{7,14}$/;
 

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-07
+
+### Changed
+
+- Replies arrive without an assistant label. For longer work the assistant can write a brief acknowledgment and choose a fitting reaction.
+- Ask about the current model or request a switch in ordinary language. Checking for finished coding runs can happen while the assistant answers an incoming text.
+
 ## [0.23.1] - 2026-12-07
 
 ### Fixed

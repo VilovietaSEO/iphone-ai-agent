@@ -152,7 +152,7 @@ const args = process.argv.slice(2);
 assert.equal(args.length, 10);
 assert.deepEqual(args.slice(0, -1), [
   "send", "--to", ${JSON.stringify(owner)},
-  "--text=Assistant · I couldn't format the document. I attached the Markdown.",
+  "--text=I couldn't format the document. I attached the Markdown.",
   "--service", "imessage", "--no-sms-fallback", "--json", "--file",
 ]);
 const attachment = args.at(-1);
@@ -164,7 +164,7 @@ const receipt = { status: "sent" };
 await writeFile(${JSON.stringify(receipt)}, JSON.stringify({ attachment, receipt }));
 process.stdout.write(JSON.stringify(receipt));
 `);
-  await macMessages(binary, owner).send("Assistant · Here is the report.", {
+  await macMessages(binary, owner).send("Here is the report.", {
     title, markdown: original, format: "rtf",
   });
   assert.deepEqual(await readFile(capture), Buffer.from(original));
@@ -190,7 +190,7 @@ import { copyFile, stat, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 
 const args = process.argv.slice(2);
-assert.deepEqual(args.slice(0, -1), ["send", "--to", ${JSON.stringify(owner)}, "--text=Assistant · Run this on your MacBook.", "--service", "imessage", "--no-sms-fallback", "--json", "--file"]);
+assert.deepEqual(args.slice(0, -1), ["send", "--to", ${JSON.stringify(owner)}, "--text=Run this on your MacBook.", "--service", "imessage", "--no-sms-fallback", "--json", "--file"]);
 const attachment = args.at(-1);
 assert.equal(basename(attachment), "connect-macbook.command");
 assert.equal((await stat(attachment)).mode & 0o777, 0o700);
@@ -199,14 +199,14 @@ await writeFile(${JSON.stringify(receipt)}, JSON.stringify({ attachment }));
 process.stdout.write(JSON.stringify({ status: "sent" }));
 `);
   const messages = macMessages(binary, owner);
-  await messages.send("Assistant · Run this on your MacBook.", { title: "connect-macbook.command", format: "file", path: source, caption: "Run this on your MacBook." });
+  await messages.send("Run this on your MacBook.", { title: "connect-macbook.command", format: "file", path: source, caption: "Run this on your MacBook." });
   assert.equal(await readFile(capture, "utf8"), script);
   const sent = JSON.parse(await readFile(receipt, "utf8"));
   await assert.rejects(access(sent.attachment), { code: "ENOENT" }, "the copy that was offered to Messages is deleted after the receipt");
   assert.equal(await readFile(source, "utf8"), script, "the file the assistant keeps is left where it was");
   await rm(receipt);
   for (const path of [join(directory, "made", "connect-studio.command"), join(directory, "imessage.mjs"), "/etc/hosts"]) {
-    await assert.rejects(messages.send("Assistant · Run this on your MacBook.", { title: "x", format: "file", path, caption: "x" }), `a file at ${path} was sent`);
+    await assert.rejects(messages.send("Run this on your MacBook.", { title: "x", format: "file", path, caption: "x" }), `a file at ${path} was sent`);
   }
   await assert.rejects(access(receipt), { code: "ENOENT" }, "nothing reached Messages for a file that is missing or is not a setup file");
 });

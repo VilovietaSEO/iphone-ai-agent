@@ -9,7 +9,6 @@ import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
 import { recordActivity } from "../autonomy/todos.mjs";
 import { eventKey } from "../autonomy/unprompted-text-gate.mjs";
 import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
-import { executiveReplyPrefix } from "./routing.mjs";
 
 const gmailConnectRequest = /^(?:please\s+)?(?:connect|link|authorize|set up) (?:my |another )?gmail[.!?]*$/i;
 const gmailLinkRequest = /^(?:(?:send|text) me (?:the )?)?gmail (?:sign[- ]in|oauth|connect)(?: link)?[.!?]*$/i;
@@ -100,12 +99,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-function ownerModelCommand(text) {
-  const value = text.trim();
-  return /^model status[.!?]?$/iu.test(value) ? [value] : /^model:\s*(\S+)\s*$/iu.exec(value);
-}
-
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, acknowledgeAfterMs = 10_000, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
   let tail = Promise.resolve();
   const work = new Set();
   const deadline = new AbortController();
@@ -250,7 +244,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   async function deliver(body, attachment, { reportUnknown = true } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
-      await send(body ? executiveReplyPrefix + body : "", attachment);
+      await send(body ?? "", attachment);
       return "accepted";
     } catch {
       recordFailure("messages_send_unknown");
@@ -301,6 +295,18 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
 
   const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false, hasPendingOwnerMessages: () => pendingOwnerRows.size > 0 });
 
+  let agentNotices;
+  function notifyFinishedAgents() {
+    if (!agents || pendingOwnerRows.size || closing) return;
+    if (agentNotices) return agentNotices;
+    agentNotices = track((async () => {
+      const { state } = await store.load();
+      if (!pendingOwnerRows.size && !closing) await tellAgentRuns(state);
+    })().catch(() => log("The agent completion notices could not be checked."))
+      .finally(() => { agentNotices = undefined; }));
+    return agentNotices;
+  }
+
   async function tellAgentRuns(state) {
     const ended = agents ? await agents.finished().catch(() => {
       log("The ended agent runs could not be read.");
@@ -316,7 +322,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
         log("An agent completion text could not be prepared. It is still pending.");
         continue;
       }
-      if (closing || deadline.signal.aborted) return;
+      if (closing || deadline.signal.aborted || pendingOwnerRows.size) return;
       if (!parts.length || !await agents.claimNotice(run.id).catch(() => {
         log("The agent completion text claim could not be saved.");
         return false;
@@ -331,19 +337,12 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function receive(rowid, text, origin) {
+  async function receive(rowid, text, origin, timing) {
     const { state: workerState, revision } = await store.load();
+    timing.stateLoaded = performance.now();
     deadline.signal.throwIfAborted();
     if (ownerRowSettled(workerState, rowid)) {
       pendingOwnerRows.delete(rowid);
-      return;
-    }
-    const modelControl = autonomy?.commandModel && ownerModelCommand(text);
-    if (modelControl) {
-      const result = await autonomy.commandModel(workerState, modelControl[1], deadline.signal);
-      const saved = await commitOwnerState(workerState, revision, [rowid]);
-      loop?.observe(saved.state);
-      await deliver(result);
       return;
     }
     const approval = ownerApprovalCommand(text);
@@ -436,7 +435,6 @@ ${link}`);
     let answer;
     let acknowledgement;
     let answered = false;
-    let progressStarted = false;
     const steps = [];
     let gesture;
     let reactionDispatched = false;
@@ -448,7 +446,7 @@ ${link}`);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
         await noticed;
-        if (answered || closing || progressStarted || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        if (answered || acknowledgement || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
         // imsg reacts to the latest or selected message. Text delivery waits once this starts.
         reactionDispatched = true;
         let sent = false;
@@ -466,20 +464,19 @@ ${link}`);
       })()) };
       return gesture.sent;
     } : undefined;
-    const nudge = tap ? setTimeout(() => { void tap("like"); }, acknowledgeAfterMs / 2) : undefined;
-    const progress = setTimeout(() => {
-      progressStarted = true;
-      acknowledgement = track((async () => {
-        if (reactionDispatched) await gesture.sent;
-        if (!answered && !closing && !turn.controller.signal.aborted) {
-          await deliver(progressLine(steps) ?? "Still working on this.");
-        }
-      })());
-    }, acknowledgeAfterMs);
     const onProgress = names => { steps.push(...names); };
     const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, talk: recentTalk(workerState.history) };
     turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
+    const acknowledge = reply => {
+      const stillCurrent = () => !closing && !turn.controller.signal.aborted && rowid === highestOfferedOwnerRow;
+      if (answered || acknowledgement || !stillCurrent()) return false;
+      acknowledgement = track((async () => {
+        if (reactionDispatched) await gesture.sent;
+        if (stillCurrent()) await deliver(reply);
+      })());
+      return true;
+    };
     const originalGoals = workerState.autonomy?.goals ?? [];
     const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
     let continuation;
@@ -508,8 +505,9 @@ ${link}`);
       for (const item of [...turn.inbox, ...turn.taken, ...turn.stops]) item.text = rewrite(item.text);
       rewriteOwnerWords(workerState, rewrite);
     };
+    timing.modelStarted = performance.now();
     try {
-      answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, onUsage: tokens => transcript?.observe(tokens),
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, acknowledge, onUsage: tokens => transcript?.observe(tokens),
         sourceRow: rowid, canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
@@ -544,10 +542,9 @@ ${link}`);
           `${checked ? ` after checking ${checked}` : ""}, on: ${text.replace(/\s+/g, " ").slice(0, 70)}`);
       }
     } finally {
+      timing.modelFinished = performance.now();
       if (!continuation) running = undefined;
       answered = true;
-      clearTimeout(progress);
-      clearTimeout(nudge);
       if (noticed) {
         presenceCleanup = track(noticed.then(async () => {
           if (reactionDispatched) await gesture.sent;
@@ -582,6 +579,7 @@ ${link}`);
     }
     // Commit schedule edits and claim the text together before touching Messages.
     const committed = await commitOwnerState(proposedWorkerState, revision, [rowid, ...absorbed.map(item => item.rowid)]);
+    timing.committed = performance.now();
     deadline.signal.throwIfAborted();
     if (continuation) {
       if (!ownerRowSettled(committed.state, rowid)) throw new Error("Owner turn settlement was unconfirmed.");
@@ -601,6 +599,7 @@ ${link}`);
     let transcriptText = tapbackText;
     if (!tapbackText) {
       const delivery = await deliverAnswer(answer);
+      timing.sent = performance.now();
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
       const annotation = deliveryAnnotation(receipt);
@@ -693,8 +692,9 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
+    const timing = { admitted: performance.now() };
     const item = { rowid, text };
-    const activeTurn = allowSteering && !ownerApprovalCommand(text) && !ownerModelCommand(text) ? running : undefined;
+    const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
     let decision;
     if (activeTurn) {
       // A newer row can still stop or amend a staged goal while its judge is running.
@@ -706,7 +706,21 @@ ${link}`);
     // in a different order. Classification and cancellation run outside this queue.
     const job = serial(async () => {
       await decision;
-      if (pendingOwnerRows.has(rowid)) return receive(rowid, text, origin);
+      if (!pendingOwnerRows.has(rowid)) return;
+      timing.started = performance.now();
+      try {
+        return await receive(rowid, text, origin, timing);
+      } finally {
+        const finished = performance.now();
+        if (finished - timing.admitted >= 2_000) {
+          const pieces = [["queue", "admitted", "started"], ["state", "started", "stateLoaded"],
+            ["preparation", "stateLoaded", "modelStarted"], ["model and tools", "modelStarted", "modelFinished"],
+            ["commit", "modelFinished", "committed"], ["send", "committed", "sent"]];
+          const durations = pieces.filter(([, from, to]) => timing[from] !== undefined && timing[to] !== undefined)
+            .map(([label, from, to]) => `${label} ${Math.round(timing[to] - timing[from])}ms`);
+          log(`Owner turn timing: ${Math.round(finished - timing.admitted)}ms total, ${durations.join(", ")}.`);
+        }
+      }
     });
     item.completed = job.then(async completion => {
       if (!completion) return;
@@ -726,13 +740,13 @@ ${link}`);
     return track(admit(rowid, text, origin, allowSteering));
   }
 
-  function scheduledTick() {
-    return serial(async () => {
+  async function scheduledTick() {
+    const notices = notifyFinishedAgents();
+    const next = await serial(async () => {
       const { state, revision } = await store.load();
       deadline.signal.throwIfAborted();
       loop?.observe(state);
-      await tellAgentRuns(state);
-      deadline.signal.throwIfAborted();
+      if (pendingOwnerRows.size) return now() + 1_000;
       if (checkpointPlan(state, now())) void compactHistory();
       void compactTranscript();
       const activeScheduledTasks = state.tasks.filter(task => task.enabled && !(task.origin === "self" && state.autonomy?.paused))
@@ -812,6 +826,8 @@ ${link}`);
       const next = Math.min(...state.tasks.filter(item => item.enabled).map(item => item.nextAt));
       return Number.isFinite(next) ? next : null;
     });
+    await notices;
+    return next;
   }
 
   const worker = {

@@ -153,7 +153,7 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
             if (typeof attachment.markdown !== "string") throw error;
             file = join(directory, "iPhone AI Agent.md");
             await writeFile(file, attachment.markdown, { mode: 0o600 });
-            if (text) text = "Assistant · I couldn't format the document. I attached the Markdown.";
+            if (text) text = "I couldn't format the document. I attached the Markdown.";
           }
         }
         const args = directSendArgs(owner, text).filter(arg => arg !== "--text=");
