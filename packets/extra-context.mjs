@@ -99,7 +99,7 @@ export function runHeader(runRequest, state) {
     runRequest.instruction,
     runRequest.category === "watch"
       ? "Finish with report_scheduled_result. Return quiet when there is nothing useful, or deferred when it should be checked next time. Before you write a notice, check whether Alex already handled it, the plan changed, or he already got the same information. Before chasing a deadline, look for evidence that the work was done. If you still cannot tell and it matters now, say what you checked and make it easy for him to say it is handled. Report what is still useful and true now. A notice must cite evidence IDs from this run. Reuse the event key for the same issue."
-      : "Finish with report_scheduled_result. Cover the saved scope and state material gaps. Check the latest conversation and current records for changes that affect the result. Deliver what Alex asked for and word it around what is true now. The message is the text Alex reads on his phone, so it holds no evidence IDs, call IDs or tool names.",
+      : "Finish with report_scheduled_result. Cover the saved scope. Verify the current records and latest relevant threads before you recap, remind, or act. If the first source cannot settle an important point, continue the read or check another permitted source that owns it. Only report an outstanding point when a concrete blocker persists, and say what you tried. Deliver what Alex asked for and word it around what is true now. The message is the text Alex reads on his phone, so it holds no evidence IDs, call IDs or tool names.",
   ].join("\n\n");
 }
 

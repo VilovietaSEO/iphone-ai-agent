@@ -1,3 +1,4 @@
+import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
@@ -743,7 +744,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     if (deferred) {
       await box.ready();
       void mcp.refresh?.();
-      const allowed = resumedContinuation ? discoveredContinuationRead : tool => tool.kind === "read" || tool.kind === "write";
+      const allowed = resumedContinuation ? discoveredContinuationRead
+        : tool => tool.kind === "read" ||
+          (tool.kind === "write" && (!runRequest || !tool.name.startsWith("crm_")));
       const changing = tool => ({ ...tool, write: true, outward: true,
         describe: change => `${tool.name}: ${tool.description.split("\n")[0].slice(0, 300)}\nWith: ${JSON.stringify(change).slice(0, 6000)}`,
         run: async args => {
@@ -824,6 +827,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
+    const crmEvidence = runRequest ? createCrmEvidence() : undefined;
     const offerReferences = new Map();
     const meetingEvidence = new Set();
     const meetingMemoryTools = runRequest?.category === "upkeep" && runRequest.focus?.kind === "prep" && durableStore
@@ -872,7 +876,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const said = () => (steered.length ? `${text}\n\nThen, while the assistant was working on that, he texted:\n${steered.join("\n")}` : text);
     const signal = AbortSignal.any([AbortSignal.timeout(runRequest?.timeoutMs ?? (runRequest?.category === "briefing" ? 900_000 : runRequest ? 300_000 : 480_000)),
       ...[hooks?.signal, runRequest?.signal].filter(Boolean)]);
-    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, onExternalEffect, mayProceed, skills: () => [...activeSkills],
+    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed, skills: () => [...activeSkills],
       said, talk: () => talk, canStartGoal: () => !hooks?.signal?.aborted && hooks?.canStartGoal?.() !== false });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = session?.report ?? report;
@@ -1202,6 +1206,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             }
             if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
+              if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
+                crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);
+              }
               if (runRequest?.category === "upkeep" && !runRequest.focus && scopedConnectorReads.has(tool) &&
                   offerSourceArguments.has(result) && offerReferences.size < 16) {
                 const reference = offerSource(name, offerSourceArguments.get(result), result);

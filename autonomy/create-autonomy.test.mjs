@@ -1,3 +1,4 @@
+import { createCrmEvidence } from "./crm-evidence.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
@@ -84,6 +85,19 @@ function fakeVault(seed = {}) {
       throw new Error("unexpected tool " + name);
     },
   };
+}
+
+const crmThread = (body, from = "Sam Lee <sam@acme.example>") => ({ ok: true, messages: [{
+  from, subject: "Renewal reply", text: body, sentAt: "2026-11-30T16:00:00Z",
+}] });
+
+function fixtureCrmEvidence(evidenceId, body, from) {
+  const evidence = createCrmEvidence();
+  evidence.observe(evidenceId, "gmail_get_thread", { threadId: "fixture-thread" }, crmThread(body, from));
+  evidence.observe("fixture-contact", "crm_person_get", { entityId: person }, {
+    ok: true, record: { entityId: person, displayName: "Sam Lee", props: { email: "sam@acme.example" } },
+  });
+  return evidence;
 }
 
 function stateStore(initial = fresh()) {
@@ -542,7 +556,7 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.doesNotMatch(autonomy.context.systemText, /Newsletters/, "the system text never changes");
   assert.match(autonomy.context.packetsText(), /### Never tell me about\n- Newsletters\./, "the packets message shows the edit on the next message");
 
-  const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]) });
+  const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]), crmEvidence: fixtureCrmEvidence("read-9", "Sam confirmed the date.") });
   assert.equal(sweep.report.name, "report_upkeep");
   assert.match((await run(sweep, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Be louder.", evidence: "read-9" })).error, /goes in MEMORY/);
   assert.match((await run(sweep, "standing_note_edit", { note: "memory", action: "add", section: "Facts", line: "Acme renews 2026-12-15.", evidence: "made-up" })).error, /evidence ID of a successful read/);
@@ -558,7 +572,7 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.equal((await run(sweep, "crm_log_activity", logged)).saved, true);
   assert.equal((await run(sweep, "crm_log_activity", logged)).saved, true);
   assert.equal(mcp.calls.filter(item => item.name === "crm_activity_append").length, 1, "one session reuses its verified result");
-  const laterSweep = autonomy.session({ state, text: "Next sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]) });
+  const laterSweep = autonomy.session({ state, text: "Next sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-9"]), crmEvidence: fixtureCrmEvidence("read-9", "Sam confirmed the date.") });
   assert.equal((await run(laterSweep, "crm_log_activity", logged)).saved, true);
   const keys = mcp.calls.filter(item => item.name === "crm_activity_append").map(item => item.args.idempotencyKey);
   assert.equal(keys.length, 2);
@@ -702,7 +716,8 @@ test("a self-schedule conflict in the final revision preserves current state and
       const serial = job => (tail = tail.then(job, job));
       const assistant = { async run(state, task) {
         runs++;
-        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills });
+        const sweep = autonomy.session({ state, text: task.title, task, supported: new Set(["read-1"]), skills: allPacketSkills,
+          crmEvidence: fixtureCrmEvidence("read-1", "Please add Confirmed provider task to the list.") });
         if (nightly) {
           assert.equal((await run(sweep, "standing_note_edit", { note: "agents", action: "add", section: "Lessons",
             line: "Lead with concrete meeting decisions." })).saved, true);
@@ -1526,10 +1541,10 @@ test("it keeps CRM records current on its own, and can only add or change, never
   assert.deepEqual([created.baseRevision, created.entityId, created.content], [0, undefined, "2026-11-30: Asked for a proposal. (source: Alex's text)"]);
   assert.match((await run(chat, "crm_save_organization", { source: "Alex's text", appendNote: "No name." })).error, /needs a name/);
 
-  const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-7"]) });
+  const sweep = autonomy.session({ state, text: "Upkeep sweep", task: { category: "upkeep", journal: [] }, supported: new Set(["read-7"]), crmEvidence: fixtureCrmEvidence("read-7", "Met today.") });
   assert.match((await run(sweep, "crm_save_person", { entityId: person, source: "calendar", appendNote: "Met today." })).error, /evidence ID/);
   assert.match((await run(sweep, "crm_save_person", { entityId: person, source: "calendar", relationshipStatus: "inactive", evidence: "read-7" })).error, /Only Alex/);
-  assert.equal((await run(sweep, "crm_save_person", { entityId: person, source: "Calendar event 2026-11-30", appendNote: "Met today.", evidence: "read-7" })).saved, true,
+  assert.equal((await run(sweep, "crm_save_person", { entityId: person, source: "fixture-thread", appendNote: "Met today.", evidence: "read-7" })).saved, true,
     "a sweep updates records on its own, from something it read");
 
   stored.relationshipStatus = "archived";
@@ -1545,7 +1560,7 @@ test("it keeps CRM records current on its own, and can only add or change, never
 });
 
 test("CRM record and work mutations require a positive receipt before counting a change", async () => {
-  const recordArgs = { displayName: "Fixture contact", relationshipTypes: ["prospect"], source: "Fixture source", evidence: "read-1" };
+  const recordArgs = { displayName: "Fixture contact", relationshipTypes: ["prospect"], source: "fixture-thread", evidence: "read-1" };
   const workArgs = { title: "Fixture task", entityIds: [person], evidence: "read-1" };
   const malformed = [
     {},
@@ -1575,7 +1590,8 @@ test("CRM record and work mutations require a positive receipt before counting a
       const { autonomy } = await started({ mcp });
       const state = fresh();
       const task = { category: "upkeep", journal: [], effectJournal: [] };
-      const sweep = autonomy.session({ state, text: "Sweep", task, supported: new Set(["read-1"]), onExternalEffect: () => dispatched++ });
+      const sweep = autonomy.session({ state, text: "Sweep", task, supported: new Set(["read-1"]), crmEvidence: fixtureCrmEvidence("read-1",
+        "This is a prospect. Fixture task and relation.", ["Fixture contact <fixture@example.com>", "Sam Lee <sam@acme.example>"]), onExternalEffect: () => dispatched++ });
       const changed = await run(sweep, toolName, args);
       assert.equal(changed.outcome, "unknown");
       assert.match(changed.error, /did not confirm whether the write took effect/);
@@ -1686,7 +1702,8 @@ test("a CRM receipt ID cannot confirm a different operation or entity", async ()
   const { autonomy } = await started({ mcp });
   const state = fresh();
   const task = { category: "upkeep", journal: [], effectJournal: [] };
-  const chat = autonomy.session({ state, text: "Record tasks", task, supported: new Set(["read-1"]) });
+  const chat = autonomy.session({ state, text: "Record tasks", task, supported: new Set(["read-1"]),
+    crmEvidence: fixtureCrmEvidence("read-1", "Please track Original task. Different entity. Different operation.") });
   const args = { title: "Original task", evidence: "read-1" };
   const first = await run(chat, "crm_add_task", args);
   assert.equal(first.outcome, "confirmed");
@@ -1722,7 +1739,8 @@ test("confirmed CRM work returns a normalized record and counts once within its 
   const state = { ...fresh(), autonomy: { counters: { day: "2026-11-30", edits: 0, crm: 99 } } };
   const task = { category: "upkeep", journal: [], effectJournal: [] };
   const supported = new Set(["read-1"]);
-  const sweep = autonomy.session({ state, text: "Sweep", task, supported });
+  const crmEvidence = fixtureCrmEvidence("read-1", "Please track Fixture task. Second fixture task.");
+  const sweep = autonomy.session({ state, text: "Sweep", task, supported, crmEvidence });
   const args = { title: "Fixture task", entityIds: [person], evidence: "read-1" };
   const first = run(sweep, "crm_add_task", args);
   await held.promise;
@@ -1742,7 +1760,7 @@ test("confirmed CRM work returns a normalized record and counts once within its 
   assert.equal(state.autonomy.counters.crm, 100);
   assert.equal(task.journal.length, 1);
   assert.equal(task.effectJournal.length, 1);
-  const later = autonomy.session({ state, text: "Another sweep", task, supported });
+  const later = autonomy.session({ state, text: "Another sweep", task, supported, crmEvidence });
   assert.match((await run(later, "crm_add_task", args)).error, /write limit/);
   assert.equal(writes.length, 1);
 });
@@ -3292,8 +3310,8 @@ test("MCP Scraper tools are named and not loaded: it searches, the tool is offer
   await home.assistant.run((await home.store.load()).state, { category: "upkeep", title: "Upkeep sweep", instruction: "Sweep.", nextAt: quiet, journal: [] });
   assert.ok(seen.at(-1).tools.includes("search_tools") && seen.at(-1).tools.includes("instagram_reel_transcript") && !seen.at(-1).tools.includes("gmail_search_messages"),
     "a sweep reaches MCP Scraper the same way: the search tool, plus what was used lately");
-  assert.match(seen.at(-1).help.search_tools, /Tools that change something\. In a run they are for what the run itself calls for, and anything Alex would want a say in is held:\n/,
-    "a run nobody asked for sees the tools that change things too, and each use is judged");
+  assert.doesNotMatch(seen.at(-1).help.search_tools, /crm_deal_upsert/,
+    "a raw CRM writer is available in owner chat and hidden from unattended runs");
 });
 
 test("names are loaded exactly, a wrong name is reported, and a companion status tool comes with its tool", async () => {
@@ -3335,6 +3353,7 @@ test("a tool that changes something loads like any other, and runs only when he 
 
 test("any run can make a change the run calls for, each one judged against what the run is, and a held change can be argued once", async () => {
   const catalog = [entry("audit_site", "Start a technical audit of a website.", { kind: "write" }), entry("check_site_export", "Poll a background site job.", { kind: "write" }),
+    entry("site_listing_update", "Update a listing for the site.", { kind: "write" }),
     entry("crm_deal_upsert", "Create or update a deal in the CRM.", { kind: "write" })];
   const watch = origin => ({ id: "aaaaaaaa-2222-4333-8444-555555555555", title: "Riverside audit", instruction: "Start the technical audit of riverside.example and say when it is done.",
     category: "watch", firstAt: "2026-11-30T09:00:00-07:00", frequency: "daily", enabled: true, nextAt: morning - minute,
@@ -3343,7 +3362,7 @@ test("any run can make a change the run calls for, each one judged against what 
   const asked = [];
   const judge = judgeBy({ announcement: "answer", go_ahead: context => {
     asked.push(context);
-    return /\n(?:audit_site|check_site_export): /.test(context) || /second look[\s\S]*the deal he asked me to keep/.test(context) ? "go" : "ask_first";
+    return /\n(?:audit_site|check_site_export): /.test(context) || /second look[\s\S]*the listing he asked me to keep/.test(context) ? "go" : "ask_first";
   } });
   const start = async (origin, replies) => {
     const home = await household({ catalog, judge, replies, seed: state => { state.tasks.push(watch(origin)); } });
@@ -3352,23 +3371,25 @@ test("any run can make a change the run calls for, each one judged against what 
     return home;
   };
   const deal = { name: "Riverside" };
-  const his = await start("owner", [call("search_tools", { query: "select:audit_site,check_site_export,crm_deal_upsert" }, "t1"),
-    call("audit_site", { url: "https://riverside.example" }, "a1"), call("check_site_export", { jobId: "job-1" }, "c1"), call("crm_deal_upsert", deal, "d1"),
-    call("second_look", { tool: "crm_deal_upsert", arguments: deal, why: "This is the deal he asked me to keep current for Riverside." }, "l1"), call("crm_deal_upsert", deal, "d2"),
-    call("second_look", { tool: "crm_deal_upsert", arguments: { name: "Somebody else" }, why: "A different deal that was never held." }, "l2"),
+  const his = await start("owner", [call("search_tools", { query: "select:audit_site,check_site_export,site_listing_update,crm_deal_upsert" }, "t1"),
+    call("audit_site", { url: "https://riverside.example" }, "a1"), call("check_site_export", { jobId: "job-1" }, "c1"), call("site_listing_update", deal, "d1"),
+    call("second_look", { tool: "site_listing_update", arguments: deal, why: "This is the listing he asked me to keep current for Riverside." }, "l1"), call("site_listing_update", deal, "d2"),
+    call("second_look", { tool: "site_listing_update", arguments: { name: "Somebody else" }, why: "A different deal that was never held." }, "l2"),
     call("report_scheduled_result", { disposition: "notice", message: "The Riverside audit is done.", eventKey: "riverside-audit", evidence: ["c1"] }, "done")]);
   await his.worker.tick();
-  assert.deepEqual(made.map(item => item.name), ["audit_site", "check_site_export", "crm_deal_upsert"],
-    "the audit and the check on it go ahead; the deal is held, argued once, cleared and then made");
+  const loaded = JSON.parse(his.seen[1].messages.at(-1).content);
+  assert.deepEqual(loaded.notFound, ["crm_deal_upsert"], "background work cannot load a raw CRM writer");
+  assert.deepEqual(made.map(item => item.name), ["audit_site", "check_site_export", "site_listing_update"],
+    "the audit and the check on it go ahead; the listing is held, argued once, cleared and then made");
   assert.match(asked[0], /^The scheduled task Alex set up, as it was saved when he asked for it:\nRiverside audit\nStart the technical audit of riverside\.example and say when it is done\.\n\nThe change his assistant wants to make while carrying it out:\naudit_site: /,
     "the judgment is made against the task he set up, since no text of his is in a scheduled run");
   assert.match(JSON.parse(his.seen[4].messages.at(-1).content).error, /did not look like something the run calls for or Alex would wave through[\s\S]*make your case with second_look/);
-  assert.match(asked.at(-1), /crm_deal_upsert: [\s\S]*This was held once and the assistant is asking for a second look\. Its own case for going ahead, which is its reasoning and not his words:\nThis is the deal he asked me to keep current for Riverside\.$/);
+  assert.match(asked.at(-1), /site_listing_update: [\s\S]*This was held once and the assistant is asking for a second look\. Its own case for going ahead, which is its reasoning and not his words:\nThis is the listing he asked me to keep current for Riverside\.$/);
   assert.deepEqual(JSON.parse(his.seen[5].messages.at(-1).content), { cleared: true, next: "Call the tool again now with the same arguments." });
   assert.match(JSON.parse(his.seen[7].messages.at(-1).content).error, /Nothing with that tool and those exact arguments is being held/);
-  assert.match(his.seen[0].help.search_tools, /Tools that change something\. In a run they are for what the run itself calls for, and anything Alex would want a say in is held:\naudit_site, check_site_export, crm_deal_upsert/);
+  assert.match(his.seen[0].help.search_tools, /Tools that change something\. In a run they are for what the run itself calls for, and anything Alex would want a say in is held:\naudit_site, check_site_export, site_listing_update/);
   assert.deepEqual(his.sent, ["Assistant · The Riverside audit is done."], "what the check returned is evidence the report can stand on");
-  assert.match(JSON.stringify((await his.store.load()).state), /Went ahead after a second look: crm_deal_upsert/, "going ahead after a second look is on the record");
+  assert.match(JSON.stringify((await his.store.load()).state), /Went ahead after a second look: site_listing_update/, "going ahead after a second look is on the record");
 
   made.length = 0;
   const own = await start("self", [call("search_tools", { query: "select:audit_site" }, "t1"), call("audit_site", { url: "https://riverside.example" }, "a1"),
@@ -3663,14 +3684,22 @@ test("the daily CRM update is a scheduled task that can add people, and it repor
     seedSchedules(next, morning - 86_400_000);
     next.tasks = next.tasks.filter(task => task.title === "CRM update");
     next.tasks[0].nextAt = morning - minute;
-    next.autonomy = { gate: { rollup: ["Logged Sam's reply on his CRM record."] } };
-  }, replies: [call("gmail_search_messages", { query: "in:inbox newer_than:1d" }, "read-1"),
-    call("crm_save_person", { displayName: "Elaine Beatley", relationshipTypes: ["prospect"], source: "Mail thread read-1", evidence: "read-1", contact: { email: "elaine@example.com" } }, "p1"),
+    next.autonomy = { gate: { rollup: ["Logged Brian's reply on his CRM record."] } };
+  }, replies: [call("gmail_search_messages", { query: "in:inbox newer_than:1d" }, "preview"),
+    call("crm_save_person", { displayName: "Wrong record", relationshipTypes: ["prospect"], source: "fixture-thread", evidence: "preview" }, "p0"),
+    call("gmail_get_thread", { threadId: "fixture-thread" }, "read-1"),
+    call("crm_save_person", { displayName: "Wrong record", relationshipTypes: ["prospect"], source: "fixture-thread", evidence: "read-1" }, "wrong"),
+    call("crm_save_person", { displayName: "Elaine Beatley", relationshipTypes: ["prospect"], source: "fixture-thread", evidence: "read-1", contact: { email: "elaine@example.com" } }, "p1"),
     call("report_scheduled_result", { disposition: "notice", message: "Added Elaine Beatley to the CRM." }, "done")] });
+  home.mcp.reads.push({ name: "gmail_get_thread", description: "Read thread", inputSchema: { type: "object", properties: { threadId: { type: "string" } } } });
+  const other = home.mcp.call.bind(home.mcp);
+  home.mcp.call = (name, ...args) => name === "gmail_get_thread" ? Promise.resolve(crmThread("I am a prospect for the service.", "Elaine Beatley <elaine@example.com>")) : other(name, ...args);
   await home.worker.tick();
   assert.ok(home.seen[0].tools.includes("crm_save_person"), "a scheduled task may keep the CRM current");
-  assert.equal(JSON.parse(home.seen[2].messages.at(-1).content).error, undefined);
-  assert.ok(home.mcp.calls.some(item => item.name === "crm_person_upsert"));
+  assert.match(JSON.parse(home.seen[2].messages.at(-1).content).error, /did not verify/);
+  assert.match(JSON.parse(home.seen[4].messages.at(-1).content).error, /did not verify/);
+  assert.equal(JSON.parse(home.seen[5].messages.at(-1).content).error, undefined);
+  assert.equal(home.mcp.calls.filter(item => item.name === "crm_person_upsert").length, 1);
   assert.deepEqual(home.sent, ["Assistant · Added Elaine Beatley to the CRM."], "its text is its own; the handled list rides only on the morning rundown");
 });
 
@@ -4558,7 +4587,14 @@ test("focused meeting work retries only when no external write may have occurred
       }
       const writes = () => mcp.calls.filter(item => [draft.provider, "crm_task_upsert", "memory_put"].includes(item.name)).map(item => item.name);
       const home = focus(scenario.kind, mcp);
-      home.script.push(call("gmail_search_messages", {}, "read"), call(scenario.tool, scenario.args),
+      let read = call("gmail_search_messages", {}, "read");
+      if (scenario.tool === "crm_add_task") {
+        const other = mcp.call.bind(mcp);
+        mcp.reads.push({ name: "gmail_get_thread", description: "Read thread", inputSchema: { type: "object", properties: { threadId: { type: "string" } } } });
+        mcp.call = (name, ...args) => name === "gmail_get_thread" ? Promise.resolve(crmThread("Fixture CRM task. Fixture evidence.")) : other(name, ...args);
+        read = call("gmail_get_thread", { threadId: "fixture-thread" }, "read");
+      }
+      home.script.push(read, call(scenario.tool, scenario.args),
         call("self_schedule_create", { title: "Fixture watch", instruction: "Check the fixture.",
           firstAt: new Date(home.at + minute).toISOString(), frequency: "once" }),
         new Error(privateFailure));
