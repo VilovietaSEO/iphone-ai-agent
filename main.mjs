@@ -51,6 +51,7 @@ import { macMessages, ownerRoute } from "./imessage/mac-messages.mjs";
 import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/voice-messages.mjs";
 import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
+import { canUseConsole } from "./imessage/desktop-session.mjs";
 import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
 import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
 
@@ -393,10 +394,12 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
-      react: config.tapbacksEnabled ? messages.react : undefined,
-      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure }) : undefined,
+      react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
+      presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
+      writeCheckIn: assistant.checkIn,
+      parallelRequests: true,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
       countGmail: mcp.connected ? async () => {
@@ -431,6 +434,9 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       baseline: worker.baseline,
       route: watchEvent => ownerRoute(watchEvent, { owner, directAfter, voice, media, signal: abort.signal }),
       verifyChat: messages.verifyChat,
+      observeAdmission: ({ total, verification }) => {
+        if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
+      },
       admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
       wakeTimers() {
         timer.wake();

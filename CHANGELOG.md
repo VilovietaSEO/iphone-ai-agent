@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-07
+
+### Changed
+
+- For longer requests, the assistant can acknowledge with a native Tapback when available or a short text. It sees which replies were delivered and when, so a progress text can add a verified milestone without repeating the opener.
+- Independent questions can start in their own model session and reply while earlier work is still running. Additions and stop requests still apply to the work they refer to.
+- Reports can include a separate Messages text with a recommendation and a decision you can reply to without opening the attachment.
+
+### Fixed
+
+- A model’s empty check-in choice stays quiet instead of appearing as “null”.
+- Tapbacks and typing indicators use the current foreground Mac account and screen lock after switching users. Run the agent in the signed-in Messages account’s graphical session for these controls.
+
 ## [0.24.0] - 2026-12-07
 
 ### Changed

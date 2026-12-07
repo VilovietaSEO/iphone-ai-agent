@@ -158,7 +158,7 @@ When each one is offered differs, so the last column says.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `format_markdown_document` | Finish this reply by sending a formatted document with its caption. | In a conversation only, never in background work. |
+| `format_markdown_document` | Finish with a formatted document and its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
 | `recall_search` | Look up current durable memory, saved chats and ongoing or recently completed work. | In a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |

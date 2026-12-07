@@ -10,11 +10,13 @@ const clearMessageBox = ["-e", "tell application \"Messages\" to activate",
   "-e", "keystroke \"a\" using command down", "-e", "key code 51", "-e", "end tell"];
 
 export function createPresence({
-  owner, level = presenceLevel.full, run = runProgram, log = () => {}, recordFailure = () => {}, settleMs = 1_500, refreshMs = 25_000,
+  owner, level = presenceLevel.full, run = runProgram, log = () => {}, recordFailure = () => {}, settleMs = 1_500, refreshMs = 8_000,
+  canUseConsole,
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   if (!ownerNumber.test(owner ?? "")) throw new Error("Invalid assistant owner number.");
   let conversationFailed = false;
+  let consoleUnavailable = false;
   let typingFailed = false;
   let typingTimer;
   let refreshing;
@@ -22,6 +24,12 @@ export function createPresence({
 
   async function openConversation() {
     if (conversationFailed) return false;
+    if (canUseConsole && !(await canUseConsole())) {
+      if (!consoleUnavailable) log("Messages presence is unavailable while the assistant account is away from the active Mac console.");
+      consoleUnavailable = true;
+      return false;
+    }
+    consoleUnavailable = false;
     const opened = await run("/usr/bin/open", ["imessage://" + owner], { timeout: 10_000 });
     if (opened.code !== 0) {
       conversationFailed = true;
@@ -34,7 +42,7 @@ export function createPresence({
   }
 
   async function typeIntoMessageBox() {
-    if (typingFailed) return;
+    if (typingFailed || canUseConsole && !(await canUseConsole())) return;
     const typed = await run("/usr/bin/osascript", typeOneCharacter, { timeout: 10_000 });
     if (typed.code === 0) {
       typedSomething = true;
@@ -61,7 +69,7 @@ export function createPresence({
     clearInterval(typingTimer);
     typingTimer = undefined;
     if (refreshing) await refreshing;
-    if (!typedSomething) return;
+    if (!typedSomething || canUseConsole && !(await canUseConsole())) return;
     typedSomething = false;
     const cleared = await run("/usr/bin/osascript", clearMessageBox, { timeout: 10_000 });
     if (cleared.code !== 0) {

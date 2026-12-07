@@ -1,9 +1,14 @@
+import { replyStyle } from "./reply-style.mjs";
+import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
+import { checkedSources } from "../autonomy/checked-sources.mjs";
+import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
+import { startTurnCheckIns } from "./turn-check-ins.mjs";
 import { goalStatus } from "../autonomy/goals/goal.mjs";
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { approvalStatus, ownerApprovalCommand, ownerApprovalMode } from "../permission/owner-approval.mjs";
-import { maxSettledOwnerRows, nextOccurrence } from "../autonomy/schedules.mjs";
+import { maxSettledOwnerRows, nextOccurrence, stateSchema } from "../autonomy/schedules.mjs";
 import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../history/compaction.mjs";
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
 import { recordActivity } from "../autonomy/todos.mjs";
@@ -50,22 +55,28 @@ export function bubbles(body) {
   return texts;
 }
 
+function closingQuestion(markdown) {
+  const last = markdown.trim().split(/\n\s*\n/u).at(-1)?.trim();
+  return last && last.length <= 500 && last.endsWith("?") && !last.startsWith("#") && durableTextIsSafe(last) ? last : undefined;
+}
+
 export function formatDelivery(body) {
   if (typeof body !== "string") {
-    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body }];
+    const followUp = body.followUp?.trim() ?? (body.format === "markdown" && body.markdown?.length > 24_000 ? closingQuestion(body.markdown) : undefined);
+    return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body },
+      ...(followUp && durableTextIsSafe(followUp) ? [{ text: followUp }] : [])];
   }
   const texts = bubbles(body);
   if (texts.length <= 3) return texts.map(text => ({ text }));
+  const question = closingQuestion(body);
+  const followUp = question && !texts[0].includes(question) ? [{ text: question }] : [];
   return [{ text: `${texts[0]}\n\nThe full version is attached.`, attachment: {
     title: "iPhone AI Agent", markdown: body, format: "pdf",
-  } }];
+  } }, ...followUp];
 }
 
-const sources = [[/^gmail_|^outlook_.*message/, "your mail"], [/calendar|_events?$/, "your calendar"], [/^crm_/, "the CRM"],
-  [/^slack_/, "Slack"], [/^memory_|^standing_|^self_|^todo_|^scheduled_task_/, "my notes"], [/search_serp|youtube|extract_url/, "the web"]];
-
 export function progressLine(names) {
-  const seen = [...new Set(names.flatMap(name => sources.find(([pattern]) => pattern.test(name))?.[1] ?? []))].slice(0, 2);
+  const seen = checkedSources(names).slice(0, 2);
   return seen.length ? `Checking ${seen.join(" and ")}.` : null;
 }
 
@@ -99,8 +110,11 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, writeCheckIn, progressAfterMs = 25_000, parallelRequests = false }) {
   let tail = Promise.resolve();
+  let serialVersion = 0;
+  let serialRunning = false;
+  const ownerTurns = new Map();
   const work = new Set();
   const deadline = new AbortController();
   const captureShutdown = new AbortController();
@@ -115,6 +129,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let running;
   const pendingOwnerRows = new Set();
   let highestOfferedOwnerRow = 0;
+  let activePresence;
   let ownerSettlement;
   let settlementLoad;
   let settlementFailure;
@@ -143,7 +158,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       timer = setTimeout(() => {
         resolve({ disposition: "timeout" });
         deadline.abort();
-        running?.controller.abort(deadline.signal.reason);
+        for (const turn of ownerTurns.values()) turn.controller.abort(deadline.signal.reason);
       }, timeoutMs);
     });
     const drained = (async () => {
@@ -232,10 +247,12 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   }
 
   function serial(operation) {
-    const job = tail.then(() => {
+    const job = tail.then(async () => {
       deadline.signal.throwIfAborted();
       if (settlementFailure) throw settlementFailure;
-      return operation();
+      serialRunning = true;
+      const version = ++serialVersion;
+      try { return await operation(version); } finally { serialRunning = false; }
     });
     tail = job.catch(() => {});
     return track(job);
@@ -244,7 +261,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   async function deliver(body, attachment, { reportUnknown = true } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
-      await send(body ?? "", attachment);
+      const text = replyStyle(body ?? "");
+      if (!text && !attachment) return "suppressed";
+      await send(text, attachment);
       return "accepted";
     } catch {
       recordFailure("messages_send_unknown");
@@ -259,7 +278,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       const receipt = await deliver(part.text, part.attachment);
       if (receipt !== "accepted") break;
       // The attachment formatter can change the caption when it falls back to Markdown.
-      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : part.text);
+      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text));
     }
     const acceptedParts = accepted.length;
     const totalParts = parts.length;
@@ -337,8 +356,30 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function receive(rowid, text, origin, timing) {
+  function noticePresence(rowid) {
+    if (!presence || presenceCleanup || closing) return;
+    if (activePresence) return activePresence.rowid === rowid ? activePresence.noticed : undefined;
+    const entry = { rowid };
+    activePresence = entry;
+    entry.noticed = track(Promise.resolve().then(() =>
+      presence.noticeOwnerText(() => activePresence === entry && !closing)).catch(() => false));
+    return entry.noticed;
+  }
+
+  function clearPresence(rowid, reaction) {
+    if (activePresence?.rowid !== rowid) return;
+    const { noticed } = activePresence;
+    activePresence = undefined;
+    presenceCleanup = track(noticed.then(async () => {
+      await reaction;
+      await presence.stopTyping();
+    }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
+  }
+
+  async function receive(rowid, text, origin, timing, checkIns) {
+    const readVersion = serialRunning ? null : serialVersion;
     const { state: workerState, revision } = await store.load();
+    const readSerialVersion = !serialRunning && readVersion === serialVersion ? readVersion : null;
     timing.stateLoaded = performance.now();
     deadline.signal.throwIfAborted();
     if (ownerRowSettled(workerState, rowid)) {
@@ -431,52 +472,47 @@ ${link}`);
     if (autonomy && workerState.proactivePreference) await autonomy.adoptPreference(workerState).catch(() => log("The saved preference could not be moved into the preferences note."));
     await transcript?.seed(workerState.history).catch(() => log("The conversation transcript could not be seeded."));
     deadline.signal.throwIfAborted();
+    const originalWorkerState = parallelRequests ? structuredClone(workerState) : workerState;
     let proposedWorkerState = structuredClone(workerState);
     let answer;
-    let acknowledgement;
     let answered = false;
     const steps = [];
     let gesture;
     let reactionDispatched = false;
-    const noticed = presence && !presenceCleanup ? track(Promise.resolve()
-      .then(() => presence.noticeOwnerText(() => !answered && !closing)).catch(() => false)) : undefined;
+    const noticed = noticePresence(rowid);
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
     const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
         await noticed;
-        if (answered || acknowledgement || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        if (answered || checkIns.acknowledged || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        checkIns.suppressOpening();
         // imsg reacts to the latest or selected message. Text delivery waits once this starts.
         reactionDispatched = true;
         let sent = false;
         try {
-          sent = await react(origin.chatId, reaction);
+          sent = await react(origin.chatId, reaction, rowid);
         } catch {
           // The failed submission has no reaction receipt.
         }
+        if (sent === "unavailable") return false;
         tapbackFailures = sent ? 0 : tapbackFailures + 1;
         if (!sent) {
           recordFailure("tapback_unconfirmed");
           log("A tapback did not go through. Tapbacks are off for a day.");
         }
+        if (sent) checkIns.acceptedReaction(reaction);
         return sent;
       })()) };
       return gesture.sent;
     } : undefined;
-    const onProgress = names => { steps.push(...names); };
-    const turn = running = { rowid, controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
-      text, steps, talk: recentTalk(workerState.history) };
+    const onProgress = names => { steps.push(...names); checkIns.onProgress(names); };
+    const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
+      text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
+    ownerTurns.set(rowid, turn);
     turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
-    const acknowledge = reply => {
-      const stillCurrent = () => !closing && !turn.controller.signal.aborted && rowid === highestOfferedOwnerRow;
-      if (answered || acknowledgement || !stillCurrent()) return false;
-      acknowledgement = track((async () => {
-        if (reactionDispatched) await gesture.sent;
-        if (stillCurrent()) await deliver(reply);
-      })());
-      return true;
-    };
+    turn.controller.signal.addEventListener("abort", () => checkIns.close(), { once: true });
     const originalGoals = workerState.autonomy?.goals ?? [];
     const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
     let continuation;
@@ -507,7 +543,12 @@ ${link}`);
     };
     timing.modelStarted = performance.now();
     try {
-      answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, acknowledge, onUsage: tokens => transcript?.observe(tokens),
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress,
+        deliveredMessages: checkIns.delivered,
+        onChecked: names => { turn.checkedSteps.push(...names); checkIns.onChecked(names); },
+        activeRequests: () => [...ownerTurns.values()].filter(other => other !== turn && !other.controller.signal.aborted)
+          .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
+        react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
         sourceRow: rowid, canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
@@ -543,14 +584,10 @@ ${link}`);
       }
     } finally {
       timing.modelFinished = performance.now();
-      if (!continuation) running = undefined;
+      checkIns.close();
+      if (!continuation && running === turn) running = [...ownerTurns.values()].findLast(other => other !== turn && other.working);
+      turn.working = Boolean(continuation);
       answered = true;
-      if (noticed) {
-        presenceCleanup = track(noticed.then(async () => {
-          if (reactionDispatched) await gesture.sent;
-          await presence.stopTyping();
-        }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
-      }
     }
     if (typeof answer === "string" && bubbles(answer).length > 3 && assistant.shape) {
       const shaped = await assistant.shape(workerState, text, answer);
@@ -564,21 +601,42 @@ ${link}`);
       if (turn.stops.length) recordActivity(proposedWorkerState, now(), "Stopped by Alex before saving a background goal.");
     }
     // Once we submit this revision, later messages are independent of this turn.
-    running = undefined;
+    if (running === turn) running = [...ownerTurns.values()].findLast(other => other !== turn && other.working);
+    turn.working = false;
     const absorbed = [...turn.taken, ...turn.stops];
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
-    const tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
+    let tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
     const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
-    const receivedAt = now();
-    proposedWorkerState.history.push(historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
-      tapbackText || pending));
-    boundHistory(proposedWorkerState, receivedAt);
+    const receivedAt = timing.receivedAt;
+    const pair = historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
+      tapbackText || pending);
     if (tapbackFailures && proposedWorkerState.autonomy) {
       proposedWorkerState.autonomy.tapbackOffUntil = receivedAt + 86_400_000;
       tapbackFailures = 0;
     }
     // Commit schedule edits and claim the text together before touching Messages.
-    const committed = await commitOwnerState(proposedWorkerState, revision, [rowid, ...absorbed.map(item => item.rowid)]);
+    const rows = [rowid, ...absorbed.map(item => item.rowid)];
+    async function claim(version) {
+      let state = proposedWorkerState;
+      let expected = revision;
+      if (parallelRequests && (readSerialVersion === null || version !== readSerialVersion + 1)) {
+        const latest = await store.load();
+        expected = latest.revision;
+        const merged = mergeOwnerTurn(originalWorkerState, proposedWorkerState, latest.state);
+        const valid = stateSchema.safeParse(merged.state);
+        state = valid.success ? valid.data : latest.state;
+        if (merged.conflict || !valid.success) {
+          continuation = undefined;
+          answer = "Another request changed the same saved information while I was working. I kept the current version.";
+          tapbackText = "";
+          Object.assign(pair, historyPair(receivedAt, pair.user, pending));
+        }
+      }
+      state.history.push(parallelRequests ? { ...pair, sourceRow: rowid } : pair);
+      boundHistory(state, receivedAt);
+      return { ...await commitOwnerState(state, expected, rows), version };
+    }
+    const committed = await (parallelRequests ? serial(claim) : claim());
     timing.committed = performance.now();
     deadline.signal.throwIfAborted();
     if (continuation) {
@@ -593,10 +651,15 @@ ${link}`);
       }
     }
     let observed = committed.state;
-    await acknowledgement;
+    await checkIns.settled();
+    clearPresence(rowid, reactionDispatched ? gesture.sent : undefined);
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
+    const earlier = checkIns.delivered();
+    const earlierText = earlier.map(item => item.reaction
+      ? `[At ${item.at}, Messages accepted the ${item.reaction} Tapback.]`
+      : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
       const delivery = await deliverAnswer(answer);
       timing.sent = performance.now();
@@ -604,17 +667,24 @@ ${link}`);
       receipt = delivery.receipt;
       const annotation = deliveryAnnotation(receipt);
       const safeText = historyPair(receivedAt, "", delivery.acceptedText).assistant;
-      transcriptText = withAnnotation(safeText, annotation);
-      const finalState = structuredClone(committed.state);
+      const exchangeText = [earlierText, safeText].filter(Boolean).join("\n\n");
+      transcriptText = withAnnotation(exchangeText, annotation);
       const textLimit = 1600 - (annotation ? annotation.length + 2 : 0);
       const abbreviated = "\n[Earlier reply abbreviated for context.]";
-      finalState.history.at(-1).assistant = withAnnotation(
-        safeText.length <= textLimit ? safeText : safeText.slice(0, textLimit - abbreviated.length) + abbreviated, annotation);
-      boundHistory(finalState, receivedAt);
+      const sentText = withAnnotation(exchangeText.length <= textLimit ? exchangeText : exchangeText.slice(0, textLimit - abbreviated.length) + abbreviated, annotation);
+      async function saveReceipt(version) {
+        const readback = parallelRequests && version !== committed.version + 1 ? await store.load() : committed;
+        const finalState = structuredClone(readback.state);
+        const row = parallelRequests ? finalState.history.find(item => item.sourceRow === rowid) : finalState.history.at(-1);
+        if (!row || row.assistant !== pending) return null;
+        row.assistant = sentText;
+        boundHistory(finalState, receivedAt);
+        return store.save(finalState, readback.revision);
+      }
       try {
-        const saved = await store.save(finalState, committed.revision);
-        observed = saved.state;
-        receiptPersisted = true;
+        const saved = await (parallelRequests ? serial(saveReceipt) : saveReceipt());
+        observed = saved?.state ?? observed;
+        receiptPersisted = Boolean(saved);
       } catch {
         receiptPersisted = false;
         recordFailure("receipt_save_unknown");
@@ -622,9 +692,9 @@ ${link}`);
         log(uncertain);
         transcriptText = withAnnotation(transcriptText, `[${uncertain}]`);
       }
-    }
+    } else if (earlierText) transcriptText = earlierText;
     loop?.observe(observed);
-    const persistedTurn = await transcript?.append({ user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
+    const persistedTurn = await transcript?.append({ at: receivedAt, user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
     const { seq, at, user } = persistedTurn ?? {};
     if (captureOwnerTurn && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
       void track(Promise.resolve().then(() => {
@@ -652,7 +722,8 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return true;
     }
-    if (running !== turn || wants === "separate") return false;
+    if (!turn.working || (!parallelRequests && running !== turn) || wants === "separate") return false;
+    if (parallelRequests && wants !== "stop" && wants !== "add") return false;
 
     const stopping = wants === "stop";
     const committed = [turn.rowid, ...turn.taken.concat(turn.stops).map(item => item.rowid)];
@@ -692,26 +763,64 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
-    const timing = { admitted: performance.now() };
+    const timing = { admitted: performance.now(), receivedAt: now() };
     const item = { rowid, text };
-    const activeTurn = allowSteering && !ownerApprovalCommand(text) ? running : undefined;
+    const approval = ownerApprovalCommand(text);
+    const trimmed = text.trim();
+    const exclusive = approval || publishSite && publishRequest.test(trimmed) ||
+      countGmail && gmailStatusRequest.test(trimmed) ||
+      connectGmail && (gmailConnectRequest.test(trimmed) || gmailLinkRequest.test(trimmed)) ||
+      !autonomy && (preferenceCommand.test(trimmed) || standingNoticeFeedback.test(trimmed) || preferenceStatus.test(trimmed));
+    const activeTurn = allowSteering && !exclusive ? running : undefined;
     let decision;
     if (activeTurn) {
-      // A newer row can still stop or amend a staged goal while its judge is running.
       if (!activeTurn.controller.signal.aborted) activeTurn.pendingSteering.add(item);
       decision = steerArrival(activeTurn, item).finally(() => activeTurn.pendingSteering.delete(item));
     }
+    const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
+    const checkIns = startTurnCheckIns({ asked: text, write: approval ? undefined : writeCheckIn,
+      react: react && !exclusive && Number.isSafeInteger(origin.chatId) ? async reaction => {
+        if (!current() || tapbackFailures) return false;
+        try {
+          return await react(origin.chatId, reaction, rowid);
+        } catch {
+          return false;
+        }
+      } : undefined,
+      send: async (body, phase) => {
+        const outcome = await deliver(body);
+        log(`Owner ${phase} cue ${outcome}: ${Math.round(performance.now() - timing.admitted)}ms after admission.`);
+        return outcome;
+      },
+      track, progressAfterMs, current, now });
+    const notice = () => {
+      if (!current()) return;
+      noticePresence(rowid);
+      checkIns.begin();
+    };
+    if (!decision) notice();
+    else void decision.then(steered => {
+      if (!steered) notice();
+    }, () => checkIns.close());
 
     // Reserve the fallback's position in arrival order while decisions may finish
     // in a different order. Classification and cancellation run outside this queue.
-    const job = serial(async () => {
-      await decision;
-      if (!pendingOwnerRows.has(rowid)) return;
-      timing.started = performance.now();
+    const run = async () => {
       try {
-        return await receive(rowid, text, origin, timing);
+        const steered = await decision;
+        if (steered && parallelRequests) await activeTurn.done.promise;
+        if (!pendingOwnerRows.has(rowid)) return;
+        if (steered && parallelRequests) notice();
+        timing.started = performance.now();
+        return await receive(rowid, text, origin, timing, checkIns);
       } finally {
-        const finished = performance.now();
+        checkIns.close();
+        clearPresence(rowid);
+        const ownTurn = ownerTurns.get(rowid);
+        ownerTurns.delete(rowid);
+        if (running === ownTurn) running = [...ownerTurns.values()].findLast(other => other.working);
+        ownTurn?.done.resolve();
+    const finished = performance.now();
         if (finished - timing.admitted >= 2_000) {
           const pieces = [["queue", "admitted", "started"], ["state", "started", "stateLoaded"],
             ["preparation", "stateLoaded", "modelStarted"], ["model and tools", "modelStarted", "modelFinished"],
@@ -721,7 +830,8 @@ ${link}`);
           log(`Owner turn timing: ${Math.round(finished - timing.admitted)}ms total, ${durations.join(", ")}.`);
         }
       }
-    });
+    };
+    const job = parallelRequests && !exclusive ? track(run()) : serial(run);
     item.completed = job.then(async completion => {
       if (!completion) return;
       await Promise.all(completion.late);

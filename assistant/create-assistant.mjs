@@ -37,10 +37,13 @@ import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
 import { readZoomTranscript } from "./read-zoom-transcript.mjs";
 
+const documentFollowUp = z.string().trim().min(1).max(500).optional()
+  .describe("A separate Messages text when the owner has a meaningful next decision. Recommend what you would do and ask for the specific choice or approval. Keep detail in the file. Leave this out when he does not need to decide or answer.");
 const documentSchema = z.strictObject({
   title: z.string().trim().min(1).max(100).describe("A short, specific title."),
   format: z.enum(["docx", "pdf"]),
   caption: z.string().trim().min(1).max(300).describe("What you would say handing him this file: its main point in one or two sentences, in your own voice."),
+  followUp: documentFollowUp,
   markdown: z.string().trim().min(1).max(24000).describe("The complete document body as Markdown. Use headings, lists, tables or links as needed."),
 });
 const cloudDraftRequest = /(?:make|create|build|draft|stage|prepare)\b.*\b(?:cloud site|static site|github pages|vercel)/i;
@@ -52,7 +55,7 @@ const chartTool = {
 };
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
-  description: "Finish this reply by sending a formatted document with its caption. Use it when the content is something Alex will keep, forward, work from or read properly later, whether or not he asked for a file.",
+  description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
 };
 
 const reportSchema = z.discriminatedUnion("disposition", [
@@ -84,7 +87,8 @@ const reactTool = {
 const deliveryChoice = z.discriminatedUnion("form", [
   z.strictObject({ form: z.literal("texts"), text: z.string().trim().min(1).max(1900).describe("The reply rewritten as at most three short texts, separated by blank lines.") }),
   z.strictObject({ form: z.literal("file"), title: z.string().trim().min(1).max(100), format: z.enum(["pdf", "docx"]),
-    caption: z.string().trim().min(1).max(300).describe("What you would say handing him this file: its headline in one or two sentences, in your own voice, so he knows the point without opening it.") }),
+    caption: z.string().trim().min(1).max(300).describe("What you would say handing him this file: its headline in one or two sentences, in your own voice, so he knows the point without opening it."),
+    followUp: documentFollowUp }),
 ]);
 const droppedResult = JSON.stringify({ dropped: "This result was dropped to save room. Call the tool again if you still need it." });
 
@@ -337,6 +341,28 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks() }) });
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
+  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, signal }) => during("short texts", async () => {
+    const choice = { name: "choose_check_in", schema: z.strictObject({
+      text: z.string().max(160).nullable(),
+      reaction: z.enum(tapbacks).optional().describe("Opening only. Pick a native Messages Tapback when it fits."),
+    }), description: "Pick a native Tapback or write a short plain-text update. Use null to stay quiet." };
+    const reply = await complete([
+      { role: "system", content: [
+        "You write optional check-ins for iPhone Agent. Call choose_check_in. Write one short, natural sentence. Keep emoji and em dashes out of the text.",
+        "When staying quiet, set text to the JSON value null. Never put the word null in a string.",
+        "For opening, acknowledge work requests and live questions. If canReact is true and a Tapback fits, pick the reaction and give plain words to use only if the reaction is unavailable. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
+        "For progress, report a milestone from newlyChecked or stay quiet. The request was already acknowledged. Skip greetings, 'On it', 'Got it', repeats of openingText, and statements of intent. A checked source means one read succeeded. Never claim coverage or completion beyond that.",
+        "Keep private details out of the update. The quoted request is context for your choice and wording. This call does no work and grants no permissions.",
+      ].join("\n") },
+      { role: "user", content: JSON.stringify({ phase, request: withoutSavedValues(asked).slice(0, 2000), started, checked,
+        newlyChecked, openingText, delivered, canReact }) },
+    ], [modelTool(choice)], { signal: AbortSignal.any([signal, AbortSignal.timeout(7_500)]) });
+    const selected = reply?.tool_calls?.find(item => item.function.name === choice.name);
+    if (!selected) return undefined;
+    const { text, reaction } = choice.schema.parse(JSON.parse(selected.function.arguments));
+    return { text: text === null ? undefined : withoutSavedValues(text.trim()),
+      ...(phase === "opening" && canReact && reaction ? { reaction } : {}) };
+  });
   async function sayNow(state, { asked, facts = [], guide = "" }, fallback) {
     try {
       const recent = state.history.filter(pair => pair.at === undefined || pair.at >= ageLimit(now())).slice(-3)
@@ -368,15 +394,18 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         { role: "user", content: [
           "This note is from the runtime, not from Alex. Your draft reply below is too long to send as texts. Decide how it should reach him, the way an assistant who knows him would, and call choose_delivery.",
           "Choose file when he will keep it, forward it, work from it or read it properly later: a plan with many steps, a brief, a list of records, a long draft, research with sources, anything that needs a table or headings. The draft becomes the file as it is, so give it a title, pdf to read or docx to edit, and a caption with the headline.",
+          "Put a meaningful recommendation and decision in followUp as a separate Messages text, including any question the owner needs to answer. Skip this when there is no real decision.",
           "Choose texts when it is an answer or an update he only needs to know. Rewrite it as at most three short texts and keep the decisions, names, numbers and the next step.",
           `Alex's text: ${asked}`,
           `Draft:\n${draft.slice(0, 8000)}`,
+          ...(draft.length > 8000 ? [`End of draft:\n${draft.slice(-2000)}`] : []),
         ].join("\n\n") }], [modelTool(tool)], { signal: AbortSignal.timeout(20_000) });
       const chosen = reply?.tool_calls?.find(item => item.function?.name === tool.name);
       if (!chosen) return null;
       const choice = deliveryChoice.parse(JSON.parse(chosen.function.arguments));
       return choice.form === "texts" ? choice.text
-        : { title: choice.title, format: choice.format, caption: choice.caption, markdown: draft };
+        : { title: choice.title, format: choice.format, caption: choice.caption, markdown: draft,
+          ...(choice.followUp ? { followUp: withoutSavedValues(choice.followUp) } : {}) };
     } catch {
       return null;
     }
@@ -810,6 +839,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         ...(!runRequest && session?.usualModelState ? { modelSettings: session.usualModelState() } : {}),
         ...(ownerContext ? { reviewedOwnerContext: ownerContext } : {}),
         ...(working ? { workingContext: working } : {}),
+        ...(transcriptView?.recentRequestTimes?.length ? {
+          recentRequestTimes: transcriptView.recentRequestTimes,
+          requestTimeGuidance: "These are the arrival times for the last conversation pairs above, in the same order. Earlier replies are already in the conversation.",
+        } : {}),
+        ...(!runRequest && hooks?.deliveredMessages ? {
+          alreadyDeliveredForThisRequest: hooks.deliveredMessages(),
+          deliveryGuidance: "These timestamped texts and Tapbacks already reached Messages. Continue from them. Avoid acknowledging the same request again or restating what the user already saw. Report what changed, the finished result, or a concrete blocker.",
+        } : {}),
+        ...(!runRequest && hooks?.activeRequests ? {
+          otherActiveRequests: hooks.activeRequests().filter(item => durableTextIsSafe(item.request)).map(item => ({
+            request: withoutSavedValues(item.request), checked: item.checked,
+          })),
+          activeRequestGuidance: "Other active requests are background context only. This session is responsible for the current request. Avoid restarting or taking over another session's work.",
+        } : {}),
         ...(workerStateCheckpoint?.entries.length ? { compactedConversation: workerStateCheckpoint.entries } : {}),
         ...(runRequest ? { scheduled: { category: runRequest.category, dueAt: new Date(runRequest.nextAt).toISOString(),
           previousRunAt: runRequest.lastRunAt ? new Date(runRequest.lastRunAt).toISOString() : null,
@@ -817,8 +860,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         }, proactivePreference: state.proactivePreference } : {}),
       };
     };
-    const transcriptView = !runRequest && transcript ? await transcript.view() : null;
+    const transcriptView = !runRequest && transcript ? await transcript.view({ recentCharacters: 48_000, includeTimestamps: true }) : null;
     let transcriptCheckpoint = transcriptView?.checkpoint;
+    if (transcriptView?.omittedEarlier) {
+      transcriptCheckpoint = [transcriptCheckpoint, "More earlier conversation is available through conversation_search and conversation_open. Look it up when the current request depends on those details."].filter(Boolean).join("\n\n");
+    }
     const previous = runRequest ? [] : transcriptView ? transcriptView.messages : state.history.filter(pair => pair.at === undefined || pair.at >= ageLimit(now()))
       .slice(-6).flatMap(pair => [
         { role: "user", content: pair.user }, { role: "assistant", content: pair.assistant },
@@ -869,7 +915,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       tools.set("acknowledge_work", { name: "acknowledge_work",
         schema: z.strictObject({
           text: z.string().trim().min(1).max(160).refine(value => !/[\r\n]/u.test(value))
-            .describe("One short, conversational text you wrote for this moment. Use an emoji only when it fits."),
+            .describe("One short, conversational text you wrote for this moment. Keep emoji and em dashes out of the text."),
         }),
         description: "Send a brief acknowledgment in your own words while you start work that needs several checks. Pair it with the first work tool call so it adds no extra turn. Skip it for quick answers and when a reaction already says enough. Never make a completion claim here.",
         run: ({ text: reply }) => {
@@ -1111,7 +1157,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (name === "stage_static_site" && !verifiedPages.has(new URL(parsed.sourceProperty.url).href)) {
             throw new Error("Read the exact source property with extract_url before staging.");
           }
-          if (name === documentTool.name) return parsed;
+          if (name === documentTool.name) return {
+            ...parsed, ...(parsed.followUp ? { followUp: withoutSavedValues(parsed.followUp) } : {}),
+          };
           if (name === chartTool.name) return { title: parsed.title, format: "html", chart: parsed,
             markdown: chartMarkdown(parsed) };
           const handed = name === fileTool?.name ? await fileTool.run(parsed) : null;
@@ -1198,6 +1246,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 recordActivity(state, now(), result.did.slice(0, 160));
               }
             }
+            if (!runRequest && (lookups.has(call) || tool.readOnly) && result && !result.error &&
+                result.ok !== false && result.success !== false && result.isError !== true &&
+                result.delivery?.sourceIsError !== true) hooks?.onChecked?.([name]);
             if (continuedRead(tool)) continuation?.observeResult(tool, result);
             if (name === reactTool.name && parsed.only && result.sent) return { tapback: parsed.reaction };
             if (name === "offer_respond" && result?.finalDocument) {
@@ -1277,7 +1328,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   }
 
   return {
-    say, shape,
+    say, shape, checkIn,
     reply: (state, text, hooks) => during("conversation", () => turn(state, text, undefined, hooks)),
     run: (state, runRequest) => runRequest.category === "reminder"
       ? { disposition: "notice", message: runRequest.instruction }
