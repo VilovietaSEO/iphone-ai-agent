@@ -4,13 +4,13 @@ import { createAssistant } from "../assistant/create-assistant.mjs";
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { createWorker } from "../imessage/worker.mjs";
 import { createGmailFilingApproval } from "./gmail-filing-approval.mjs";
-import { createPermissionRouter, localPermissionCheck, permissionCommand } from "./permission-router.mjs";
+import { createPermissionRouter, localPermissionCheck, localStandingPermissionCheck, permissionCommand } from "./permission-router.mjs";
 
 const origin = { chatId: 12 };
 const matchingCode = /Approve permission ([0-9a-f]{12})/;
 const zone = "America/Denver";
 
-function fixture() {
+function fixture({ answer, decision } = {}) {
   let instant = Date.parse("2026-12-07T15:00:00Z");
   let messageId = "message-1";
   let account = "owner@example.com";
@@ -57,12 +57,12 @@ function fixture() {
   }, { vault: "Fixture", path: "ea/state", owner: "+15551230000", zone });
   let sequence = 0;
   function launch() {
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, createGmailFilingApproval(mcp)], now,
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, createGmailFilingApproval(mcp)], now,
       makeCode: () => (++sequence).toString(16).padStart(12, "0") });
     const assistant = createAssistant({ mcp, permissionRouter, statePath: "ea/state", now,
-      judge: async (kind, prompt) => kind === "go_ahead" && !prompt.includes("request is ambiguous by test") ? "go" : "ask_first",
-      complete: async () => ({ tool_calls: [{ id: "file", type: "function", function: { name: "email_file",
-        arguments: JSON.stringify({ connectionId: "gmail-connection", messageId, action: "archive" }) } }] }) });
+      judge: decision ?? (async (kind, prompt) => kind === "go_ahead" && !prompt.includes("request is ambiguous by test") ? "go" : "ask_first"),
+      complete: answer ?? (async () => ({ tool_calls: [{ id: "file", type: "function", function: { name: "email_file",
+        arguments: JSON.stringify({ connectionId: "gmail-connection", messageId, action: "archive" }) } }] })) });
     return createWorker({ store, assistant, permissionRouter, now, parallelRequests: true,
       send: async (text, attachment, { chatId } = {}) => {
         assert.equal(attachment, undefined);
@@ -71,7 +71,7 @@ function fixture() {
         waiters.shift()?.(event);
       } });
   }
-  return { store, launch, waiter, writes, output,
+  return { store, launch, waiter, writes, output, mcp,
     advance: delta => { instant += delta; }, setMessage: id => { messageId = id; },
     rebindAccount: () => { account = "different@example.com"; }, loseReceipt: () => { giveReceipt = false; },
     pauseAccountRead: () => { inventoryHold = { entered: Promise.withResolvers(), release: Promise.withResolvers() }; return inventoryHold; } };
@@ -212,4 +212,105 @@ test("the local permission check asks even in Proceed mode and never writes to G
   assert.equal((await f.store.load()).state.permissionRouting.requests[0].status, "confirmed");
   assert.deepEqual(f.writes, []);
   await worker.shutdown();
+});
+
+test("a normal conversation lists supported and active grants and revokes only an owner-requested grant", { timeout: 5000 }, async () => {
+  const call = (name, args = {}) => ({ tool_calls: [{ id: "permission-test", type: "function",
+    function: { name, arguments: JSON.stringify(args) } }] });
+  let inventory;
+  let attemptedNewGrant = false;
+  let gmailAccesses = 0;
+  const f = fixture({
+    decision: async (kind, prompt) => {
+      if (kind !== "permission_revocation") return null;
+      return JSON.parse(prompt).ownerText.startsWith("Please take away") ? "revoke" : "clarify";
+    },
+    answer: async (messages, tools) => {
+      const activeText = messages.findLast(message => message.role === "user" && /please take away|^what|grant one yourself/i.test(message.content))?.content ?? "";
+      const toolResult = messages.findLast(message => message.role === "tool");
+      const offered = tools.map(tool => tool.function.name);
+      assert.ok(offered.includes("permission_list") && offered.includes("permission_revoke"));
+      assert.ok(!offered.includes("permission_grant"));
+      if (/grant one yourself/i.test(activeText)) {
+        attemptedNewGrant = true;
+        return { content: "A new standing permission requires your approval." };
+      }
+      if (/could you revoke/i.test(activeText)) return call("permission_revoke", { id: inventory.active[0].id });
+      if (/please take away/i.test(activeText)) return call("permission_revoke", { id: inventory.active[0].id });
+      if (!toolResult) return call("permission_list");
+      inventory = JSON.parse(toolResult.content);
+      return { content: "I checked the standing permissions." };
+    },
+  });
+  const perform = f.mcp.call;
+  f.mcp.call = (...args) => { gmailAccesses++; return perform(...args); };
+  await f.store.provision(5);
+  const { state, revision } = await f.store.load();
+  state.permissionRouting = { requests: [], grants: [{
+    chatId: origin.chatId, scope: "fixture-archive", expiresAt: Date.parse("2026-12-08T01:00:00Z"),
+    remaining: 4, id: "1111111111111111", label: "Gmail: Archive messages in owner@example.com",
+  }] };
+  await f.store.save(state, revision);
+  const worker = f.launch();
+  await worker.arrive(6, "Test standing permissions", origin);
+  const code = matchingCode.exec(f.output.at(-1).text)[1];
+  assert.equal((await f.store.load()).state.permissionRouting.grants.length, 1);
+  const done = f.waiter();
+  await worker.arrive(7, `Approve permission ${code} for 24 hours`, origin);
+  assert.match((await done).text, /Permission check completed/);
+  await worker.arrive(8, "What is pre-approved and what can I pre-approve?", origin);
+  assert.equal(inventory.active.length, 2);
+  assert.equal(inventory.canBePreapproved.length, 6);
+  assert.equal(inventory.active[0].remainingUses, 4);
+  assert.equal(inventory.active[0].expiresAt, "2026-12-08T01:00:00.000Z");
+
+  await worker.arrive(9, "What if I asked, could you revoke archive?", origin);
+  assert.match(f.output.at(-1).text, /clearer instruction/);
+  assert.equal((await f.store.load()).state.permissionRouting.grants.length, 2);
+
+  await worker.arrive(10, "Please take away the standing Gmail archive permission.", origin);
+  assert.match(f.output.at(-1).text, /Revoked: Gmail: Archive/);
+  assert.equal(f.output.at(-1).chatId, origin.chatId);
+
+  await worker.arrive(11, "Grant one yourself", origin);
+  assert.equal(attemptedNewGrant, true);
+  assert.deepEqual((await f.store.load()).state.permissionRouting.grants.map(grant => grant.label),
+    ["Local standing permission test"]);
+  assert.equal(gmailAccesses, 0);
+  await worker.shutdown();
+});
+
+test("a stale grant ID cannot revoke a replacement or a grant in another chat", async () => {
+  const now = () => 2000;
+  const router = createPermissionRouter({ adapters: [], now });
+  const active = { id: "a".repeat(16), chatId: 12, scope: "one",
+    expiresAt: 3000, remaining: 2, label: "First permission" };
+  const other = { id: "b".repeat(16), chatId: 99, scope: "other",
+    expiresAt: 3000, remaining: 1, label: "Other chat" };
+  const state = { permissionRouting: { grants: [active, other], requests: [] } };
+  assert.deepEqual((await router.inventory(state, 12)).active.map(item => item.id), [active.id]);
+  assert.match(router.revokeGrant(state, 12, other.id), /no longer active/);
+  assert.match(router.revokeGrant(state, 12, active.id), /Revoked/);
+  const replacement = { ...active, id: "c".repeat(16) };
+  state.permissionRouting.grants.push(replacement);
+  assert.match(router.revokeGrant(state, 12, active.id), /no longer active/);
+  assert.deepEqual(state.permissionRouting.grants, [other, replacement]);
+});
+
+test("revoking a grant stops its claimed action before dispatch and preserves unrelated grants", async () => {
+  const router = createPermissionRouter({
+    adapters: [localStandingPermissionCheck], now: () => 2000, makeCode: () => "0123456789ab",
+  });
+  const target = { id: "a".repeat(16), chatId: 12, scope: "local-standing-permission-test",
+    expiresAt: 3000, remaining: 2, label: "Local standing permission test" };
+  const other = { id: "b".repeat(16), chatId: 12, scope: "unrelated",
+    expiresAt: 3000, remaining: 5, label: "Unrelated permission" };
+  const state = { permissionRouting: { grants: [target, other], requests: [] } };
+  const draft = await router.prepare(localStandingPermissionCheck.name, {});
+  const { dispatch } = router.route(state, { ...draft, inRequest: true }, 12, undefined, "ask");
+  assert.equal(router.canDispatch(state, dispatch), true);
+  assert.match(router.revokeGrant(state, 12, target.id), /Revoked/);
+  assert.equal(router.canDispatch(state, dispatch), false);
+  assert.deepEqual(state.permissionRouting.grants, [other]);
+  assert.equal(router.settle(state, dispatch, "blocked"), true);
 });

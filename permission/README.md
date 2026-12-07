@@ -30,3 +30,5 @@ The saved request contains operation identifiers rather than the preview subject
 Decision record [016](../docs/decisions/016-the-repository-root-holds-only-the-composition-root.md).
 
 Text `Test permissions` in your direct chat to exercise a one-time approval. This records only a local test receipt and never calls Gmail.
+
+Ask in your own words what is pre-approved or what can be pre-approved. The assistant can read active permissions, expiry, and remaining uses, and revoke one matching permission when you ask. If the name is unavailable, use `Permission status` to find the ID and reply `Revoke permission <id>`. A new standing permission still requires approval of an exact offer in your direct iMessage chat.
