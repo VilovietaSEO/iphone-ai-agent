@@ -490,6 +490,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       const operation = Promise.resolve().then(async () => {
         let raw;
         try {
+          if (task?.checkCurrent && !(await task.checkCurrent())) return { error: "The scheduled work changed before this CRM update." };
           onExternalEffect?.();
           raw = await mcp.call(target, { ...payload, idempotencyKey });
         } catch {
