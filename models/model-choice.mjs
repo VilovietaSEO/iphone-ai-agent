@@ -18,12 +18,15 @@ export function skillModel(settings, catalog, name) {
   return named ? { model: named, from: "the skill's own file" } : null;
 }
 
+export const usualModelChoice = (settings, defaultProvider) => settings?.models?.usual
+  ? parseModelReference(settings.models.usual, defaultProvider) : undefined;
+
 export function chooseModel(settings, { activeSkills = [], catalog = [], defaultProvider = provider.openrouter } = {}) {
   for (const name of [...activeSkills].reverse()) {
     const found = skillModel(settings, catalog, name);
     if (found) return parseModelReference(found.model, defaultProvider);
   }
-  return undefined;
+  return usualModelChoice(settings, defaultProvider);
 }
 
 export function skillModels(settings, catalog = []) {

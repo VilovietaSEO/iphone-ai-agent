@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-07
+
+### Added
+
+- Ask for wide public research on several named subjects and the same questions for each. The assistant checks up to three subjects at once, resumes unfinished work after a restart, and sends one report with verified sources and gaps.
+- Save an assignment for later and start it when you are ready. Corrections to a running goal take effect before older work or results can be delivered.
+- Switch the usual model across configured providers by text after a live tool-call check. You can ask for a specific provider’s model list or restore the startup model.
+
+### Fixed
+
+- Vault sync keeps newer edits when an older push is retried or a restore overlaps a local change.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added

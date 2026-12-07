@@ -24,6 +24,7 @@ const outboxItem = z.strictObject({
 export const modelName = z.string().regex(modelReferencePattern);
 export const skillName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 export const modelsSchema = z.strictObject({
+  usual: modelName.optional(),
   skills: z.record(skillName, modelName).refine(chosen => Object.keys(chosen).length <= 12, "At most 12 skills can have their own model.").optional(),
 });
 

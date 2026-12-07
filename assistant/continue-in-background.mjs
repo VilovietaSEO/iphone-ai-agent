@@ -128,11 +128,11 @@ export function createBackgroundContinuation({ ownerText, sourceRow, start, now 
   return {
     isEligible, hasProgress, needsIntentClassification: safeRequest && ambiguous, classifyIntent, observeDispatch, observeResult,
     due: () => isEligible() && (explicit || classifiedBackground || (hasProgress() && now() - startedAt >= softDeadlineMs)),
-    start() {
+    async start() {
       if (!isEligible()) return undefined;
       attempted = true;
       const hasCheckpoint = checkpoint !== undefined;
-      const accepted = start({
+      const accepted = await start({
         sourceRow,
         title: prompt.slice(0, 80).trimEnd(),
         objective: prompt,
@@ -144,6 +144,7 @@ export function createBackgroundContinuation({ ownerText, sourceRow, start, now 
       });
       if (accepted?.started !== true || typeof accepted.id !== "string" || typeof accepted.final !== "string" ||
           !accepted.final.trim()) return undefined;
+      if (accepted.reused) return accepted.final;
       return { continuation: { id: accepted.id, sourceRow }, text: accepted.final };
     },
   };
