@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-07
+
+### Changed
+
+- Ask where a background goal stands to see recorded progress, what it is waiting for, and whether Messages confirmed delivery of its result.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added

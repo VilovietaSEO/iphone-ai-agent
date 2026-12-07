@@ -1970,7 +1970,7 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
   assert.equal(await worker.autonomyTick(), null, "a blocked goal waits instead of spinning");
 
   await worker.receive(7, "Lee.");
-  assert.match(seen.at(-2).messages.at(-1).content, /## Work you are tracking in the background\. It is current: where the summary of older conversation disagrees with it, it is right\n- CRM cleanup · goal, waiting on owner · started [^\n]+ · step 1 of 24 · id /);
+  assert.match(seen.at(-2).messages.at(-1).content, /## Work you are tracking in the background\. It is current: where the summary of older conversation disagrees with it, it is right\n- CRM cleanup · goal, waiting on owner · started [^\n]+ · step 1 of 24 · Recorded outcome: needs input\. · Wait for the owner's answer\. · delivery accepted · id /);
   goal = (await store.load()).state.autonomy.goals[0];
   assert.equal(goal.status, "active");
   assert.match(goal.notes, /Waiting on Alex: Which Sam[\s\S]*Alex answered: Lee/);

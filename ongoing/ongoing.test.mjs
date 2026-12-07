@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { writeCheckpoint } from "../history/checkpoint-authoring.mjs";
 import { summaryContradicts } from "./check-summary-consistency.mjs";
-import { ongoingForSummary, ongoingWork, renderOngoingWork } from "./describe-ongoing-work.mjs";
+import { goalProgress, ongoingForSummary, ongoingWork, renderOngoingWork } from "./describe-ongoing-work.mjs";
 import { ongoingWorkSchema } from "./ongoing-work.mjs";
 
 const now = Date.parse("2026-12-02T20:00:00Z");
@@ -34,7 +34,7 @@ test("every kind of tracked work becomes one record with a fixed status, a start
 test("a failing goal says what failed last, and the lines carry the start, the step and the id", () => {
   const failing = state({ goals: [goal({ failures: 3, trail: [{ at: now - hour, step: 31, reason: "timed_out", detail: "The host did not answer" }] })] });
   const [line] = renderOngoingWork(ongoingWork(failing, now), { zone: "America/Denver", format: (at, zone) => `T${at % 1000}${zone ? "" : "?"}` });
-  assert.match(line, /^Discovery guide · goal, running · started T\d+ · step 31 of 48 · failed: the step ran out of time \(The host did not answer\) · id 11111111-/);
+  assert.match(line, /^Discovery guide · goal, running · started T\d+ · step 31 of 48 · failed: the step ran out of time \(The host did not answer\) · Retry the interrupted step\. · id 11111111-/);
   assert.match(ongoingForSummary(failing, now, "America/Denver"), /^Discovery guide · goal, running · started Tue, Dec 1, 5:00 PM · step 31 of 48/);
 });
 
@@ -72,4 +72,18 @@ test("two contradicting summaries in a row are rejected, so the reduced-detail f
   const quiet = await writeCheckpoint({ plan, complete: async () => save(summary("- The guide is finished. [t1]")), judge: async () => { calls.push(1); return "contradicts"; } });
   assert.match(quiet, /finished/);
   assert.equal(calls.length, 0, "with nothing tracked there is no check");
+});
+
+
+test("goal status separates recorded work, the next condition and unconfirmed delivery", () => {
+  const research = goal({ research: {}, notes: "Verified 2 of 4 items.", waitFor: {}, resumeAt: now + hour });
+  assert.deepEqual(goalProgress(research, now), {
+    last: "Verified 2 of 4 items.", coverage: "Verified 2 of 4 items.", next: "Recheck the saved waiting condition.", nextAt: now + hour,
+  });
+  assert.equal(goalProgress(research, now, { paused: true }).nextAt, undefined);
+  const ready = goal({ status: "ready", executionOutcome: "completed" });
+  assert.equal(goalProgress(ready, now).delivery, "pending");
+  assert.equal(goalProgress({ ...ready, deliveryOutcome: "unknown" }, now).next,
+    "Messages acceptance is unconfirmed. An uncertain send does not replay automatically.");
+  assert.equal(goalProgress({ ...ready, status: "done", deliveryOutcome: "accepted" }, now).next, undefined);
 });
