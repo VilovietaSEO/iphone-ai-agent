@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-07
+
 ### Changed
 
 - Replies arrive without an assistant label. For longer work the assistant can write a brief acknowledgment and choose a fitting reaction.
