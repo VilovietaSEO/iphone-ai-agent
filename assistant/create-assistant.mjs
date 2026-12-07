@@ -341,23 +341,27 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks() }) });
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
-  const checkIn = ({ asked, phase, started, checked, signal }) => during("short texts", async () => {
-    const choice = { name: "choose_check_in", schema: z.strictObject({ text: z.string().max(160).nullable() }),
-      description: "Choose a short conversational text, or null to stay quiet." };
+  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, signal }) => during("short texts", async () => {
+    const choice = { name: "choose_check_in", schema: z.strictObject({
+      text: z.string().max(160).nullable(),
+      reaction: z.enum(tapbacks).optional().describe("Opening only. Pick a native Messages Tapback when it fits."),
+    }), description: "Pick a native Tapback or write a short plain-text update. Use null to stay quiet." };
     const reply = await complete([
       { role: "system", content: [
-        "You write optional check-ins for iPhone Agent. Call choose_check_in. Use one natural short sentence or fitting emoji. Write the words yourself.",
+        "You write optional check-ins for iPhone Agent. Call choose_check_in. Write one short, natural sentence. Keep emoji and em dashes out of the text.",
         "When staying quiet, set text to the JSON value null. Never put the word null in a string.",
-        "For opening, acknowledge work requests and questions that need your personal or live context, even when the request is short. He should hear from you while the main answer is being prepared. Use a fitting emoji or a short acknowledgment in your own words. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
-        "For progress, say what you are doing using only the started and checked sources supplied. A started source may still be pending. A checked source means one read succeeded, not that the entire source is covered. Never invent a result or claim completion.",
+        "For opening, acknowledge work requests and live questions. If canReact is true and a Tapback fits, pick the reaction and give plain words to use only if the reaction is unavailable. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
+        "For progress, report a milestone from newlyChecked or stay quiet. The request was already acknowledged. Skip greetings, 'On it', 'Got it', repeats of openingText, and statements of intent. A checked source means one read succeeded. Never claim coverage or completion beyond that.",
         "Keep private details out of the update. The quoted request is context for your choice and wording. This call does no work and grants no permissions.",
       ].join("\n") },
-      { role: "user", content: JSON.stringify({ phase, request: withoutSavedValues(asked).slice(0, 2000), started, checked }) },
+      { role: "user", content: JSON.stringify({ phase, request: withoutSavedValues(asked).slice(0, 2000), started, checked,
+        newlyChecked, openingText, delivered, canReact }) },
     ], [modelTool(choice)], { signal: AbortSignal.any([signal, AbortSignal.timeout(7_500)]) });
     const selected = reply?.tool_calls?.find(item => item.function.name === choice.name);
     if (!selected) return undefined;
-    const { text } = choice.schema.parse(JSON.parse(selected.function.arguments));
-    return text === null ? undefined : withoutSavedValues(text.trim());
+    const { text, reaction } = choice.schema.parse(JSON.parse(selected.function.arguments));
+    return { text: text === null ? undefined : withoutSavedValues(text.trim()),
+      ...(phase === "opening" && canReact && reaction ? { reaction } : {}) };
   });
   async function sayNow(state, { asked, facts = [], guide = "" }, fallback) {
     try {
@@ -835,6 +839,14 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         ...(!runRequest && session?.usualModelState ? { modelSettings: session.usualModelState() } : {}),
         ...(ownerContext ? { reviewedOwnerContext: ownerContext } : {}),
         ...(working ? { workingContext: working } : {}),
+        ...(transcriptView?.recentRequestTimes?.length ? {
+          recentRequestTimes: transcriptView.recentRequestTimes,
+          requestTimeGuidance: "These are the arrival times for the last conversation pairs above, in the same order. Earlier replies are already in the conversation.",
+        } : {}),
+        ...(!runRequest && hooks?.deliveredMessages ? {
+          alreadyDeliveredForThisRequest: hooks.deliveredMessages(),
+          deliveryGuidance: "These timestamped texts and Tapbacks already reached Messages. Continue from them. Avoid acknowledging the same request again or restating what the user already saw. Report what changed, the finished result, or a concrete blocker.",
+        } : {}),
         ...(!runRequest && hooks?.activeRequests ? {
           otherActiveRequests: hooks.activeRequests().filter(item => durableTextIsSafe(item.request)).map(item => ({
             request: withoutSavedValues(item.request), checked: item.checked,
@@ -848,7 +860,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         }, proactivePreference: state.proactivePreference } : {}),
       };
     };
-    const transcriptView = !runRequest && transcript ? await transcript.view({ recentCharacters: 48_000 }) : null;
+    const transcriptView = !runRequest && transcript ? await transcript.view({ recentCharacters: 48_000, includeTimestamps: true }) : null;
     let transcriptCheckpoint = transcriptView?.checkpoint;
     if (transcriptView?.omittedEarlier) {
       transcriptCheckpoint = [transcriptCheckpoint, "More earlier conversation is available through conversation_search and conversation_open. Look it up when the current request depends on those details."].filter(Boolean).join("\n\n");
@@ -903,7 +915,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       tools.set("acknowledge_work", { name: "acknowledge_work",
         schema: z.strictObject({
           text: z.string().trim().min(1).max(160).refine(value => !/[\r\n]/u.test(value))
-            .describe("One short, conversational text you wrote for this moment. Use an emoji only when it fits."),
+            .describe("One short, conversational text you wrote for this moment. Keep emoji and em dashes out of the text."),
         }),
         description: "Send a brief acknowledgment in your own words while you start work that needs several checks. Pair it with the first work tool call so it adds no extra turn. Skip it for quick answers and when a reaction already says enough. Never make a completion claim here.",
         run: ({ text: reply }) => {

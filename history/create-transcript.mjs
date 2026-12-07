@@ -163,7 +163,7 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
     observe(promptTokens) {
       if (Number.isFinite(promptTokens)) observed = Math.max(observed, promptTokens);
     },
-    async view({ recentCharacters = Infinity } = {}) {
+    async view({ recentCharacters = Infinity, includeTimestamps = false } = {}) {
       await load();
       const visible = transcriptTurns;
       let start = visible.length;
@@ -174,8 +174,10 @@ export function createTranscript({ dir, now = Date.now, limit = 170_000, keep = 
         if (used + size > recentCharacters && used > 0) break;
         used += size;
       }
+      const recent = visible.slice(start);
       return {
-        messages: visible.slice(start).flatMap(transcriptTurn => [{ role: "user", content: transcriptTurn.user }, { role: "assistant", content: transcriptTurn.assistant }]),
+        messages: recent.flatMap(transcriptTurn => [{ role: "user", content: transcriptTurn.user }, { role: "assistant", content: transcriptTurn.assistant }]),
+        ...(includeTimestamps && recent.length ? { recentRequestTimes: recent.slice(-8).map(row => new Date(row.at).toISOString()) } : {}),
         ...(start ? { omittedEarlier: start } : {}),
         checkpoint: checkpoint ? [
           `${checkpointHeading}Earlier in this conversation`,

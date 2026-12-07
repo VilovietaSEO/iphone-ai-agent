@@ -2554,7 +2554,7 @@ test("a model-written acknowledgment can arrive while its source check runs, wit
   const acknowledged = Promise.withResolvers();
   t.after(() => read.resolve({ ok: true, items: [] }));
   const sent = [];
-  const text = "I’ll check the calendar for that 🗓️";
+  const text = "I’ll check the calendar for that";
   let round = 0;
   const assistant = createAssistant({ statePath: "fixture/state", mcp: {
     ...createNullMcpClient(), catalog: undefined,
@@ -2564,15 +2564,16 @@ test("a model-written acknowledgment can arrive while its source check runs, wit
       checking.resolve();
       return read.promise;
     },
-  }, async complete(_messages, tools) {
+  }, async complete(messages, tools) {
     assert.ok(tools.some(tool => tool.function.name === "acknowledge_work"));
     assert.ok(tools.some(tool => tool.function.name === "gmail_search_messages"));
     if (round++ === 0) return { tool_calls: [
-      ...call("acknowledge_work", { text }, "ack-1").tool_calls,
+      ...call("acknowledge_work", { text: text + " 🗓️" }, "ack-1").tool_calls,
       ...call("gmail_search_messages", {}, "lookup").tool_calls,
       ...call("acknowledge_work", { text: "I’ll check again." }, "ack-2").tool_calls,
       ...call("react_to_message", { reaction: "like" }, "redundant-reaction").tool_calls,
     ] };
+    assert.ok(messages.some(message => message.content?.includes("alreadyDeliveredForThisRequest") && message.content.includes(text)));
     return { content: "Your meeting is at 10." };
   } });
   const worker = createWorker({ store: ownerReplayStore(), assistant,
@@ -2734,4 +2735,92 @@ test("independent Messages requests run in separate foreground sessions and can 
   assert.deepEqual(state.activity, [{ at: instant, summary: "Checked the calendar" }]);
   assert.deepEqual(state.history.map(({ sourceRow, assistant }) => [sourceRow, assistant]),
     [[7, "The calendar is clear."], [6, "The mail check is done."]]);
+});
+
+test("concurrent replies preserve the newer edit when their saved changes overlap", { timeout: 2000 }, async () => {
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const sent = [];
+  const store = ownerReplayStore();
+  const worker = createWorker({ store, initialOwnerSettlement: initialState(), parallelRequests: true,
+    judge: async () => "separate",
+    assistant: { async reply(state, requested) {
+      if (requested === "Keep the mail summary short.") {
+        started.resolve();
+        await resume.promise;
+      }
+      state.proactivePreference = requested;
+      return "I updated that preference.";
+    } },
+    send: async text => { sent.push(text); },
+  });
+  const first = worker.arrive(6, "Keep the mail summary short.", { chatId: 1 });
+  await started.promise;
+  await worker.arrive(7, "Keep the mail summary detailed.", { chatId: 1 });
+  resume.resolve();
+  await first;
+  const saved = (await store.load()).state;
+  assert.equal(saved.cursor, 7);
+  assert.equal(saved.proactivePreference, "Keep the mail summary detailed.");
+  assert.match(sent[1], /Another request changed the same saved information/);
+});
+
+test("the opening uses a native Tapback and remembers what actually reached Messages", async () => {
+  const reacted = Promise.withResolvers();
+  const reactions = [];
+  const sent = [];
+  const store = ownerReplayStore();
+  const worker = createWorker({
+    store, initialOwnerSettlement: initialState(), now: () => instant,
+    writeCheckIn: async () => ({ reaction: "like", text: "I’ll check. 👍" }),
+    react: async (...args) => { reactions.push(args); reacted.resolve(); return true; },
+    assistant: { async reply(_state, _text, hooks) {
+      await reacted.promise;
+      await setImmediate();
+      assert.deepEqual(hooks.deliveredMessages(), [{ at: new Date(instant).toISOString(), kind: "tapback", reaction: "like" }]);
+      return "I found two items — both are ready. ✅";
+    } },
+    send: async text => { sent.push(text); },
+  });
+  await worker.arrive(6, "Check those items for me.", { chatId: 14 });
+  assert.deepEqual(reactions, [[14, "like", 6]]);
+  assert.deepEqual(sent, ["I found two items, both are ready."]);
+  assert.match((await store.load()).state.history.at(-1).assistant, /Messages accepted the like Tapback/);
+});
+
+test("progress needs a fresh checked source and sees the delivered opening text", { timeout: 2000 }, async () => {
+  const opening = Promise.withResolvers();
+  const progress = Promise.withResolvers();
+  const delivered = [];
+  const sent = [];
+  const worker = createWorker({
+    store: ownerReplayStore(), initialOwnerSettlement: initialState(), progressAfterMs: 3, now: () => instant,
+    writeCheckIn: async input => {
+      if (input.phase === "opening") return { reaction: "like", text: "I’ll compare those records." };
+      assert.deepEqual(input.newlyChecked, ["the CRM"]);
+      assert.equal(input.delivered[0].text, "I’ll compare those records.");
+      return { text: "On it. I found the CRM records." };
+    },
+    react: async () => "unavailable",
+    send: async text => {
+      sent.push(text);
+      if (sent.length === 1) opening.resolve();
+      if (sent.length === 2) progress.resolve();
+    },
+    assistant: { async reply(_state, _text, hooks) {
+      await opening.promise;
+      await setImmediate();
+      hooks.onProgress(["crm_person_search"]);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(sent.length, 1);
+      hooks.onChecked(["crm_person_search"]);
+      await progress.promise;
+      await setImmediate();
+      delivered.push(...hooks.deliveredMessages());
+      return "Here are the records.";
+    } },
+  });
+  await worker.arrive(6, "Check the CRM and compare the results.", { chatId: 14 });
+  assert.deepEqual(sent, ["I’ll compare those records.", "I found the CRM records.", "Here are the records."]);
+  assert.deepEqual(delivered.map(({ kind }) => kind), ["opening", "progress"]);
 });

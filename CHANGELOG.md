@@ -4,7 +4,7 @@
 
 ### Changed
 
-- For requests that take several checks, the assistant can acknowledge the request while it loads context and send one progress text based on the checks it has started or completed.
+- For longer requests, the assistant can acknowledge with a native Tapback when available or a short text. It sees which replies were delivered and when, so a progress text can add a verified milestone without repeating the opener.
 - Independent questions can start in their own model session and reply while earlier work is still running. Additions and stop requests still apply to the work they refer to.
 - Reports can include a separate Messages text with a recommendation and a decision you can reply to without opening the attachment.
 

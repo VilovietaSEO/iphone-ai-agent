@@ -1,3 +1,4 @@
+import { replyStyle } from "./reply-style.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
@@ -260,7 +261,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   async function deliver(body, attachment, { reportUnknown = true } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
-      await send(body ?? "", attachment);
+      const text = replyStyle(body ?? "");
+      if (!text && !attachment) return "suppressed";
+      await send(text, attachment);
       return "accepted";
     } catch {
       recordFailure("messages_send_unknown");
@@ -275,7 +278,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       const receipt = await deliver(part.text, part.attachment);
       if (receipt !== "accepted") break;
       // The attachment formatter can change the caption when it falls back to Markdown.
-      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : part.text);
+      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text));
     }
     const acceptedParts = accepted.length;
     const totalParts = parts.length;
@@ -489,7 +492,7 @@ ${link}`);
         reactionDispatched = true;
         let sent = false;
         try {
-          sent = await react(origin.chatId, reaction);
+          sent = await react(origin.chatId, reaction, rowid);
         } catch {
           // The failed submission has no reaction receipt.
         }
@@ -499,7 +502,7 @@ ${link}`);
           recordFailure("tapback_unconfirmed");
           log("A tapback did not go through. Tapbacks are off for a day.");
         }
-        if (sent) checkIns.acceptedReaction();
+        if (sent) checkIns.acceptedReaction(reaction);
         return sent;
       })()) };
       return gesture.sent;
@@ -541,6 +544,7 @@ ${link}`);
     timing.modelStarted = performance.now();
     try {
       answer = await assistant.reply(proposedWorkerState, text, { onProgress,
+        deliveredMessages: checkIns.delivered,
         onChecked: names => { turn.checkedSteps.push(...names); checkIns.onChecked(names); },
         activeRequests: () => [...ownerTurns.values()].filter(other => other !== turn && !other.controller.signal.aborted)
           .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
@@ -603,7 +607,7 @@ ${link}`);
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
     let tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
     const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
-    const receivedAt = now();
+    const receivedAt = timing.receivedAt;
     const pair = historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
       tapbackText || pending);
     if (tapbackFailures && proposedWorkerState.autonomy) {
@@ -652,6 +656,10 @@ ${link}`);
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
+    const earlier = checkIns.delivered();
+    const earlierText = earlier.map(item => item.reaction
+      ? `[At ${item.at}, Messages accepted the ${item.reaction} Tapback.]`
+      : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
       const delivery = await deliverAnswer(answer);
       timing.sent = performance.now();
@@ -659,10 +667,11 @@ ${link}`);
       receipt = delivery.receipt;
       const annotation = deliveryAnnotation(receipt);
       const safeText = historyPair(receivedAt, "", delivery.acceptedText).assistant;
-      transcriptText = withAnnotation(safeText, annotation);
+      const exchangeText = [earlierText, safeText].filter(Boolean).join("\n\n");
+      transcriptText = withAnnotation(exchangeText, annotation);
       const textLimit = 1600 - (annotation ? annotation.length + 2 : 0);
       const abbreviated = "\n[Earlier reply abbreviated for context.]";
-      const sentText = withAnnotation(safeText.length <= textLimit ? safeText : safeText.slice(0, textLimit - abbreviated.length) + abbreviated, annotation);
+      const sentText = withAnnotation(exchangeText.length <= textLimit ? exchangeText : exchangeText.slice(0, textLimit - abbreviated.length) + abbreviated, annotation);
       async function saveReceipt(version) {
         const readback = parallelRequests && version !== committed.version + 1 ? await store.load() : committed;
         const finalState = structuredClone(readback.state);
@@ -683,9 +692,9 @@ ${link}`);
         log(uncertain);
         transcriptText = withAnnotation(transcriptText, `[${uncertain}]`);
       }
-    }
+    } else if (earlierText) transcriptText = earlierText;
     loop?.observe(observed);
-    const persistedTurn = await transcript?.append({ user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
+    const persistedTurn = await transcript?.append({ at: receivedAt, user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
     const { seq, at, user } = persistedTurn ?? {};
     if (captureOwnerTurn && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
       void track(Promise.resolve().then(() => {
@@ -754,7 +763,7 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
-    const timing = { admitted: performance.now() };
+    const timing = { admitted: performance.now(), receivedAt: now() };
     const item = { rowid, text };
     const approval = ownerApprovalCommand(text);
     const trimmed = text.trim();
@@ -770,12 +779,20 @@ ${link}`);
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     const checkIns = startTurnCheckIns({ asked: text, write: approval ? undefined : writeCheckIn,
+      react: react && !exclusive && Number.isSafeInteger(origin.chatId) ? async reaction => {
+        if (!current() || tapbackFailures) return false;
+        try {
+          return await react(origin.chatId, reaction, rowid);
+        } catch {
+          return false;
+        }
+      } : undefined,
       send: async (body, phase) => {
         const outcome = await deliver(body);
         log(`Owner ${phase} cue ${outcome}: ${Math.round(performance.now() - timing.admitted)}ms after admission.`);
         return outcome;
       },
-      track, progressAfterMs, current });
+      track, progressAfterMs, current, now });
     const notice = () => {
       if (!current()) return;
       noticePresence(rowid);

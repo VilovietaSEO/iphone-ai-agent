@@ -119,9 +119,13 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
   }
 
   return {
-    async react(chatId, reaction) {
-      if (!Number.isSafeInteger(chatId) || chatId < 1 || !tapbacks.includes(reaction)) return false;
+    async react(chatId, reaction, rowid) {
+      if (!isRowId(chatId) || !isRowId(rowid) || !tapbacks.includes(reaction)) return false;
       try {
+        const latest = await runCommand(["history", "--chat-id", String(chatId), "--limit", "1", "--no-contacts", "--json"], 4_000, effectSignal);
+        const candidate = JSON.parse(latest.stdout.trim());
+        if (candidate.id !== rowid || candidate.chat_id !== chatId || candidate.is_from_me !== false ||
+            candidate.is_group !== false || candidate.sender !== owner) return "unavailable";
         await runCommand(["react", "--chat-id", String(chatId), "--reaction", reaction, "--json"], 20_000, effectSignal);
         return true;
       } catch (tapbackFailure) {
