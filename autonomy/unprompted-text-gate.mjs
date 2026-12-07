@@ -1,3 +1,4 @@
+import { offersFor } from "./offers/proactive-offers.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { autonomyOf, calendarCoverageMs, settingsOf } from "./autonomy-state.mjs";
 import { wallTime } from "./schedules.mjs";
@@ -90,7 +91,7 @@ export function judge(item, g, { now, zone, window = gateLimits.window, limits =
     return (g.prepared ?? 0) < limits.preparedBudget ? { action: "send", reason: "prepared" }
       : { action: "rollup", reason: "daily budget" };
   }
-  if ((g.sent ?? 0) >= limits.dailyBudget) return { action: "rollup", reason: "daily budget" };
+  if ((g.sent ?? 0) >= limits.dailyBudget) return { action: item.offerIds ? "hold" : "rollup", reason: "daily budget" };
   return { action: "send", reason: "clear" };
 }
 
@@ -101,18 +102,30 @@ function roll(g, line) {
   if (text && !g.rollup.includes(text)) g.rollup = [...g.rollup, text].slice(-12);
 }
 
-export function submit(state, { kind, message, key, urgent = false, expiresAt, document }, { now, zone }) {
+export function assessOfferNotice(state, item, { now, zone }) {
+  return judge(item, gateOf(state, now, zone), { now, zone, window: deliveryWindow(settingsOf(state)),
+    limits: limitsOf(state), meetings: availabilityMeetings(state, now) });
+}
+
+export function settleOffers(state, ids, status, reason) {
+  for (const offer of offersFor(state, ids)) Object.assign(offer, { status, ...(reason ? { reason } : {}) });
+}
+
+export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds }, { now, zone }) {
   const g = gateOf(state, now, zone);
   if (g.keys.some(told => told.key === key)) return false;
   const item = { id: randomUUID(), key, kind, message: message.trim().slice(0, 1200), urgent, createdAt: now,
-    ...(expiresAt ? { expiresAt } : {}), ...(document ? { document } : {}) };
+    ...(expiresAt ? { expiresAt } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}) };
   const rest = g.outbox.filter(held => held.key !== key);
   while (document && rest.filter(held => held.document).length >= 3) {
     roll(g, rest.splice(rest.findIndex(held => held.document), 1)[0].message);
   }
   while (rest.length >= 12) {
+    if (offerIds) return false;
     const index = Math.max(0, rest.findIndex(held => !held.urgent));
-    roll(g, rest.splice(index, 1)[0].message);
+    const [removed] = rest.splice(index, 1);
+    if (removed.offerIds) settleOffers(state, removed.offerIds, "stale", "The proactive queue was full.");
+    else roll(g, removed.message);
   }
   g.outbox = [...rest, item];
   return true;
@@ -123,15 +136,22 @@ export function rollUp(state, lines, { now, zone }) {
   for (const line of lines) roll(g, line);
 }
 
-export function release(state, { now, zone, window }) {
+export function release(state, { now, zone, window, canReleaseOffer = () => false }) {
   const g = gateOf(state, now, zone);
   const meetings = projectGateMeetings(state, now);
   const send = [];
   const kept = [];
   let routineSent = false;
   for (const item of [...g.outbox].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.createdAt - b.createdAt)) {
-    const { action } = judge(item, g, { now, zone, window: window ?? deliveryWindow(settingsOf(state)), limits: limitsOf(state), meetings });
-    if (action === "drop") continue;
+    const { action, reason } = judge(item, g, { now, zone, window: window ?? deliveryWindow(settingsOf(state)), limits: limitsOf(state), meetings });
+    if (action === "drop") {
+      if (item.offerIds) settleOffers(state, item.offerIds, "stale", reason);
+      continue;
+    }
+    if (item.offerIds && (action !== "send" || !canReleaseOffer(item) || routineSent)) {
+      kept.push(item);
+      continue;
+    }
     if (action === "rollup") roll(g, item.message);
     else if (action === "hold" || (!item.urgent && routineSent)) kept.push(item);
     else {
@@ -142,7 +162,7 @@ export function release(state, { now, zone, window }) {
       else if (!item.urgent) g.sent = (g.sent ?? 0) + 1;
       g.lastSentAt = now;
       g.log = [...g.log, { at: now, kind: item.kind, summary: oneLine(item.message, 140),
-        deliveryKey: item.id, deliveryOutcome: "attempted", deliveryAt: now }].slice(-30);
+        deliveryKey: item.id, deliveryOutcome: "attempted", deliveryAt: now, ...(item.offerIds ? { offerIds: item.offerIds } : {}) }].slice(-30);
     }
   }
   g.outbox = kept;

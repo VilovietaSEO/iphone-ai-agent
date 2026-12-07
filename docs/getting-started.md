@@ -150,6 +150,12 @@ You can change any of this by texting it, for example "stop the morning rundown"
 | Artifacts and sites it builds | `artifacts` and `sites` inside `~/Library/Application Support/Executive Text Data` |
 | The log | `~/Library/Logs/aa-personal-assistant.log` |
 
+## Proactive offers
+
+With autonomy enabled, the assistant can occasionally offer to prepare a draft or checklist when a fresh thread, message, or document shows a concrete next step. If two offers arrive together, reply “Start 1” or “Start 2”. For a single offer, reply “Start”. Use “Hide” or “Hide 2” to dismiss just that offer. You can also name an offer to identify it after the conversation moves on.
+
+The assistant checks the sources again before preparing the result. A draft stays in Messages for you to review.
+
 ## Durable memory
 
 The assistant keeps a searchable set of facts, preferences, commitments, decisions, and relationships from your conversations. Try texting, “What did I decide about our project schedule? Find the original exchange.” It can search saved facts with `memory_recall` and open the original chat with `conversation_open` when a fact has turn references. Compaction preserves the original exchanges in your local archive.

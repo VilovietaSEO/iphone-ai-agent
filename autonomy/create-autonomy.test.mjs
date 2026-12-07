@@ -5107,3 +5107,81 @@ test("a saved goal stays dormant across restart and starts once under the same I
   assert.equal(second.sent.filter(item => item.includes("annual cost comparison is ready")).length, 1);
   assert.equal(second.seen.filter(item => item.tools.includes("goal_progress")).length, 1);
 });
+
+test("Messages offers combine grounded help, recheck a resolved dependency, and prepare only the selected draft", async t => {
+  const at = morning + 20 * minute;
+  const threadArgs = { threadId: "northwind" };
+  const slackArgs = { query: "Juniper launch blockers in:juniper" };
+  const gmailRead = { name: "gmail_get_thread", description: "Open the exact thread", inputSchema: z.toJSONSchema(z.strictObject({ threadId: z.string() })) };
+  const slackRead = { name: "slack_search_messages", description: "Find the current blockers", inputSchema: z.toJSONSchema(z.strictObject({ query: z.string() })) };
+  const proposals = [
+    { title: "Northwind domain reply", workKey: "northwind:domain-handoff", action: "draft_reply",
+      whyNow: "Nolan asked what was left for the domain, and his sheet now marks the pages cleared for copy",
+      deliverable: "draft a reply to Nolan", evidence: [{ id: "mail", excerpt: "My sheet now marks which pages are cleared for copy." }] },
+    { title: "Juniper launch blockers", workKey: "juniper:launch-blockers", action: "draft_message",
+      whyNow: "Riley can confirm the network status and the main phone line", deliverable: "draft one message to Riley", evidence: [{ id: "slack", excerpt: "Riley owns the network status and main phone line" }] },
+  ];
+  let completed = false;
+  const reads = [];
+  let prepared = 0;
+  const home = await household({
+    at, seed: state => {
+      const a = autonomyOf(state);
+      a.settings = { learning: false, meetingReminderMinutes: [], replyReminders: false, meetingPrep: false, meetingDebrief: false };
+      a.gate.lastOwnerAt = at - minute;
+    },
+    replies: [{ tool_calls: [
+      ...call("gmail_get_thread", threadArgs, "mail").tool_calls,
+      ...call("slack_search_messages", slackArgs, "slack").tool_calls,
+    ] },
+      call("report_upkeep", { disposition: "quiet", summary: "Read two projects.", offers: [
+        { ...proposals[0], evidence: [{ id: "mail", excerpt: "The move is scheduled for next Friday." }] },
+      ] }),
+      call("report_upkeep", { disposition: "quiet", summary: "Read two projects.", offers: proposals })],
+    backgroundComplete: async (messages, tools) => {
+      assert.deepEqual(tools, []);
+      prepared++;
+      const plan = JSON.parse(messages[1].content);
+      assert.equal(plan.deliverable, "draft one message to Riley");
+      assert.doesNotMatch(JSON.stringify(plan), /Northwind/u);
+      return { content: "Riley, can you confirm the current network status and the main phone line for Juniper?" };
+
+    },
+  });
+  t.after(() => rm(home.dataDir, { recursive: true, force: true }));
+  home.mcp.reads.push(gmailRead, slackRead);
+  const other = home.mcp.call.bind(home.mcp);
+  home.mcp.call = async (name, args, ...rest) => {
+    if (name === "gmail_get_thread" || name === "slack_search_messages") {
+      reads.push(name);
+      if (name === "gmail_get_thread") {
+        return { messages: [{ text: "What is left for the domain? My sheet now marks which pages are cleared for copy." },
+          ...(completed ? [{ text: "Alex answered and handed off the domain." }] : [])] };
+      }
+      return { messages: [{ text: "Riley owns the network status and main phone line and will confirm." }] };
+    }
+    return other(name, args, ...rest);
+  };
+  await home.worker.tick();
+  await home.worker.autonomyTick();
+  assert.equal(home.sent.length, 0);
+  let saved = (await home.store.load()).state;
+  assert.deepEqual(saved.autonomy.offers?.map(offer => offer.status), ["queued", "queued"], JSON.stringify({ reads, upkeep: saved.autonomy.upkeep, seen: home.seen.map(item => item.tools) }));
+  assert.equal(saved.autonomy.gate.outbox[0].offerIds.length, 2);
+  completed = true;
+  home.time.now += 16 * minute;
+  await home.worker.autonomyTick();
+  assert.equal(home.sent.length, 1);
+  assert.match(home.sent[0], /Riley can confirm the network status.+I can draft one message to Riley\./u);
+  assert.doesNotMatch(home.sent[0], /Northwind/u);
+  saved = (await home.store.load()).state;
+  assert.deepEqual(saved.autonomy.offers.map(offer => offer.status), ["stale", "offered"]);
+  assert.equal(saved.autonomy.gate.log.at(-1).deliveryOutcome, "accepted");
+  home.replies.push(call("offer_respond", { id: saved.autonomy.offers[1].id, action: "start" }));
+  await home.worker.receive(6, "Start");
+  assert.match(home.sent.at(-1), /Riley, can you confirm/u);
+  assert.equal(prepared, 1);
+  saved = (await home.store.load()).state;
+  assert.equal(saved.autonomy.offers[1].status, "accepted");
+  assert.deepEqual(reads.sort(), ["gmail_get_thread", "gmail_get_thread", "slack_search_messages", "slack_search_messages", "slack_search_messages"]);
+});

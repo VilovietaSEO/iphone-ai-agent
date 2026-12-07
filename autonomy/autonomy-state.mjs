@@ -1,3 +1,4 @@
+import { offerRecordSchema } from "./offers/proactive-offers.mjs";
 import { calendarSchema, trackedCommitmentSchema } from "./on-time.mjs";
 import { z } from "zod";
 import { savedVercelTargetSchema } from "../cloud/vercel-production-target.mjs";
@@ -18,6 +19,7 @@ const outboxItem = z.strictObject({
   id: z.uuid(), key, kind: z.enum(messageKinds),
   message: z.string().min(1).max(1200), urgent: z.boolean(),
   createdAt: at, expiresAt: at.optional(),
+  offerIds: z.array(z.uuid()).min(1).max(2).optional(),
   document: z.strictObject({ title: z.string().min(1).max(100), markdown: z.string().min(1).max(8000) }).optional(),
 });
 
@@ -93,6 +95,7 @@ export const autonomySchema = z.strictObject({
   paused: z.boolean().optional(),
   goals: z.array(goalSchema).max(8).optional(),
   interests: z.array(interestSchema).max(24).optional(),
+  offers: z.array(offerRecordSchema).max(12).optional(),
   calendar: calendarSchema.optional(),
   replies: z.array(trackedCommitmentSchema).max(50).optional(),
   settings: settingsSchema.optional(),
@@ -131,6 +134,7 @@ export const autonomySchema = z.strictObject({
     log: z.array(z.strictObject({
       at, kind: z.enum(messageKinds), summary: text(140), replied: z.boolean().optional(),
       deliveryKey: z.uuid().optional(), deliveryOutcome: deliveryOutcome.optional(), deliveryAt: at.optional(),
+      offerIds: z.array(z.uuid()).min(1).max(2).optional(),
     })).max(30).optional(),
     meetings: gateMeetings.optional(),
     upkeepMeetings: gateMeetings.optional(),

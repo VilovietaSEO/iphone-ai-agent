@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- When a fresh source makes a draft or checklist useful now, the assistant can offer it in Messages. Start or hide an offer by replying. The assistant rechecks the sources before preparing anything and keeps the result private.
+
 ## [0.21.0] - 2026-12-07
 
 ### Added
