@@ -277,7 +277,7 @@ test("a key Alex texts is saved, and its value is then gone from the run's messa
   assert.ok(!said(seen[3]).includes(falKey), "the model's very next request no longer holds the value anywhere: not in his earlier text, not in its own tool calls");
   assert.equal(seen[3].messages.filter(item => item.role === "user")[0].content, "Keep this for later: [saved as FAL_KEY]");
   assert.deepEqual(seen[3].messages.flatMap(item => item.tool_calls ?? []).map(item => JSON.parse(item.function.arguments).value), ["[saved as FAL_KEY]", "[saved as FAL_KEY]"]);
-  assert.equal(sent.at(-1), "Assistant · Saved as FAL_KEY. You can delete that text from Messages on your devices.");
+  assert.equal(sent.at(-1), "Saved as FAL_KEY. You can delete that text from Messages on your devices.");
 
   assert.equal(credentials.value("FAL_KEY"), falKey);
   assert.deepEqual(await filesHolding(base, falKey), ["data/credentials.json"], "the saved keys file is the only file under the data folder that holds the value");
@@ -330,7 +330,7 @@ test("a background run is offered the list of saved keys and neither the tool th
   assert.deepEqual(credentialTools(seen[1]), ["credential_list"], "a goal can see which names exist and can change nothing");
   assert.deepEqual(lastResult(seen[2]), { credentials: [{ name: "FAL_KEY", saved: savedAt, note: "FAL images" }] });
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · One key is saved: FAL_KEY.");
+  assert.equal(sent.at(-1), "One key is saved: FAL_KEY.");
   assert.ok(seen.every(item => !said(item).includes(falKey)));
 });
 

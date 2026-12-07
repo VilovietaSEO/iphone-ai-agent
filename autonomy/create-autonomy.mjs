@@ -416,32 +416,19 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     }
   };
 
-  async function commandModel(state, command, signal) {
-    const current = settingsOf(state).models?.usual ?? modelReference({ provider: defaultProvider, model: usualModel });
-    if (command === undefined) return `Usual model: ${current}.`;
-    if (command === "default") {
-      const { models, ...rest } = autonomyOf(state).settings ?? {};
-      autonomyOf(state).settings = models?.skills ? { ...rest, models: { skills: models.skills } } : rest;
-      return `Usual model restored to ${modelReference({ provider: defaultProvider, model: usualModel })}.`;
-    }
-    if (!modelName.safeParse(command).success || !/^(?:openrouter|venice|xfield):/u.test(command)) {
-      return "Use Model: provider:model-name, or Model: default to restore the startup model.";
-    }
-    const choice = parseModelReference(command, defaultProvider);
+  async function verifyUsualModel(model, signal) {
+    const choice = parseModelReference(model, defaultProvider);
     const { label } = providerDescriptors[choice.provider];
-    if (!modelCatalogs[choice.provider]) return `${label} is not configured on this assistant.`;
+    if (!modelCatalogs[choice.provider]) return { error: `${label} is not configured on this assistant.` };
     let entry;
     try { entry = await lookupModel(choice.model, choice.provider); }
-    catch { return `${label}’s model list could not be read. The usual model stayed the same.`; }
+    catch { return { error: `${label}’s model list could not be read. The usual model stayed the same.` }; }
     signal?.throwIfAborted();
-    if (!entry || !validModelId(choice.provider, choice.model)) return `${label} did not list that model. The usual model stayed the same.`;
-    if (!callsTools(entry, choice.provider)) return "That model does not support tools. The usual model stayed the same.";
-    if (!await answersTestRequest(choice, signal)) return `${label} did not complete the tool-call check. The usual model stayed the same.`;
+    if (!entry || !validModelId(choice.provider, choice.model)) return { error: `${label} did not list that model.` };
+    if (!callsTools(entry, choice.provider)) return { error: "That model does not support tools, so it cannot run this assistant." };
+    if (!await answersTestRequest(choice, signal)) return { error: `${label} did not complete the tool-call check. The usual model stayed the same.` };
     signal?.throwIfAborted();
-    const settings = autonomyOf(state).settings ?? {};
-    const chosen = modelReference(choice);
-    autonomyOf(state).settings = { ...settings, models: { ...settings.models, usual: chosen } };
-    return `Usual model switched to ${chosen}. Skills with a specific model can still use their own.`;
+    return { confirmed: modelReference(choice) };
   }
 
   function session({ state, text, task, supported, crmEvidence, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
@@ -469,8 +456,12 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     const paused = () => autonomyOf(state).paused === true;
     const currentSkills = async () => (skills ? await skills().catch(() => catalog) : catalog);
     const qualifiedModel = model => modelReference(parseModelReference(model, defaultProvider));
+    const usualModelState = () => {
+      const startupModel = modelReference({ provider: defaultProvider, model: usualModel });
+      return { usualModel: settingsOf(state).models?.usual ?? startupModel, startupModel };
+    };
     const modelChoices = known => ({
-      usualModel: settingsOf(state).models?.usual ?? qualifiedModel(usualModel),
+      usualModel: usualModelState().usualModel,
       skills: skillModels(settingsOf(state), known).map(choice => ({ ...choice, model: qualifiedModel(choice.model) })),
     });
 
@@ -728,7 +719,27 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           return { provider: listedProvider, onNow: modelReference(onNow), ...modelChoices(known), models,
             ...(!listed ? { note: "The model list could not be read just now." } : {}) };
         } },
-      ...(actor !== "owner" ? [] : [{ name: "autonomy_settings", schema: settingsChange,
+      ...(actor !== "owner" ? [] : [{
+        name: "usual_model",
+        schema: z.strictObject({ model: modelName.nullable().optional()
+          .describe("Leave out the model to read the current choice. Use an exact provider:model to change it, or null to restore the startup choice.") }),
+        description: "Read the assistant's usual and startup models without contacting a provider. When Alex asks in any words to switch, use the exact provider and model, checking the catalog when needed. Change only for an explicit request. The candidate must be listed and pass a tool call before it becomes the usual model.",
+        async run({ model }) {
+          if (model === undefined) return usualModelState();
+          if (model !== null && !/^(?:openrouter|venice|xfield):/u.test(model)) return { error: "Choose an exact model from a configured provider." };
+          if (!await mayGoAhead(model === null ? "Restore the assistant’s startup model" : `Switch the assistant’s usual model to ${model}`)) return { error: notAsked };
+          const candidate = model === null ? {} : await verifyUsualModel(model, signal);
+          if (candidate.error) return candidate;
+          mutate(target => {
+            const a = autonomyOf(target);
+            const { models: before, ...rest } = a.settings ?? {};
+            const models = { ...(before?.skills ? { skills: before.skills } : {}),
+              ...(candidate.confirmed ? { usual: candidate.confirmed } : {}) };
+            a.settings = Object.keys(models).length ? { ...rest, models } : rest;
+          });
+          return { saved: true, ...usualModelState() };
+        },
+      }, { name: "autonomy_settings", schema: settingsChange,
         description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
         run: async ({ paused: pause, ...changes }) => {
           const changing = pause !== undefined || Object.keys(changes).length > 0;
@@ -977,6 +988,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return {
       system: systemText, packetsText: checkpoint => packetsText(checkpoint, { includeDurableMemory: !task }), tools, report,
       ...(goalStart ? { continueInBackground: goalStart.continueInBackground } : {}),
+      ...(actor === "owner" ? { usualModelState } : {}),
       forget(rewrite) {
         text = rewrite(text);
         for (const goal of state.autonomy?.goals ?? []) {
@@ -1060,5 +1072,5 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, commandModel, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
+  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
 }

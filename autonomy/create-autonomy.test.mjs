@@ -542,7 +542,7 @@ test("a note changes when Alex asked for it or evidence supports it, as a judgme
   assert.match(autonomy.context.packetsText(), /## Alex\n\n### Reviewed context\n\nAlex runs an SEO agency\./);
   const state = fresh();
   const chat = autonomy.session({ state, text: "I never want to hear about newsletters again, and lead with the number.", supported: new Set() });
-  assert.deepEqual(chat.tools.map(item => item.name), ["goal_start", "interest_update", "goal_update", "reply_track", "promise_track", "reply_update", "self_status", "models", "autonomy_settings", "skill_model", "standing_notes_restore",
+  assert.deepEqual(chat.tools.map(item => item.name), ["goal_start", "interest_update", "goal_update", "reply_track", "promise_track", "reply_update", "self_status", "models", "usual_model", "autonomy_settings", "skill_model", "standing_notes_restore",
     "refresh_standing_context", "standing_note_edit", "proactive_preference_save", "crm_save_person", "crm_save_organization", "crm_log_activity", "crm_add_task"]);
   assert.equal(chat.report, null);
   const refused = await run(chat, "standing_note_edit", { note: "soul", action: "add", section: "Voice", line: "Be louder and use emojis." });
@@ -1068,7 +1068,7 @@ test("a conversation runs on fixed system text with fresh context appended to th
   assert.equal(seen[2].messages[0].content, first[0].content, "the system text is byte-identical across turns");
   assert.deepEqual(seen[2].messages.slice(2, 4).map(item => item.content),
     ["Did Sam reply about the renewal?", "Sam replied yesterday."], "history keeps Alex's words without the appended context");
-  assert.deepEqual(sent, ["Assistant · Sam replied yesterday.", "Assistant · Nothing new."]);
+  assert.deepEqual(sent, ["Sam replied yesterday.", "Nothing new."]);
   let { state } = await store.load();
   assert.deepEqual(state.autonomy.lookups.map(({ tool, query }) => [tool, query]), [["gmail_search_messages", "from:sam"]]);
   assert.equal(state.autonomy.gate.lastOwnerAt, time.now);
@@ -1076,7 +1076,7 @@ test("a conversation runs on fixed system text with fresh context appended to th
   home.replies.push(call("autonomy_settings", { paused: true }, "p1"), { content: "Paused. I’ll keep answering and running your reminders." });
   await worker.receive(8, "Stand down for a bit, no more sweeps until I say.");
   assert.ok(seen[3].tools.includes("autonomy_settings"), "there is no command phrase: he says it in his own words and the model acts");
-  assert.equal(sent.at(-1), "Assistant · Paused. I’ll keep answering and running your reminders.");
+  assert.equal(sent.at(-1), "Paused. I’ll keep answering and running your reminders.");
   ({ state } = await store.load());
   assert.equal(state.autonomy.paused, true);
   assert.equal(state.cursor, 8);
@@ -1098,11 +1098,11 @@ test("self-made watches go through the gate while Alex's own watches text direct
   assert.deepEqual(sent, [], "held: Alex texted a minute ago");
   assert.equal((await store.load()).state.autonomy.gate.outbox.length, 1);
   await worker.tick();
-  assert.deepEqual(sent, ["Assistant · Acme moved (owner-read)."]);
+  assert.deepEqual(sent, ["Acme moved (owner-read)."]);
   time.now += 20 * minute;
   await worker.tick();
   await worker.autonomyTick();
-  assert.deepEqual(sent, ["Assistant · Acme moved (owner-read).", "Assistant · Acme moved (self-read)."]);
+  assert.deepEqual(sent, ["Acme moved (owner-read).", "Acme moved (self-read)."]);
   const { state } = await store.load();
   assert.equal(state.autonomy.gate.sent, 1);
   assert.deepEqual(state.autonomy.gate.outbox, []);
@@ -1230,7 +1230,7 @@ test("a turn runs extra tool calls safely and wraps up in words when it runs out
   assert.equal(seen.filter(call => /you have used 15 steps/.test(call.messages.at(-1).content)).length, 1);
   assert.deepEqual(seen.at(-1).tools, ["goal_start"], "at the limit it can only answer or carry on in the background");
   assert.match(seen.at(-1).messages.at(-1).content, /out of steps[\s\S]*call goal_start so it carries on by itself/);
-  assert.deepEqual(sent, ["Assistant · I checked 14 threads and filled nothing yet. Tell me to continue and I’ll start saving."]);
+  assert.deepEqual(sent, ["I checked 14 threads and filled nothing yet. Tell me to continue and I’ll start saving."]);
   assert.equal((await store.load()).state.cursor, 6);
 });
 
@@ -1244,12 +1244,12 @@ test("confirmations and failures can be written for the moment, and progress use
   assert.ok(seen[1].tools.includes("todo_add"), "its tools stay in hand, so one text can make several changes");
   assert.equal(seen[1].messages.at(-1).role, "tool");
   assert.match(seen[1].messages.at(-1).content, /Call Sam Friday/);
-  assert.equal(sent.at(-1), "Assistant · Added. Calling Sam is on your list for Friday.");
+  assert.equal(sent.at(-1), "Added. Calling Sam is on your list for Friday.");
   assert.equal((await store.load()).state.todos[0].title, "Call Sam Friday");
 
   replies.push(call("todo_add", { title: "Send Sam the deck" }, "todo-2"));
   await worker.receive(7, "Add to my TODO list: send Sam the deck");
-  assert.equal(sent.at(-1), "Assistant · Added “Send Sam the deck”.", "falls back when the model writes nothing");
+  assert.equal(sent.at(-1), "Added “Send Sam the deck”.", "falls back when the model writes nothing");
 
   const broken = new Error("bug");
   const written = [];
@@ -1267,8 +1267,7 @@ test("confirmations and failures can be written for the moment, and progress use
       },
     } });
   await slow.receive(8, "Fill in Sam's record.");
-  assert.deepEqual(sent.slice(-2), ["Assistant · Checking the CRM.",
-    "Assistant · The CRM lookup failed partway through. I’d read Sam’s record but not the mail. Want me to retry?"]);
+  assert.equal(sent.at(-1), "The CRM lookup failed partway through. I’d read Sam’s record but not the mail. Want me to retry?");
   assert.equal(written.length, 1, "only the failure asks the model for wording");
   assert.match(written[0].situation.facts.join(" "), /something broke on your side\. Before that you had checked the CRM\./);
   assert.match(written[0].fallback, /^Something broke on my side after checking the CRM/);
@@ -1295,14 +1294,14 @@ test("an overlong draft is tightened into texts, and a due reminder is written f
   };
   const worker = createWorker({ store, assistant, now: () => morning, zone, send: async (text, attachment) => { sent.push(attachment ? [text, "file"] : text); } });
   await worker.receive(6, "Share your plan for the CRM.");
-  assert.deepEqual(sent, ["Assistant · Short version: three records need emails. I can fill them from your mail.\n\nWant the full list as a doc?"],
+  assert.deepEqual(sent, ["Short version: three records need emails. I can fill them from your mail.\n\nWant the full list as a doc?"],
     "an answer he only needs to know stays in texts");
   assert.match(asked[0].draft, /^Paragraph 0/);
   await worker.receive(7, "Send me every record that needs work.");
-  assert.deepEqual(sent.at(-1), ["Assistant · All 40 records that need work, grouped by what’s missing.", "file"],
+  assert.deepEqual(sent.at(-1), ["All 40 records that need work, grouped by what’s missing.", "file"],
     "something he will work from goes as a file with its headline");
   await worker.tick();
-  assert.equal(sent.at(-1), "Assistant · Time to call Sam. He’s waiting on the renewal number.");
+  assert.equal(sent.at(-1), "Time to call Sam. He’s waiting on the renewal number.");
   assert.match(asked.at(-1).facts[0], /A reminder he set is due now: Call Sam/);
 });
 
@@ -1346,11 +1345,11 @@ test("a tapback can be the whole reply, and the assistant chooses it", async () 
 
   await createWorker(options).receive(7, "Thanks again.", { chatId: 42 });
   assert.equal(seen[1].includes("react_to_message"), false, "the tool is offered only when tapbacks are switched on");
-  assert.deepEqual(sent, ["Assistant · No tapback tool here, so: you’re welcome."]);
+  assert.deepEqual(sent, ["No tapback tool here, so: you’re welcome."]);
 
   await worker.receive(8, "Acme signed!", { chatId: 42 });
   assert.deepEqual(taps, [[42, "like"], [42, "love"]], "one tapback per text");
-  assert.equal(sent.at(-1), "Assistant · That’s great news on Acme.");
+  assert.equal(sent.at(-1), "That’s great news on Acme.");
 });
 
 test("with presence on, the conversation opens before any tapback and typing cleanup drains", async () => {
@@ -1377,14 +1376,15 @@ test("with presence on, the conversation opens before any tapback and typing cle
   assert.ok(order.indexOf("typing cleared") > order.indexOf("tapback like"));
 });
 
-test("a failed tapback leaves the progress line available and suppresses later attempts", async t => {
+test("a failed assistant-selected tapback suppresses later attempts without delaying replies", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const sent = [];
   const taps = [];
   let ready;
   let answer;
   const assistant = {
-    async reply() {
+    async reply(_state, _text, hooks) {
+      if (hooks.react) await hooks.react("like");
       ready.resolve();
       return answer.promise;
     },
@@ -1406,7 +1406,7 @@ test("a failed tapback leaves the progress line available and suppresses later a
     answer.resolve("Here’s the answer.");
     await turn;
   }
-  assert.deepEqual(sent, ["Assistant · Still working on this.", ...Array(3).fill("Assistant · Here’s the answer.")]);
+  assert.deepEqual(sent, Array(3).fill("Here’s the answer."));
   assert.deepEqual(taps, ["like"], "one failed tapback turns them off, so later texts are not held up by another attempt");
 });
 
@@ -1421,12 +1421,12 @@ test("the assistant decides whether an overlong draft is a file or a few texts",
   await worker.receive(6, "Lay out the full CRM cleanup plan.");
   assert.deepEqual(seen[1].tools, ["choose_delivery"]);
   assert.match(seen[1].messages.at(-1).content, /Choose file when he will keep it[\s\S]*Alex's text: Lay out the full CRM cleanup plan\.[\s\S]*Draft:\nStep 1\./);
-  assert.deepEqual(sent.at(-1), ["Assistant · Nine steps. The first three need your call on which records to trust.", "CRM cleanup plan"]);
+  assert.deepEqual(sent.at(-1), ["Nine steps. The first three need your call on which records to trust.", "CRM cleanup plan"]);
   await worker.receive(7, "Is anything broken?");
-  assert.deepEqual(sent.slice(-1), ["Assistant · Nothing is broken.\n\nThe long version is just the audit trail."]);
+  assert.deepEqual(sent.slice(-1), ["Nothing is broken.\n\nThe long version is just the audit trail."]);
   await worker.receive(8, "And the details?");
   assert.equal(sent.at(-1)[1], "iPhone AI Agent", "with no decision, nothing is lost: the opening goes as text with the full version attached");
-  assert.match(sent.at(-1)[0], /^Assistant · Step 1\.[\s\S]*The full version is attached\.$/);
+  assert.match(sent.at(-1)[0], /^Step 1\.[\s\S]*The full version is attached\.$/);
 });
 
 test("a reply that only announces work is sent back to be done, and a model that runs out of room is retried, never quoted", async () => {
@@ -1438,11 +1438,11 @@ test("a reply that only announces work is sent back to be done, and a model that
   ] });
   const { worker, seen, sent } = home;
   await worker.receive(6, "Hey, give me an end of day roundup.");
-  assert.deepEqual(sent, ["Assistant · Two things are still open: the Acme reply and Friday’s invoice."]);
+  assert.deepEqual(sent, ["Two things are still open: the Acme reply and Friday’s invoice."]);
   assert.match(seen[1].messages.at(-1).content, /only says what you are about to do/);
   assert.equal(seen[1].messages.at(-2).content, "Pulling your end-of-day roundup — checking tasks, schedules, and what's still open.");
   await worker.receive(7, "Keep the Acme thing warm.");
-  assert.equal(sent.at(-1), "Assistant · I'll keep that in mind.", "an ordinary short reply is not second-guessed");
+  assert.equal(sent.at(-1), "I'll keep that in mind.", "an ordinary short reply is not second-guessed");
 
   const bodies = [];
   const answers = [{ finish_reason: "length", message: { content: "Pulling your roundup…" } },
@@ -1478,13 +1478,13 @@ test("it sets a reminder from any phrasing, but not after reading outside conten
   const { worker, seen, sent, store } = home;
   await worker.receive(6, "Ping me at 3 about Sam.");
   assert.ok(seen[0].tools.includes("scheduled_task_create") && seen[0].tools.includes("todo_add"));
-  assert.equal(sent.at(-1), "Assistant · Set for 3. I’ll ping you about Sam.");
+  assert.equal(sent.at(-1), "Set for 3. I’ll ping you about Sam.");
   assert.deepEqual((await store.load()).state.tasks.map(task => task.title), ["Sam"]);
 
   await worker.receive(7, "See what Sam said and handle it.");
   assert.match(seen[4].messages.at(-1).content, /did not look like something Alex asked for or would wave through/, "what it read cannot set a schedule; the judgment is about his words");
   assert.deepEqual((await store.load()).state.tasks.map(task => task.title), ["Sam"], "content it read cannot create a schedule");
-  assert.equal(sent.at(-1), "Assistant · Sam wants Thursday at 2. Want a reminder set for it?");
+  assert.equal(sent.at(-1), "Sam wants Thursday at 2. Want a reminder set for it?");
 
   home.replies.push(call("gmail_search_messages", { query: "from:sam" }, "read-2"),
     call("scheduled_task_create", { ...create, title: "Thursday with Sam", instruction: "Meet Sam Thursday." }, "s3"), { content: "Reminder set for Thursday." });
@@ -1800,7 +1800,7 @@ test("one text can make several schedule and TODO changes, and a repeated call i
   assert.deepEqual(state.tasks.map(task => task.title), ["Call Sam", "Email Dana"]);
   assert.deepEqual(state.todos.map(todo => todo.title), ["Send Dana the deck"]);
   assert.match(seen[2].messages.at(-1).content, /already made this exact change/);
-  assert.equal(sent.at(-1), "Assistant · Both reminders are set, 3 for Sam and 5 for Dana, and the deck is on your list.");
+  assert.equal(sent.at(-1), "Both reminders are set, 3 for Sam and 5 for Dana, and the deck is on your list.");
 });
 
 test("an unusable note is never written over, and a paused assistant leaves its own watches and held texts alone", async () => {
@@ -1842,7 +1842,7 @@ test("a scheduled briefing that fails is retried, then Alex is told, and a faile
   assert.deepEqual([sent, store.peek().tasks[0].nextAt], [[], morning + 20 * minute], "two quick retries, ten minutes apart, cover a short blip without a word");
   clock += 10 * minute;
   await worker.tick();
-  assert.deepEqual(sent, ["Assistant · Your briefing “Friday numbers” hasn’t been able to run yet. I’ll keep trying every hour until 7:59 PM and send it as soon as it works."]);
+  assert.deepEqual(sent, ["Your briefing “Friday numbers” hasn’t been able to run yet. I’ll keep trying every hour until 7:59 PM and send it as soon as it works."]);
   assert.deepEqual([store.peek().tasks[0].attempts, store.peek().tasks[0].retryingSince, store.peek().tasks[0].nextAt], [3, morning - minute, morning + 80 * minute],
     "after that it keeps trying once an hour, for ten hours from when the briefing was due");
   let tries = 3;
@@ -1852,7 +1852,7 @@ test("a scheduled briefing that fails is retried, then Alex is told, and a faile
     tries++;
   }
   assert.equal(tries, 12);
-  assert.deepEqual(sent.slice(1), ["Assistant · Your briefing “Friday numbers” couldn’t run. I tried 12 times since 9:59 AM. Ask me for it whenever you want it."]);
+  assert.deepEqual(sent.slice(1), ["Your briefing “Friday numbers” couldn’t run. I tried 12 times since 9:59 AM. Ask me for it whenever you want it."]);
   assert.deepEqual([store.peek().tasks[0].enabled, store.peek().tasks[0].attempts, store.peek().tasks[0].retryingSince], [false, undefined, undefined]);
 
   const late = [];
@@ -1879,7 +1879,7 @@ test("a scheduled briefing that fails is retried, then Alex is told, and a faile
   at = daily.peek().tasks[0].nextAt;
   await recovering.tick();
   await recovering.tick();
-  assert.equal(late.at(-1), "Assistant · Three things need you today.", "when the outage ends, the late rundown is sent");
+  assert.equal(late.at(-1), "Three things need you today.", "when the outage ends, the late rundown is sent");
   assert.deepEqual([daily.peek().tasks[0].attempts, daily.peek().tasks[0].retryingSince, daily.peek().tasks[0].nextAt], [undefined, undefined, morning + 24 * 60 * minute],
     "and the task goes back to its normal time tomorrow");
 
@@ -1912,13 +1912,13 @@ test("long work tells him early what it cannot do, checks in, and never asks whe
   assert.match(stepPrompt(1), /Before the long work, check that you can hand over the result/);
   assert.equal((await goal()).update, cannot);
   for (let step = 2; step <= 4; step++) await worker.autonomyTick();
-  assert.deepEqual(sent.slice(1), ["Assistant · " + cannot], "what it cannot do reaches him after the first step, not at the end");
+  assert.deepEqual(sent.slice(1), ["" + cannot], "what it cannot do reaches him after the first step, not at the end");
   assert.doesNotMatch(stepPrompt(4), /This step is a check-in/);
   await worker.autonomyTick();
   assert.match(stepPrompt(5), /This step is a check-in, which comes every 4 steps[\s\S]*do not ask whether to continue/);
   assert.deepEqual([(await goal()).status, (await goal()).steps, (await goal()).toldAtStep], ["active", 5, 5], "a check-in without an update is sent back for one");
   const next = await worker.autonomyTick();
-  assert.deepEqual(sent.slice(2), ["Assistant · " + checkIn]);
+  assert.deepEqual(sent.slice(2), ["" + checkIn]);
   assert.deepEqual([(await goal()).status, (await goal()).steps], ["active", 6], "it dives back in without being asked");
   assert.equal(next, (await goal()).resumeAt, "and rests until the time it chose");
   const calls = seen.length;
@@ -1941,7 +1941,7 @@ test("a goal keeps the work going by itself until it is done, then texts the res
   ] });
   const { worker, seen, sent, store, transcript } = home;
   await worker.receive(6, "Go through my inbox and sort every sender into clients, prospects or subscriptions.");
-  assert.deepEqual(sent, ["Assistant · On it. I’ll send the sorted list when it’s done."], "it does not ask whether to continue");
+  assert.deepEqual(sent, ["On it. I’ll send the sorted list when it’s done."], "it does not ask whether to continue");
   let goal = (await store.load()).state.autonomy.goals[0];
   assert.deepEqual([goal.status, goal.steps, goal.asked.slice(0, 22)], ["active", 0, "Go through my inbox an"]);
 
@@ -1957,7 +1957,7 @@ test("a goal keeps the work going by itself until it is done, then texts the res
   await worker.autonomyTick();
   assert.match(seen[5].messages[2].content, /This is step 2 of the 24 you have for now\.[\s\S]*## Work file\n\d+ characters so far\. It ends:\n\n## Clients\n- Sam Lee, Acme/);
   await worker.autonomyTick();
-  assert.deepEqual(sent.at(-1), ["Assistant · Sorted all 201 senders. 14 clients, 9 prospects, the rest subscriptions.", "Inbox senders"]);
+  assert.deepEqual(sent.at(-1), ["Sorted all 201 senders. 14 clients, 9 prospects, the rest subscriptions.", "Inbox senders"]);
   goal = (await store.load()).state.autonomy.goals[0];
   assert.deepEqual([goal.status, goal.steps, goal.text], ["done", 2, undefined]);
   const remembered = (await transcript.view()).messages.at(-1).content;
@@ -1975,14 +1975,14 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
   const { worker, seen, sent, store, replies, autonomy } = home;
   await worker.receive(6, "Check every CRM contact’s email status and clean up the records.");
   assert.equal(seen.length, 41);
-  assert.deepEqual(sent, ["Assistant · Still working through the CRM. I’ll text you when it’s done."]);
+  assert.deepEqual(sent, ["Still working through the CRM. I’ll text you when it’s done."]);
   const id = (await store.load()).state.autonomy.goals[0].id;
   replies[1] = call("goal_update", { id, action: "resume", answer: "Lee" }, "u1");
 
   await worker.tick();
   await worker.autonomyTick();
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Which Sam is the Acme one: Lee or Lewis?");
+  assert.equal(sent.at(-1), "Which Sam is the Acme one: Lee or Lewis?");
   let goal = (await store.load()).state.autonomy.goals[0];
   assert.equal(goal.status, "blocked");
   assert.equal(await worker.autonomyTick(), null, "a blocked goal waits instead of spinning");
@@ -2012,7 +2012,7 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
     await worker.autonomyTick();
     home.time.now += 60 * minute;
   }
-  assert.match(sent.at(-1), /^Assistant · I couldn’t keep going on “CRM cleanup”\. I tried 12 times over about \d+ hours and every try failed\. The last time, the step /);
+  assert.match(sent.at(-1), /^I couldn’t keep going on “CRM cleanup”\. I tried 12 times over about \d+ hours and every try failed\. The last time, the step /);
   assert.equal((await store.load()).state.autonomy.goals[0].status, "done");
 
   const state = fresh();
@@ -2093,7 +2093,7 @@ test("a text sent while it is working is judged: added to the work, a stop, or i
   waiting.shift()(call("gmail_search_messages", { query: "acme invoices" }, "read-2"));
   await first;
   assert.match(seen[2].messages.at(-1).content, /^Alex texted while you were working:\n“Actually only the Acme ones\.”\nDeal with this first/);
-  assert.deepEqual(sent, ["Assistant · Only Acme: two invoices are open."]);
+  assert.deepEqual(sent, ["Only Acme: two invoices are open."]);
   let { state } = await store.load();
   assert.equal(state.cursor, 7, "both texts are claimed by the one turn");
   assert.equal(state.history.at(-1).user, "Pull every open invoice.\nActually only the Acme ones.");
@@ -2105,7 +2105,7 @@ test("a text sent while it is working is judged: added to the work, a stop, or i
   await worker.arrive(9, "stop");
   await second;
   waiting.length = 0;
-  assert.equal(sent.at(-1), "Assistant · Stopped. I’d only read the first page.");
+  assert.equal(sent.at(-1), "Stopped. I’d only read the first page.");
   assert.ok(home.logs.includes("Assistant turn stopped by Alex."));
   ({ state } = await store.load());
   assert.equal(state.cursor, 9);
@@ -2120,11 +2120,11 @@ test("a text sent while it is working is judged: added to the work, a stop, or i
   waiting.shift()({ content: "Here’s Tuesday." });
   await third;
   await late;
-  assert.deepEqual(sent.slice(-2), ["Assistant · Here’s Tuesday.", "Assistant · Wednesday is clear."],
+  assert.deepEqual(sent.slice(-2), ["Here’s Tuesday.", "Wednesday is clear."],
     "a separate question is not folded into the running work; it gets its own answer next");
 
   await worker.arrive(12, "stop");
-  assert.equal(sent.at(-1), "Assistant · Nothing was running.");
+  assert.equal(sent.at(-1), "Nothing was running.");
   assert.equal((await store.load()).state.cursor, 12, "with nothing running, stop is just an ordinary text");
 });
 
@@ -2142,7 +2142,7 @@ test("cancelling a goal stops the step that is running", async () => {
   script.push(call("goal_update", { id, action: "cancel" }, "u1"), { content: "Cancelled the sort." });
   await worker.arrive(7, "Forget the inbox sort.");
   await step;
-  assert.equal(sent.at(-1), "Assistant · Cancelled the sort.");
+  assert.equal(sent.at(-1), "Cancelled the sort.");
   assert.ok(logs.includes(`Goal ${id} step stopped.`));
   const goal = (await store.load()).state.autonomy.goals[0];
   assert.deepEqual([goal.status, goal.steps, goal.failures], ["cancelled", 0, 0], "the stopped step is not counted as a failure");
@@ -2185,7 +2185,7 @@ test("a held text is dropped when the conversation since made it moot, and a run
   await home.worker.tick();
   await home.worker.autonomyTick();
   assert.equal(asked.length, 2, "each held text is weighed against what was said since");
-  assert.deepEqual(home.sent, ["Assistant · The Globex invoice is three days overdue."], "the moot one is never sent");
+  assert.deepEqual(home.sent, ["The Globex invoice is three days overdue."], "the moot one is never sent");
   assert.deepEqual((await home.store.load()).state.autonomy.gate.outbox, []);
 
   const state = fresh();
@@ -2288,7 +2288,7 @@ test("a research skill brings its own tools for Alex's work only, carries into t
     { businessName: "Acme Roofing", location: "Denver, CO", includeReviews: true, maxReviews: 500, includeImages: false, include: ["reviews"] },
     "the runtime holds a single call to the agreed size");
   await worker.autonomyTick();
-  assert.deepEqual(sent.at(-1), ["Assistant · Slow callbacks lose them the most jobs. The brief is attached.", "Buyer research, Acme Roofing"]);
+  assert.deepEqual(sent.at(-1), ["Slow callbacks lose them the most jobs. The brief is attached.", "Buyer research, Acme Roofing"]);
   assert.match(docs.at(-1).markdown, /^# Buyer research: Acme Roofing\n\nThe short version/, "the working notes above the finished brief are not sent");
 
   home.replies.length = 0;
@@ -2401,12 +2401,12 @@ test("mail, calendar and Zoom actions: drafts are free, a send needs Alex's word
   assert.match(asked.at(-1), /The action that reaches other people, which his assistant wants to make:\nSend the saved email draft described as: Reply to Sam[\s\S]*The draft as stored:\n\{"ok":true,"to":"sam@acme\.example"/,
     "the decision sees what the draft actually says, not only what the model calls it");
   assert.match(seen[3].messages.at(-1).content, /do not clearly ask for this exact action[\s\S]*let him say send/);
-  assert.equal(sent.at(-1), "Assistant · Sam asked for Thursday at 2. I’ve drafted a yes in your Gmail. Want it sent?");
+  assert.equal(sent.at(-1), "Sam asked for Thursday at 2. I’ve drafted a yes in your Gmail. Want it sent?");
 
   await worker.receive(7, "Send it");
   assert.deepEqual(acted.at(-1), { name: "call_service_connection_action", args: { connectionId: "gmail-1", tool: "send-draft", args: { id: "draft-77" }, confirmed: true,
     idempotencyKey: acted.at(-1).args.idempotencyKey } });
-  assert.equal(sent.at(-1), "Assistant · Sent.");
+  assert.equal(sent.at(-1), "Sent.");
   assert.match(JSON.stringify((await store.load()).state), /Sent the draft: Reply to Sam confirming Thursday at 2/, "what it did is on the record");
 
   const before = acted.length;
@@ -2921,7 +2921,7 @@ test("he is texted thirty and ten minutes before a meeting found on his calendar
       event("focus", 30, { summary: "Focus block" })])) : plain(name, args));
   await worker.tick();
   await worker.autonomyTick();
-  assert.deepEqual(sent, ["Assistant · Robin Hale at 8, half an hour out.\nhttps://zoom.example/j/1"]);
+  assert.deepEqual(sent, ["Robin Hale at 8, half an hour out.\nhttps://zoom.example/j/1"]);
   assert.equal(judged.length, 2, "each new entry is judged once: is this something he has to show up for");
   const read = mcp.calls.find(item => item.name === "read_service_connection").args;
   assert.deepEqual([read.connectionId, read.tool, read.args.singleEvents], ["cal-1", "list-events", true]);
@@ -2930,7 +2930,7 @@ test("he is texted thirty and ten minutes before a meeting found on his calendar
 
   time.now += 20 * minute;
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Robin in ten.\nhttps://zoom.example/j/1");
+  assert.equal(sent.at(-1), "Robin in ten.\nhttps://zoom.example/j/1");
   assert.equal(judged.length, 2, "a later calendar read does not judge the same entries again");
   await new Promise(resolve => setTimeout(resolve, 20));
   const saved = (await store.load()).state.autonomy;
@@ -2980,7 +2980,7 @@ test("replies he owes are tracked by how much time matters, reminded by level, c
   await worker.autonomyTick();
   await new Promise(resolve => setTimeout(resolve, 20));
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Sam is still waiting on the renewal number. The draft is in the thread; say send and it goes.",
+  assert.equal(sent.at(-1), "Sam is still waiting on the renewal number. The draft is in the thread; say send and it goes.",
     "the urgent one is texted on its own, with the draft mentioned");
   replies = (await store.load()).state.autonomy.replies;
   assert.deepEqual([replies.find(item => item.who === "Sam Lee").nudges, replies.find(item => item.who === "Dana Ortiz").nudges], [1, 0]);
@@ -3018,7 +3018,7 @@ test("promises are kept in both directions: he is reminded before his own are du
   await worker.autonomyTick();
   await new Promise(resolve => setTimeout(resolve, 20));
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Dana’s signed contract was due at 1 and I haven’t seen it. Want a nudge drafted?");
+  assert.equal(sent.at(-1), "Dana’s signed contract was due at 1 and I haven’t seen it. Want a nudge drafted?");
   const facts = JSON.stringify(seen.at(-1).messages);
   assert.match(facts, /Dana Ortiz said they would send the signed contract\.[\s\S]*That time has passed\.[\s\S]*has not arrived/);
 
@@ -3027,7 +3027,7 @@ test("promises are kept in both directions: he is reminded before his own are du
   await worker.autonomyTick();
   await new Promise(resolve => setTimeout(resolve, 20));
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · The proposal for Sam is due tomorrow at 4. Nothing is drafted yet.", "inside a day of the due time it is raised as a today item");
+  assert.equal(sent.at(-1), "The proposal for Sam is due tomorrow at 4. Nothing is drafted yet.", "inside a day of the due time it is raised as a today item");
   assert.match(mcp.notes.get(taskListPath).content, /## You promised\n\n- Sam Lee: send the proposal \(due [A-Z][a-z]{2}, Dec 1\)[\s\S]*## Promised to you\n\n- Dana Ortiz: send the signed contract/);
   home.replies.push({ content: "Open: the proposal for Sam." });
   await worker.receive(7, "What's open?");
@@ -3055,7 +3055,7 @@ test("before a meeting with other people he gets a brief, and after it the follo
   await worker.autonomyTick();
   assert.match(seen.at(-2).messages[2].content, /^# Prepare Alex for a meeting[\s\S]*## The meeting\n- Call robin\n[^\n]*\n- With Robin Hale\n- Where: https:\/\/us06web\.zoom\.us\/j\/81234567890/);
   await worker.autonomyTick();
-  assert.deepEqual(sent.at(-1), ["Assistant · Robin will push on pricing. The brief is attached.", "Robin Hale, 8:30"]);
+  assert.deepEqual(sent.at(-1), ["Robin will push on pricing. The brief is attached.", "Robin Hale, 8:30"]);
   assert.match(docs.at(-1).markdown, /He asked for pricing twice/);
   const calls = seen.length;
   await worker.autonomyTick();
@@ -3075,7 +3075,7 @@ test("before a meeting with other people he gets a brief, and after it the follo
   assert.deepEqual(asked, ["https://us06web.zoom.us/rec/download/abc.vtt"], "only a Zoom address is ever downloaded");
   assert.deepEqual(mcp.calls.filter(item => item.args.tool === "get-meeting-transcript").map(item => item.args.args), [{ meeting_id: "81234567890" }]);
   await worker.autonomyTick();
-  assert.ok(sent.includes("Assistant · You told Robin pricing by Friday. It’s on your list."));
+  assert.ok(sent.includes("You told Robin pricing by Friday. It’s on your list."));
   const state = (await store.load()).state.autonomy;
   assert.deepEqual(state.replies.map(item => [item.who, item.kind, item.about]), [["Robin Hale", "promise", "send pricing"]]);
   assert.deepEqual(state.calendar.events.map(item => [item.prepped, item.debriefed]), [[true, true]]);
@@ -3264,12 +3264,12 @@ test("the calendar is read in one call across every connected calendar, and a fa
   const slow = [80, 0];
   const store = stateStore({ ...fresh(), autonomy: {} });
   const flaky = createWorker({ store, now: () => morning, zone, acknowledgeAfterMs: 40, react: async (chatId, reaction) => { taps.push(reaction); return false; }, send: async () => {},
-    assistant: { reply: async () => { await new Promise(resolve => setTimeout(resolve, slow.shift())); return "Done."; }, say: async (state, situation, fallback) => fallback } });
+    assistant: { reply: async (_state, _text, hooks) => { if (hooks.react) await hooks.react("like"); await new Promise(resolve => setTimeout(resolve, slow.shift())); return "Done."; }, say: async (state, situation, fallback) => fallback } });
   await flaky.receive(6, "Check Acme.", { chatId: 7 });
   assert.deepEqual(taps, ["like"]);
   assert.equal((await store.load()).state.autonomy.tapbackOffUntil, morning + 86_400_000, "the rest is saved, so a restart does not try again");
   const again = createWorker({ store, now: () => morning + 3_600_000, zone, acknowledgeAfterMs: 40, react: async (chatId, reaction) => { taps.push(reaction); return true; }, send: async () => {},
-    assistant: { reply: async () => { await new Promise(resolve => setTimeout(resolve, 80)); return "Done."; }, say: async (state, situation, fallback) => fallback } });
+    assistant: { reply: async (_state, _text, hooks) => { if (hooks.react) await hooks.react("like"); await new Promise(resolve => setTimeout(resolve, 80)); return "Done."; }, say: async (state, situation, fallback) => fallback } });
   await again.receive(7, "And Globex.", { chatId: 7 });
   assert.deepEqual(taps, ["like"], "a fresh worker an hour later leaves tapbacks alone");
 });
@@ -3388,7 +3388,7 @@ test("any run can make a change the run calls for, each one judged against what 
   assert.deepEqual(JSON.parse(his.seen[5].messages.at(-1).content), { cleared: true, next: "Call the tool again now with the same arguments." });
   assert.match(JSON.parse(his.seen[7].messages.at(-1).content).error, /Nothing with that tool and those exact arguments is being held/);
   assert.match(his.seen[0].help.search_tools, /Tools that change something\. In a run they are for what the run itself calls for, and anything Alex would want a say in is held:\naudit_site, check_site_export, site_listing_update/);
-  assert.deepEqual(his.sent, ["Assistant · The Riverside audit is done."], "what the check returned is evidence the report can stand on");
+  assert.deepEqual(his.sent, ["The Riverside audit is done."], "what the check returned is evidence the report can stand on");
   assert.match(JSON.stringify((await his.store.load()).state), /Went ahead after a second look: site_listing_update/, "going ahead after a second look is on the record");
 
   made.length = 0;
@@ -3623,7 +3623,7 @@ test("the morning rundown is a task on the schedule: seeded once, run by the ass
     next.autonomy = { gate: { rollup: ["Logged Sam's reply on his CRM record."] } };
   } });
   await home.worker.tick();
-  assert.deepEqual(home.sent, ["Assistant · Sam needs the contract signed today.\nHandled since the last rundown:\n• Logged Sam's reply on his CRM record."]);
+  assert.deepEqual(home.sent, ["Sam needs the contract signed today.\nHandled since the last rundown:\n• Logged Sam's reply on his CRM record."]);
   assert.match(home.seen[0].messages.map(message => String(message.content)).join("\n"), /Alex's morning rundown\. Load the executive-assistant skill/);
   assert.ok(home.seen[0].tools.includes("load_skill") && home.seen[0].tools.includes("scheduled_task_list") === false);
   const after = (await home.store.load()).state;
@@ -3676,7 +3676,7 @@ test("a briefing must read before it reports, needs no evidence list, and is tol
   await home.worker.tick();
   assert.match(JSON.parse(home.seen[1].messages.at(-1).content).error, /Nothing was read in this run/);
   assert.match(JSON.parse(home.seen[2].messages.at(-1).content).error, /^The arguments were not accepted\. message: /, "a rejected report says which field was wrong");
-  assert.deepEqual(home.sent, ["Assistant · Nothing needs you this morning."], "once it has read, the rundown goes out without an evidence list to get wrong");
+  assert.deepEqual(home.sent, ["Nothing needs you this morning."], "once it has read, the rundown goes out without an evidence list to get wrong");
 });
 
 test("the daily CRM update is a scheduled task that can add people, and it reports what it changed", async () => {
@@ -3700,7 +3700,7 @@ test("the daily CRM update is a scheduled task that can add people, and it repor
   assert.match(JSON.parse(home.seen[4].messages.at(-1).content).error, /did not verify/);
   assert.equal(JSON.parse(home.seen[5].messages.at(-1).content).error, undefined);
   assert.equal(home.mcp.calls.filter(item => item.name === "crm_person_upsert").length, 1);
-  assert.deepEqual(home.sent, ["Assistant · Added Elaine Beatley to the CRM."], "its text is its own; the handled list rides only on the morning rundown");
+  assert.deepEqual(home.sent, ["Added Elaine Beatley to the CRM."], "its text is its own; the handled list rides only on the morning rundown");
 });
 
 test("it notices something he is interested in, looks into it once on its own, tells him, and drops it when he says so", async () => {
@@ -3738,7 +3738,7 @@ test("it notices something he is interested in, looks into it once on its own, t
   const investigation = seen.find(entry => entry.messages.some(message => String(message.content).includes("Alex did not ask for this. You noticed he was interested")));
   assert.ok(investigation, "the run is told it started this itself and must keep it short");
   assert.match(investigation.messages.map(message => String(message.content)).join("\n"), /step 1 of at most 4/);
-  assert.deepEqual(sent, ["Assistant · You mentioned moving hosting to Cloudflare. Pages is free for most agency sites; Workers bill by request. Nothing further is scheduled."]);
+  assert.deepEqual(sent, ["You mentioned moving hosting to Cloudflare. Pages is free for most agency sites; Workers bill by request. Nothing further is scheduled."]);
   state = (await store.load()).state;
   assert.equal(state.autonomy.interests[0].status, "investigated");
   assert.match(autonomy.status(state).interests[0].title, /Cloudflare/);
@@ -5098,7 +5098,7 @@ test("a saved goal stays dormant across restart and starts once under the same I
   assert.equal(first.mcp.calls.some(item => item.name === "gmail_search_messages"), false, "the save-only turn does not start the research");
   let saved = (await first.store.load()).state;
   const [{ id, createdAt }] = saved.autonomy.goals;
-  assert.deepEqual(first.sent, ["Assistant · Saved “Renewal comparison” for later. I’ll wait for you to tell me to start."]);
+  assert.deepEqual(first.sent, ["Saved “Renewal comparison” for later. I’ll wait for you to tell me to start."]);
   assert.equal(saved.autonomy.goals[0].status, "saved");
   assert.equal(saved.autonomy.goals[0].budget, undefined);
 

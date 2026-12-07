@@ -23,7 +23,7 @@ Text the assistant the way you would text a person. A voice message works too: i
 | Commands and programs | “Which version of git is on this Mac?”<br>“Add wrangler”<br>“Work in ~/Projects/my-app, call it my-app” | Skill: `site-builder`. Tools: [Sites, artifacts, commands and sign-in](#sites-artifacts-commands-and-sign-in). Look up: `site_command`, `site_program_add`, `site_folder_add`. |
 | Keys and passwords | “Here's my FAL key: …”<br>“Which keys do you have saved?”<br>“Forget the Cloudflare token” | Skill: `secure-credentials`. Tools: [Saved keys and passwords](#saved-keys-and-passwords). |
 | Other MCP servers | “Connect the MCP server at https://mcp.example.com/mcp and call it notes”<br>“Which MCP servers are connected?”<br>“Disconnect notes” | Tools: [Other MCP servers](#other-mcp-servers). |
-| Models | “What models can you use?”<br>“Use that model for site building”<br>“Which model does each skill use?” | Tools: [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits). Look up: `models`, `skill_model`. |
+| Models | “What models can you use?”<br>“Use that model for site building”<br>“Which model does each skill use?” | Tools: [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits). Look up: `usual_model`, `models`, `skill_model`. |
 | Settings and spending | “Only text me between 9 and 6”<br>“Stop the morning rundown”<br>“What have you cost me this week?” | Tools: [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits), [Reminders and schedules](#reminders-and-schedules), [Replies, documents, charts and spending](#replies-documents-charts-and-spending). Look up: `autonomy_settings`, `scheduled_task_update`, `spending_report`. |
 | Stopping it | “Stop”<br>“Cancel the competitor research”<br>“Pause everything you do on your own until I say so” | Look up: `goal_update`, `autonomy_settings`. A text sent while it is working is read at once, and a stop ends that work. |
 
@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 129 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 131 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -164,6 +164,7 @@ When each one is offered differs, so the last column says.
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |
 | `memory_recall` | Search your durable memory of the owner: facts, preferences, commitments, decisions and people distilled from your whole conversation, including old chats that have left your view. | In a conversation and meeting preparation. |
+| `acknowledge_work` | Send a brief acknowledgment in your own words while you start work that needs several checks. | In a conversation only, never in background work. |
 | `react_to_message` | Tap back on the owner's latest text the way a person would. | In a conversation only, never in background work. Needs `EA_TAPBACK=1`. |
 | `spending_report` | Report what you have cost the owner in model usage over any time frame: calls, tokens in and out, how much was read from cache, and the cost in dollars, broken down by kind of work, by day or by model. | In a conversation and the nightly tidy-up. |
 
@@ -210,6 +211,7 @@ When each one is offered differs, so the last column says.
 | `reply_update` | Close a tracked reply or promise that is settled, snooze its reminder, or change how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
 | `self_status` | Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. | Always, in a conversation and in every kind of background work. Needs `EA_AUTONOMY=1`. |
 | `models` | Look up the AI models this assistant can use. | Always, in a conversation and in every kind of background work. Needs `EA_AUTONOMY=1`. |
+| `usual_model` | Read the assistant's usual and startup models without contacting a provider. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
 | `autonomy_settings` | Read or change how you run yourself when the owner asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text the owner, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
 | `skill_model` | Read or change which model a skill uses, when the owner asks. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
 | `standing_notes_restore` | Put your context packets back to how they were at the last nightly snapshot, or the one before, when the owner asks you to undo changes. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |

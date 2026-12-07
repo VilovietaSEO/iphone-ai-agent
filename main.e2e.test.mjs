@@ -486,7 +486,7 @@ test("malformed watcher frames do not admit rows or prevent a later direct reply
   assert.match(send.historyReply, /Messages receipt pending/);
   assert.deepEqual(seen.filter(item => item.event === "save" || item.event === "send")
     .map(item => item.event), ["save", "save", "send", "save"]);
-  assert.ok(send.args.includes("--text=Assistant · Fixture answer."));
+  assert.ok(send.args.includes("--text=Fixture answer."));
   assert.ok(send.args.includes("--no-sms-fallback"));
   assert.equal((await fixture.memory()).cursor, 105);
   assert.equal((await fixture.memory()).history.at(-1).assistant, "Fixture answer.");
@@ -968,5 +968,5 @@ test("the vault-primary worker distills and archives owner turns locally, then r
   await second.until(seen => tagged(seen, "durable-recall").length === 1 && sent(seen));
   const recalled = await second.finish({ stop: true });
   assert.equal(tagged(recalled.seen, "durable-recall")[0].sourceTurn, 1);
-  assert.ok(tagged(recalled.seen, "send")[0].args.includes("--text=Assistant · The Atlas annual plan."));
+  assert.ok(tagged(recalled.seen, "send")[0].args.includes("--text=The Atlas annual plan."));
 });

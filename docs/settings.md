@@ -85,7 +85,7 @@ The complete list, with every default, is in the [reference](reference.md#settin
 
 | Setting | Value | What you get |
 | --- | --- | --- |
-| `EA_TAPBACK` | `1` | The assistant reacts to your texts: a thumbs-up when work will take a while, and the other standard tapbacks when they fit. |
+| `EA_TAPBACK` | `1` | The assistant can choose a standard tapback when a reaction fits your message. |
 | `EA_PRESENCE` | `1` | It opens your conversation in Messages when you text it, which marks your text as read and lets a tapback land, and it shows the typing dots while it works. |
 | `EA_PRESENCE` | `read` | The same without the typing dots. |
 

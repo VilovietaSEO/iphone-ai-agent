@@ -174,7 +174,7 @@ test("the local timer fires a persisted reminder without an incoming text", { ti
   const worker = createWorker({ store, assistant, send: async text => deliver(text) });
   const timer = startLocalTimer(worker.tick, () => deliver("error"));
   try {
-    assert.equal(await delivered, "Assistant · Call Sam");
+    assert.equal(await delivered, "Call Sam");
   } finally {
     await timer.stop();
   }
@@ -298,7 +298,7 @@ test("stays quiet on unchanged watch results and rejects evidence IDs it did not
     await worker.tick();
     clock += 86_400_000;
   }
-  assert.deepEqual(sent, ["Assistant · Decision due", "Assistant · Decision due"]);
+  assert.deepEqual(sent, ["Decision due", "Decision due"]);
   assert.equal((await store.load()).state.tasks[0].lastResult, "quiet");
 });
 
@@ -390,7 +390,7 @@ test("malformed Memory acknowledgments prevent owner replies until a healthy res
       assert.equal(restarted.receipt.outcome, "accepted");
       assert.equal(restarted.receiptPersisted, true);
       await worker.receive(11, "Synthetic owner input.");
-      assert.deepEqual(sends, [{ text: "Assistant · Synthetic reply.", cursor: 11, revision: 5 }]);
+      assert.deepEqual(sends, [{ text: "Synthetic reply.", cursor: 11, revision: 5 }]);
       const settled = await newStore().load();
       assert.equal(settled.state.cursor, 11);
       assert.equal(settled.revision, 6);
@@ -458,7 +458,7 @@ test("records only the accepted prefix and never sends the remaining part or a r
   assert.deepEqual(result, {
     disposition: "completed", receipt: { outcome: "partial", totalParts: 3, acceptedParts: 1 }, receiptPersisted: true,
   });
-  assert.deepEqual(attempts, [`Assistant · ${first}`, `Assistant · ${second}`]);
+  assert.deepEqual(attempts, [`${first}`, `${second}`]);
   const saved = (await store.load()).state.history.at(-1).assistant;
   assert.ok(saved.startsWith(first));
   assert.match(saved, /1 of 3 parts accepted.*receipt is unknown.*1 later parts were never attempted/);
@@ -633,53 +633,28 @@ test("verifies the content of an acknowledged secure vault write with a stable r
   await assert.rejects(store.save(state, revision), /write unconfirmed/);
 });
 
-test("a slow reply gets one progress text that says what is being checked, and a fast reply gets none", async () => {
+test("a slow reply shows presence and sends only the assistant’s own answer", async () => {
   const store = fixtureStore();
   await store.provision(5);
   const sent = [];
-  let release;
-  let acknowledged;
-  const ready = new Promise(resolve => { release = resolve; });
-  const gotAck = new Promise(resolve => { acknowledged = resolve; });
-  const worker = createWorker({
-    store, acknowledgeAfterMs: 20,
-    assistant: { say: () => assert.fail("Progress should use observed work without calling a model."), reply: async (_state, text, hooks) => {
-      if (text === "fast") return "Quick answer.";
-      if (text === "tools") hooks.onProgress(["crm_person_search", "gmail_search_messages", "crm_person_get"]);
-      return ready;
-    } },
-    send: async text => { sent.push(text); if (/Checking|Still working/.test(text)) acknowledged(); },
+  const waiting = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const worker = createWorker({ store,
+    assistant: { async reply() { waiting.resolve(); return answer.promise; } },
+    presence: { noticeOwnerText: async () => true, stopTyping: async () => {} },
+    react: async () => assert.fail("An automatic reaction would interrupt the user."),
+    send: async text => { sent.push(text); },
   });
-  const pending = worker.receive(6, "tools");
-  await gotAck;
-  release("Here’s what I found.");
-  await pending;
-  await worker.receive(7, "fast");
-  await worker.receive(7, "fast");
-  assert.deepEqual(sent, [
-    "Assistant · Checking the CRM and your mail.",
-    "Assistant · Here’s what I found.",
-    "Assistant · Quick answer.",
-  ]);
+  const turn = worker.arrive(6, "Find the update.", { chatId: 1 });
+  await waiting.promise;
+  await setImmediate();
+  assert.deepEqual(sent, []);
+  answer.resolve("Here’s what I found.");
+  await turn;
+  await worker.arrive(6, "Find the update.", { chatId: 1 });
+  assert.deepEqual(sent, ["Here’s what I found."]);
   assert.equal(progressLine(["load_skill"]), null);
   assert.equal(progressLine(["google_calendar_list_events", "search_serp"]), "Checking your calendar and the web.");
-});
-
-test("a slow reply with nothing to report yet says it is still working, once", async () => {
-  const store = fixtureStore();
-  await store.provision(5);
-  const sent = [];
-  let release;
-  let acknowledged;
-  const ready = new Promise(resolve => { release = resolve; });
-  const gotAck = new Promise(resolve => { acknowledged = resolve; });
-  const worker = createWorker({ store, acknowledgeAfterMs: 10, assistant: { reply: async () => ready },
-    send: async text => { sent.push(text); if (text.includes("Still working")) acknowledged(); } });
-  const pending = worker.receive(6, "think about it");
-  await gotAck;
-  release("Done thinking.");
-  await pending;
-  assert.deepEqual(sent, ["Assistant · Still working on this.", "Assistant · Done thinking."]);
 });
 
 test("ready replies pass a stalled Messages window and its typing cleanup", { timeout: 2000 }, async t => {
@@ -708,30 +683,6 @@ test("ready replies pass a stalled Messages window and its typing cleanup", { ti
   assert.equal((await worker.shutdown()).disposition, "drained");
 });
 
-test("the progress text passes a tapback still waiting for the Messages window", { timeout: 2000 }, async t => {
-  const opened = Promise.withResolvers();
-  const answer = Promise.withResolvers();
-  const progress = Promise.withResolvers();
-  t.after(() => { opened.resolve(true); answer.resolve("Done."); });
-  const sent = [];
-  let reactions = 0;
-  const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
-    assistant: { reply: async () => answer.promise },
-    presence: { noticeOwnerText: () => opened.promise, stopTyping: async () => {} },
-    react: async () => { reactions++; return true; },
-    send: async text => { sent.push(text); progress.resolve(); },
-  });
-  const turn = worker.arrive(6, "Look into the report.", { chatId: 1 });
-  await progress.promise;
-  assert.deepEqual(sent, ["Assistant · Still working on this."]);
-  opened.resolve(true);
-  await setImmediate();
-  assert.equal(reactions, 0, "a queued tapback cannot react to the progress text");
-  answer.resolve("Done.");
-  await turn;
-  assert.deepEqual(sent, ["Assistant · Still working on this.", "Assistant · Done."]);
-});
-
 test("a dispatched tapback settles before the final text can change its target", { timeout: 2000 }, async t => {
   const started = Promise.withResolvers();
   const reaction = Promise.withResolvers();
@@ -739,7 +690,7 @@ test("a dispatched tapback settles before the final text can change its target",
   t.after(() => { reaction.resolve(true); answer.resolve("Done."); });
   const sent = [];
   const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
-    assistant: { reply: async () => answer.promise },
+    assistant: { reply: async (_state, _text, hooks) => { void hooks.react("like"); return answer.promise; } },
     react: async () => { started.resolve(); return reaction.promise; },
     send: async text => sent.push(text),
   });
@@ -750,33 +701,7 @@ test("a dispatched tapback settles before the final text can change its target",
   assert.deepEqual(sent, []);
   reaction.resolve(true);
   await turn;
-  assert.deepEqual(sent, ["Assistant · Done."]);
-});
-
-test("a successful tapback leaves the first progress text at the normal deadline", { timeout: 2000 }, async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const thinking = Promise.withResolvers();
-  const answer = Promise.withResolvers();
-  const progress = Promise.withResolvers();
-  t.after(() => answer.resolve("Done."));
-  const sent = [];
-  let reacted = false;
-  const worker = createWorker({ store: ownerReplayStore(), acknowledgeAfterMs: 20,
-    assistant: { reply: async () => { thinking.resolve(); return answer.promise; } },
-    react: async () => { reacted = true; return true; },
-    send: async text => { sent.push(text); progress.resolve(); },
-  });
-  const turn = worker.arrive(6, "Look into the report.", { chatId: 1 });
-  await thinking.promise;
-  t.mock.timers.tick(10);
-  await setImmediate();
-  assert.equal(reacted, true);
-  assert.deepEqual(sent, []);
-  t.mock.timers.tick(10);
-  await progress.promise;
-  assert.deepEqual(sent, ["Assistant · Still working on this."]);
-  answer.resolve("Done.");
-  await turn;
+  assert.deepEqual(sent, ["Done."]);
 });
 
 test("answers stay in texts, and a file always arrives with words", () => {
@@ -821,10 +746,10 @@ test("a failed reply says what happened and leaves a record the assistant can ex
   let row = 6;
   for (const text of Object.keys(failures)) await worker.receive(row++, text);
   assert.deepEqual(sent, [
-    "Assistant · My model isn’t responding right now, so I couldn’t answer that one.",
-    "Assistant · My model is rate-limiting me right now, so I couldn’t answer that one.",
-    "Assistant · I ran out of time on that after checking the CRM. I stopped there, so tell me if you want me to keep going.",
-    "Assistant · Something broke on my side after checking the CRM. Ask me again, or ask what I got through.",
+    "My model isn’t responding right now, so I couldn’t answer that one.",
+    "My model is rate-limiting me right now, so I couldn’t answer that one.",
+    "I ran out of time on that after checking the CRM. I stopped there, so tell me if you want me to keep going.",
+    "Something broke on my side after checking the CRM. Ask me again, or ask what I got through.",
   ]);
   const { state } = await store.load();
   assert.deepEqual(state.activity.map(item => item.summary), [
@@ -851,7 +776,7 @@ test("sends a requested document as one attachment even when it is short", async
   await createWorker({ store, assistant, send: async (...args) => sent.push(args) })
     .receive(6, "Make an editable launch brief.");
   assert.equal(sent.length, 1);
-  assert.equal(sent[0][0], "Assistant · The launch brief. It recommends approving.");
+  assert.equal(sent[0][0], "The launch brief. It recommends approving.");
   assert.deepEqual(sent[0][1], document);
   assert.equal((await store.load()).state.cursor, 6);
 });
@@ -900,10 +825,10 @@ test("Gmail status distinguishes verified connections from omitted inventory row
   });
   for (let row = 6; row <= 9; row++) await worker.receive(row, "Check Gmail connection");
   assert.deepEqual(sent, [
-    "Assistant · I see one saved Gmail connection with mail access. The connection list was incomplete. I couldn’t verify 1 account.",
-    "Assistant · I couldn’t verify any saved Gmail connection with mail access. The connection list was incomplete. I couldn’t verify 1 account.",
-    "Assistant · I don’t see a saved Gmail connection with mail access. Text “Connect Gmail” to get a sign-in link.",
-    "Assistant · I couldn’t check the Gmail connection right now.",
+    "I see one saved Gmail connection with mail access. The connection list was incomplete. I couldn’t verify 1 account.",
+    "I couldn’t verify any saved Gmail connection with mail access. The connection list was incomplete. I couldn’t verify 1 account.",
+    "I don’t see a saved Gmail connection with mail access. Text “Connect Gmail” to get a sign-in link.",
+    "I couldn’t check the Gmail connection right now.",
   ]);
 });
 
@@ -1627,7 +1552,7 @@ test("background intent classifies indirect research and preserves the foregroun
     const { state } = await store.load();
     assert.equal(state.autonomy?.goals?.length ?? 0, saved ? 1 : 0);
     if (saved) assert.match(sent[0], /saved this as a background goal/);
-    else assert.equal(sent[0], "Assistant · Here is the answer.");
+    else assert.equal(sent[0], "Here is the answer.");
   });
 });
 
@@ -1665,7 +1590,7 @@ test("foreground handoff saves the goal before acknowledging and does not duplic
     }
   } });
   await worker.receive(6, "What is on my list?");
-  assert.equal(sent[0], "Assistant · Here is the answer.");
+  assert.equal(sent[0], "Here is the answer.");
   assert.equal((await store.load()).state.autonomy?.goals?.length ?? 0, 0);
   await worker.receive(7, longResearch);
   assert.match(sent[1], /saved this as a background goal/);
@@ -1974,7 +1899,7 @@ test("a later stop leaves an earlier independent message replayable", { timeout:
   assert.equal(state.cursor, 6);
   assert.deepEqual(state.settledOwnerRows, [8]);
   assert.deepEqual(interrupted, ["First request."]);
-  assert.deepEqual(sent, ["Assistant · Stopped."]);
+  assert.deepEqual(sent, ["Stopped."]);
 
   const restartedStore = ownerReplayStore(state);
   const question = Promise.withResolvers();
@@ -2006,7 +1931,7 @@ test("a later stop leaves an earlier independent message replayable", { timeout:
   assert.equal(replayed.cursor, 8);
   assert.deepEqual(replayed.settledOwnerRows ?? [], []);
   assert.deepEqual(processed, ["Independent question."]);
-  assert.deepEqual(sent, ["Assistant · Stopped.", "Assistant · Independent answer."]);
+  assert.deepEqual(sent, ["Stopped.", "Independent answer."]);
 });
 
 test("absorbed follow-ups cannot skip pending independent iMessages", { timeout: 2000 }, async () => {
@@ -2066,7 +1991,7 @@ test("absorbed follow-ups cannot skip pending independent iMessages", { timeout:
   independentVerdict.resolve("separate");
   await Promise.all([independent, last]);
   assert.deepEqual(processed, ["First request.", "Independent question.", "Last question."]);
-  assert.deepEqual(sent, ["Assistant · First answer.", "Assistant · Independent question.", "Assistant · Last question."]);
+  assert.deepEqual(sent, ["First answer.", "Independent question.", "Last question."]);
   assert.equal((await store.load()).state.cursor, 9);
 });
 
@@ -2095,7 +2020,7 @@ test("an unconsumed follow-up keeps its independent turn and reports a failed sa
   answer.resolve("First answer.");
   await failed;
   assert.deepEqual(processed, ["First request.", "Late follow-up."]);
-  assert.deepEqual(sent, ["Assistant · First answer."]);
+  assert.deepEqual(sent, ["First answer."]);
   assert.equal((await store.load()).state.cursor, 6);
 });
 
@@ -2147,7 +2072,7 @@ test("legacy state and first-watch baselines still admit the first new row", asy
     assert.equal(store.attempts.length, cursor === null ? 1 : 0);
     await worker.arrive(6, "First question.");
     assert.equal((await store.load()).state.cursor, 6);
-    assert.deepEqual(sent, ["Assistant · First answer."]);
+    assert.deepEqual(sent, ["First answer."]);
   }
   const invalidLists = [[0], [-1], [1.5], [5], [6, 6], [Number.MAX_SAFE_INTEGER + 1],
     Array.from({ length: maxSettledOwnerRows + 1 }, (_, index) => index + 6)];
@@ -2204,7 +2129,7 @@ test("sparse settlement advances only through rows offered in the current sessio
   assert.equal(final.cursor, 10);
   assert.deepEqual(final.settledOwnerRows, [12]);
   assert.deepEqual(processed, ["Recovered replay."]);
-  assert.deepEqual(sent, ["Assistant · Recovered answer."]);
+  assert.deepEqual(sent, ["Recovered answer."]);
 });
 
 test("a full receipt list can collapse when replay is stopped", { timeout: 2000 }, async () => {
@@ -2241,7 +2166,7 @@ test("a full receipt list can collapse when replay is stopped", { timeout: 2000 
   assert.equal(judged.length, 1);
   assert.match(judged[0], /Stop now\.$/);
   assert.deepEqual(processed, ["Replayed question."]);
-  assert.deepEqual(sent, ["Assistant · Stopped."]);
+  assert.deepEqual(sent, ["Stopped."]);
   assert.deepEqual(store.attempts.map(attempt => attempt.cursor), [264, 264]);
   const settled = (await store.load()).state;
   assert.equal(settled.cursor, 264);
@@ -2314,7 +2239,7 @@ test("a failed state commit leaves an admitted row recoverable", { timeout: 2000
       assert.deepEqual(state.settledOwnerRows, [8, ...receipts]);
       assert.deepEqual(store.attempts.map(attempt => attempt.cursor), [6, 6, 8]);
       assert.deepEqual(processed, ["First request.", "Independent question."]);
-      assert.deepEqual(sent, ["Assistant · First answer."]);
+      assert.deepEqual(sent, ["First answer."]);
 
       const restartedStore = ownerReplayStore(state);
       const replay = createWorker({
@@ -2326,7 +2251,7 @@ test("a failed state commit leaves an admitted row recoverable", { timeout: 2000
         replay.arrive(8, "Include this detail."),
         replay.arrive(9, "Stop now."),
       ]);
-      assert.deepEqual(sent, ["Assistant · First answer.", "Assistant · Independent question.", "Assistant · Stop now."]);
+      assert.deepEqual(sent, ["First answer.", "Independent question.", "Stop now."]);
       const replayed = (await restartedStore.load()).state;
       assert.equal(replayed.cursor, 9);
       assert.deepEqual(replayed.settledOwnerRows, receipts);
@@ -2336,8 +2261,8 @@ test("a failed state commit leaves an admitted row recoverable", { timeout: 2000
       const advanced = (await restartedStore.load()).state;
       assert.equal(advanced.cursor, receipts.at(-1) + 1);
       assert.deepEqual(advanced.settledOwnerRows ?? [], []);
-      assert.deepEqual(sent, ["Assistant · First answer.", "Assistant · Independent question.", "Assistant · Stop now.",
-        "Assistant · Next question."]);
+      assert.deepEqual(sent, ["First answer.", "Independent question.", "Stop now.",
+        "Next question."]);
     });
   }
 });
@@ -2455,7 +2380,7 @@ test("worker captures the persisted owner turn and sends the next reply while th
   const reopened = createTranscript({ dir });
   assert.equal((await reopened.open({ id: "t1", size: "exchange" })).exchanges[0].owner, firstText);
   assert.equal((await worker.receive(7, "What is next?")).disposition, "completed");
-  assert.deepEqual(sent, [`Assistant · Answered ${firstText}`, "Assistant · Answered What is next?"]);
+  assert.deepEqual(sent, [`Answered ${firstText}`, "Answered What is next?"]);
 
   release.resolve(call("save_facts", { facts: [{ fact: "Acme is on the monthly plan.", kind: "fact",
     quote: "Acme is on the monthly plan.", firstTurn: 1, lastTurn: 1 }] }));
@@ -2603,4 +2528,60 @@ test("calendar recall caps fresh accounts and never registers write evidence whi
   assert.equal(results[1].calendarsRead, 3);
   assert.match(results[1].evidenceId, /^calendar:/);
   assert.ok(grants[1].has(results[1].evidenceId));
+});
+
+test("an incoming reply can finish while the coding-run poll is stalled", { timeout: 2000 }, async t => {
+  const started = Promise.withResolvers();
+  const poll = Promise.withResolvers();
+  const sent = [];
+  t.after(() => poll.resolve([]));
+  const worker = createWorker({ store: ownerReplayStore(),
+    agents: { check: async () => {}, finished() { started.resolve(); return poll.promise; } },
+    assistant: { reply: async () => "I’m here." },
+    send: async text => { sent.push(text); },
+  });
+  const tick = worker.tick();
+  await started.promise;
+  await worker.arrive(6, "Are you available?", { chatId: 1 });
+  assert.deepEqual(sent, ["I’m here."]);
+  poll.resolve([]);
+  await tick;
+});
+
+test("a model-written acknowledgment can arrive while its source check runs, with no duplicate", { timeout: 2000 }, async t => {
+  const read = Promise.withResolvers();
+  const checking = Promise.withResolvers();
+  const acknowledged = Promise.withResolvers();
+  t.after(() => read.resolve({ ok: true, items: [] }));
+  const sent = [];
+  const text = "I’ll check the calendar for that 🗓️";
+  let round = 0;
+  const assistant = createAssistant({ statePath: "fixture/state", mcp: {
+    ...createNullMcpClient(), catalog: undefined,
+    reads: [{ name: "gmail_search_messages", description: "Read the fixture calendar.", inputSchema: { type: "object" } }],
+    async call(name) {
+      assert.equal(name, "gmail_search_messages");
+      checking.resolve();
+      return read.promise;
+    },
+  }, async complete(_messages, tools) {
+    assert.ok(tools.some(tool => tool.function.name === "acknowledge_work"));
+    assert.ok(tools.some(tool => tool.function.name === "gmail_search_messages"));
+    if (round++ === 0) return { tool_calls: [
+      ...call("acknowledge_work", { text }, "ack-1").tool_calls,
+      ...call("gmail_search_messages", {}, "lookup").tool_calls,
+      ...call("acknowledge_work", { text: "I’ll check again." }, "ack-2").tool_calls,
+      ...call("react_to_message", { reaction: "like" }, "redundant-reaction").tool_calls,
+    ] };
+    return { content: "Your meeting is at 10." };
+  } });
+  const worker = createWorker({ store: ownerReplayStore(), assistant,
+    react: async () => assert.fail("A tapback must not target the already sent acknowledgment."),
+    send: async reply => { sent.push(reply); acknowledged.resolve(); } });
+  const turn = worker.arrive(6, "Can you check my meeting?", { chatId: 1 });
+  await Promise.race([Promise.all([acknowledged.promise, checking.promise]), turn.then(() => assert.fail(JSON.stringify(sent)))]);
+  assert.deepEqual(sent, [text]);
+  read.resolve({ ok: true, items: [{ start: "2026-12-08T10:00:00-07:00" }] });
+  await turn;
+  assert.deepEqual(sent, [text, "Your meeting is at 10."]);
 });

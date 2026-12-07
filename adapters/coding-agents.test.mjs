@@ -439,7 +439,7 @@ test("the assistant sends the setup file to the owner as an attachment with its 
   assert.equal(made.file, file);
   assert.equal(seen.length, 4, "sending the file ends the reply");
   assert.deepEqual(attached, [{ title: "connect-macbook.command", format: "file", path: file, caption }]);
-  assert.deepEqual(sent, [`Assistant · ${caption}`]);
+  assert.deepEqual(sent, [`${caption}`]);
   const outbox = await realpath(await mkdtemp(join(tmpdir(), "aa-door-outbox-")));
   t.after(() => rm(outbox, { recursive: true, force: true }));
   const written = await writeMessageAttachment(outbox, attached[0]);
@@ -798,7 +798,7 @@ test("a run that finishes produces one text to the owner, written by the assista
   assert.deepEqual(await settings(), { agentFolders: [{ computer: "this-mac", folder, access: "edit" }] }, "the level is kept in the assistant's saved settings");
   const started = lastResult(seen[3]);
   assert.deepEqual(Object.keys(started), ["run", "agent", "computer", "folder", "access", "started"]);
-  assert.deepEqual(sent, ["Assistant · Codex has started on the checkout test in my-app with edit access. I’ll text you when it ends."]);
+  assert.deepEqual(sent, ["Codex has started on the checkout test in my-app with edit access. I’ll text you when it ends."]);
 
   await worker.tick();
   time.now += 12 * minute;
@@ -810,7 +810,7 @@ test("a run that finishes produces one text to the owner, written by the assista
   replies.push({ content: "Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed." });
   time.now += 12 * minute;
   await worker.tick();
-  assert.deepEqual(sent.slice(1), ["Assistant · Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed."]);
+  assert.deepEqual(sent.slice(1), ["Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed."]);
   const asked = seen.at(-1);
   assert.deepEqual(asked.tools, [], "the text is written with no tools on offer");
   const note = asked.messages.at(-1).content;
@@ -910,7 +910,7 @@ test("an unreachable computer leaves the run running, and after 24 hours without
   time.now += 61 * minute;
   await worker.tick();
   assert.deepEqual((await records()).map(item => [item.state, item.told, item.ended]), [["lost", true, time.now]]);
-  assert.deepEqual(sent, ["Assistant · I lost sight of the Claude Code run in the folder ~/Projects/my-app on macbook: that computer has been out of reach for 24 hours. It may still be going there."],
+  assert.deepEqual(sent, ["I lost sight of the Claude Code run in the folder ~/Projects/my-app on macbook: that computer has been out of reach for 24 hours. It may still be going there."],
     "with no usable words from the model, the plain text goes out");
   assert.match(seen[0].messages.at(-1).content, new RegExp(`The Claude Code run ${started.run} in the folder ~/Projects/my-app on macbook has been out of reach for 24 hours`));
   const calls = machines.calls.length;
@@ -940,7 +940,7 @@ test("background work is offered the tools that start, check and list runs and n
   ] });
   const { machines, time, worker, seen, sent, replies, settings, records, judged } = home;
   await worker.receive(6, "Let Codex work in ~/Projects/my-app on this Mac with edit access, and have it fix the failing checkout test in the background.");
-  assert.deepEqual(sent, ["Assistant · On it. I’ll text you when Codex is done."]);
+  assert.deepEqual(sent, ["On it. I’ll text you when Codex is done."]);
   await worker.tick();
   await worker.autonomyTick();
   assert.deepEqual(agentTools(seen[3]), backgroundTools, "a background goal with the skill in use is offered four of the eight");
@@ -951,13 +951,13 @@ test("background work is offered the tools that start, check and list runs and n
   assert.equal(judged.length, 1, "nothing in the background counted as Alex asking");
   assert.deepEqual(await settings(), { agentFolders: [{ computer: "this-mac", folder, access: "edit" }] });
   await worker.autonomyTick();
-  assert.equal(sent.at(-1), "Assistant · Codex is working on the checkout test now.");
+  assert.equal(sent.at(-1), "Codex is working on the checkout test now.");
 
   machines.end("local", started.run, { seconds: 300, last: "Fixed. All tests pass." });
   replies.push({ content: "Codex is done in my-app: the checkout test is fixed and all tests pass." });
   time.now += 6 * minute;
   await worker.tick();
-  assert.equal(sent.at(-1), "Assistant · Codex is done in my-app: the checkout test is fixed and all tests pass.");
+  assert.equal(sent.at(-1), "Codex is done in my-app: the checkout test is fixed and all tests pass.");
   assert.deepEqual((await records()).map(item => [item.state, item.told]), [["finished", true]]);
   const autonomySettings = home.autonomy.session({ state: { tasks: [], history: [] }, text: "", supported: new Set() }).tools.find(tool => tool.name === "autonomy_settings");
   assert.equal(autonomySettings.schema.safeParse({ agentFolders: [{ computer: "this-mac", folder, access: "full" }] }).success, false, "the general settings tool cannot change what is allowed");
