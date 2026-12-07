@@ -220,7 +220,7 @@ test("replication ledger: known paths list every path in the replica state and t
   const ledger = createReplicationLedger({ database: openMemoryDatabase({ file: temporaryDatabase().file }) });
   ledger.recordReplicaRevision("b/recorded", 3);
   ledger.enqueue("a/queued", 1);
-  ledger.noteAttempt("a/queued");
+  ledger.noteAttempt("a/queued", 1);
   assert.deepEqual(ledger.knownPaths(), ["a/queued", "b/recorded"]);
   assert.equal(ledger.pending()[0].attempts, 1);
 });
@@ -373,6 +373,66 @@ test("flush outbox: a conflict keeps the vault text under conflicts, records its
   assert.deepEqual(lines, ["1 note(s) changed in the vault and here; the local versions were kept."]);
 });
 
+test("flush outbox: a newer note supersedes a conflict retry before old text is written again", async () => {
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path: "n/conflict", content: "older remote note" });
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let held = false;
+  const fixture = createFlushFixture((name, args) => vault.call(name, args));
+  const conflictsDir = join(mkdtempSync(join(tmpdir(), "memory-conflicts-")), "conflicts");
+  const flush = () => flushOutbox({ localMemory: fixture.localMemory, ledger: fixture.ledger,
+    replicaMemory: { call: async (name, args) => {
+      fixture.calls.push({ name, args });
+      if (name === "memory_get" && !held) {
+        held = true;
+        const snapshot = await vault.call(name, args);
+        entered.resolve();
+        await release.promise;
+        return snapshot;
+      }
+      return vault.call(name, args);
+    } }, vault: "Private", conflictsDir });
+  fixture.ledger.recordReplicaRevision("n/conflict", 0);
+  await fixture.write("n/conflict", "superseded local note");
+  const interrupted = flush();
+  await entered.promise;
+  await fixture.write("n/conflict", "corrected local note");
+  release.resolve();
+  assert.deepEqual(await interrupted, { pushed: 0, remaining: 1 });
+  assert.equal(fixture.calls.filter(call => call.name === "memory_put").length, 1);
+  assert.equal(existsSync(conflictsDir), false);
+  assert.equal(fixture.ledger.pending()[0].queuedRevision, 2);
+  assert.deepEqual(await flush(), { pushed: 1, remaining: 0 });
+  assert.equal((await vault.call("memory_get", { path: "n/conflict" })).note.content, "corrected local note");
+});
+
+test("flush outbox: a committed note ahead of its queue entry is recovered before dispatch", async () => {
+  const fixture = createFlushFixture(async () => ({ ok: true, note: { path: "n/busy.md", revision: 1 } }));
+  await fixture.write("n/busy", "previous revision");
+  await fixture.localMemory.call("memory_put", { path: "n/busy", content: "committed revision", baseRevision: 1 });
+  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 1 });
+  assert.equal(fixture.ledger.queuedRevisionOf("n/busy"), 2);
+  assert.equal(fixture.calls.length, 0);
+  assert.deepEqual(await fixture.flush(), { pushed: 1, remaining: 0 });
+  assert.equal(fixture.calls[0].args.content, "committed revision");
+});
+
+test("flush outbox: an older failed request cannot add attempts or cooldown to the next revision", async () => {
+  let fixture;
+  fixture = createFlushFixture(async () => {
+    await fixture.write("n/busy", "corrected local note");
+    throw new Error("transport failed");
+  });
+  await fixture.write("n/busy", "superseded local note");
+  assert.deepEqual(await fixture.flush(), { pushed: 0, remaining: 1 });
+  const [pending] = fixture.ledger.pending();
+  assert.equal(pending.queuedRevision, 2);
+  assert.equal(pending.attempts, 0);
+  fixture.ledger.enqueue("n/busy", 1);
+  assert.equal(fixture.ledger.pending()[0].queuedRevision, 2);
+});
+
 test("flush outbox: a conflict that cannot be resolved leaves the note queued", async () => {
   const fixture = createFlushFixture(async () => ({ ok: false, conflict: true }));
   await fixture.write("n/conflict", "text");
@@ -425,6 +485,24 @@ test("reconcile: an empty local database restores every known path the replica h
   assert.equal(await localText(fixture, "n/three"), undefined);
   assert.equal(fixture.ledger.replicaRevisionOf("n/one"), 1);
   assert.equal(fixture.ledger.pending().length, 0);
+});
+
+test("reconcile: a replica pull cannot overwrite a local note created after the absence check", async () => {
+  const fixture = createReconcileFixture();
+  await fixture.replicaMemory.call("memory_put", { path: "n/one", content: "old replica content" });
+  const localMemory = { call: async (name, args) => {
+    if (name === "memory_put" && args.path === "n/one") {
+      const saved = await fixture.localMemory.call("memory_put", { path: args.path, content: "new local content", baseRevision: 0 });
+      assert.equal(saved.ok, true);
+      fixture.ledger.enqueue(args.path, saved.note.revision);
+    }
+    return fixture.localMemory.call(name, args);
+  } };
+  await reconcileWithReplica({ localMemory, ledger: fixture.ledger, replicaMemory: fixture.replicaMemory,
+    vault: "Private", paths: ["n/one"], conflictsDir: fixture.conflictsDir });
+  assert.equal(await localText(fixture, "n/one"), "new local content");
+  assert.equal(fixture.ledger.replicaRevisionOf("n/one"), undefined);
+  assert.equal(fixture.ledger.queuedRevisionOf("n/one"), 1);
 });
 
 test("reconcile: a replica changed behind our back with nothing pending is pulled", async () => {

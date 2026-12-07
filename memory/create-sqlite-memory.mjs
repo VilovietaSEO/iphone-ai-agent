@@ -40,12 +40,12 @@ export function createSqliteMemory({ database, now = Date.now, log = () => {}, a
     database.exec("BEGIN IMMEDIATE");
     let revision;
     try {
-      const current = select.get(key)?.revision;
+      const current = select.get(key)?.revision ?? 0;
       if (Number.isFinite(args.baseRevision) && args.baseRevision !== current) {
         database.exec("ROLLBACK");
         return { ok: false, conflict: true };
       }
-      revision = (current ?? 0) + 1;
+      revision = current + 1;
       upsert.run(key, args.content, revision, now());
       database.exec("COMMIT");
     } catch (error) {
