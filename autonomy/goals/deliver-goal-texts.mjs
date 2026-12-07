@@ -1,7 +1,8 @@
 import { wallTime } from "../schedules.mjs";
-import { goalDelivery, goalOutcome, goalReady, goalStatus } from "./goal.mjs";
+import { goalDelivery, goalOutcome, goalReady, goalRevision, goalStatus } from "./goal.mjs";
 
-export function createGoalDelivery({ store, serial, work, gate, zone, now, log, limits, saveCached, dispatchText, saveDeliverySettlement }) {
+export function createGoalDelivery({ store, serial, work, gate, zone, now, log, limits, saveCached, dispatchText, saveDeliverySettlement,
+  hasPendingOwnerMessages = () => false }) {
   const attachmentRetryAt = new Map();
   const updateWaiting = goal => goal.status === goalStatus.active && Boolean(goal.update);
   const resultDue = (goal, at) => goalReady(goal) && at >= (attachmentRetryAt.get(goal.id) ?? 0);
@@ -10,13 +11,22 @@ export function createGoalDelivery({ store, serial, work, gate, zone, now, log, 
   async function deliverUpdates() {
     await serial(async () => {
       const { state, revision } = await store.load();
-      if (state.autonomy?.paused) return;
+      if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
       const waiting = (state.autonomy?.goals ?? []).filter(updateWaiting);
       if (!waiting.length) return;
-      const updates = waiting.map(goal => goal.update);
+      const updates = new Map(waiting.map(goal => [goal.id, goal.update]));
       for (const goal of waiting) delete goal.update;
-      await saveCached(state, revision);
-      for (const update of updates) await dispatchText("Goal update", update);
+      const saved = await saveCached(state, revision);
+      for (const [id, update] of updates) {
+        if (hasPendingOwnerMessages()) break;
+        await dispatchText("Goal update", update);
+        updates.delete(id);
+      }
+      if (!updates.size) return;
+      for (const goal of saved.state.autonomy?.goals ?? []) {
+        if (updates.has(goal.id)) goal.update = updates.get(goal.id);
+      }
+      await saveDeliverySettlement(saved.state, saved.revision, "Deferred goal update");
     });
   }
 
@@ -30,7 +40,7 @@ async function deliver() {
   await deliverUpdates().catch(() => log("A goal update could not be delivered."));
   await serial(async () => {
     const { state, revision } = await store.load();
-    if (state.autonomy?.paused) return;
+    if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
     const ready = (state.autonomy?.goals ?? []).filter(goalReady);
     for (const id of attachmentRetryAt.keys()) {
       if (!ready.some(goal => goal.id === id)) attachmentRetryAt.delete(id);
@@ -39,26 +49,33 @@ async function deliver() {
     const at = now();
     for (const goal of ready) {
       if (!resultDue(goal, at)) continue;
-      const attachment = goal.attach ? await work.attachment(goal.id, goal.attach) : undefined;
+      const attachment = goal.attach ? await work.attachment(goal.id, goal.attach, goalRevision(goal)) : undefined;
       if (goal.attach && !attachment) {
         attachmentRetryAt.set(goal.id, now() + limits.goalDeliveryRetryMs);
         log("Goal delivery deferred because the requested attachment is unavailable.");
         continue;
       }
       attachmentRetryAt.delete(goal.id);
-      attachments.set(goal.id, attachment);
+      attachments.set(goal.id, { attachment, revision: goalRevision(goal), waiting: goal.waiting, updatedAt: goal.updatedAt });
       const waiting = goal.executionOutcome === goalOutcome.needsInput || goal.waiting === true;
       Object.assign(goal, { status: waiting ? goalStatus.blocked : goalStatus.done, deliveryOutcome: goalDelivery.attempted, updatedAt: at });
       delete goal.waiting;
     }
-    if (!attachments.size) return;
+    if (!attachments.size || hasPendingOwnerMessages()) return;
     const claimed = await saveCached(state, revision);
     const settled = structuredClone(claimed.state);
-    const confirmed = (settled.autonomy?.goals ?? []).filter(goal => attachments.has(goal.id) && goal.deliveryOutcome === goalDelivery.attempted);
+    const confirmed = (settled.autonomy?.goals ?? []).filter(goal => attachments.get(goal.id)?.revision === goalRevision(goal)
+      && goal.deliveryOutcome === goalDelivery.attempted);
     if (confirmed.length !== attachments.size) log("Goal delivery claim missing from saved state.");
     if (!confirmed.length) return;
     for (const goal of confirmed) {
-      goal.deliveryOutcome = await dispatchText("Goal result", goal.text, attachments.get(goal.id));
+      const claim = attachments.get(goal.id);
+      if (hasPendingOwnerMessages()) {
+        Object.assign(goal, { status: goalStatus.ready, deliveryOutcome: goalDelivery.pending, updatedAt: claim.updatedAt });
+        if (claim.waiting !== undefined) goal.waiting = claim.waiting;
+        continue;
+      }
+      goal.deliveryOutcome = await dispatchText("Goal result", goal.text, claim.attachment);
       if (goal.deliveryOutcome === goalDelivery.accepted) {
         delete goal.text;
         delete goal.attach;

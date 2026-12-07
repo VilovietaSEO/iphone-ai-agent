@@ -51,15 +51,19 @@ export function describeGoalStep(runRequest, { h1, h2 }) {
     stepSituation(goal, plan),
     `${h2}${askedFor(goal) ? "What he asked" : "What he said"}\n${goal.asked}`,
     `${h2}${goal.kind === goalKind.loop ? "When it ends" : "What done looks like"}\n${goal.objective}`,
+    ...(goal.ownerAmendment ? [`${h2}Owner corrections, oldest to newest\n${goal.ownerAmendment}\nWhere these conflict with earlier material, use the latest instruction.`] : []),
     `${h2}Where you are\n${goal.notes}`,
     ...(runRequest.waited ? [`${h2}What you were waiting for\n${runRequest.waited.what}\n${waitOutcome[runRequest.waited.verdict]} Read the result yourself with ${runRequest.waited.tool} before you act on it.`] : []),
     `${h2}Work file\n${runRequest.workFile.characters ? `${runRequest.workFile.characters} characters so far. It ends:\n\n${runRequest.workFile.tail}` : "Empty so far."}`,
+    ...(runRequest.workFile.hasPrevious ? ["If work was saved before the correction, read it with goal_notes_read and previous set to true. Check any material against the corrected scope before writing it into this version."] : []),
     ...describeHandoff(goal.handoff, runRequest.workFile.characters > 0, h2),
     [
       "Do the next chunk of the work now, as much as this step allows. Do not redo what your notes say is finished. When you pick up saved work, recheck any old assumption or blocker that determines what you do next. If the facts changed, adjust the approach and keep Alex's outcome and explicit choices.",
       "Save finished material with goal_notes_append as you go, so nothing is lost between steps.",
-      "Finish this step with goal_progress. Choose continue while work remains and say exactly where you are. Choose done when the objective is met, with the text Alex gets; set attachWorkFile when the work file is the thing he asked for. Choose blocked only when nothing more can be done without him, and give the one question; when only part of the work waits on him, choose continue and tell him in update.",
-      "When you are waiting on something slow that a read-only tool can show, such as a job with a status tool, choose continue with waitFor. It is checked on a timer without using your steps, and you are woken when it has happened or failed.",
+      ...(askedFor(goal) ? [
+        "Finish this step with goal_progress. Choose continue while work remains and say exactly where you are. Choose done when the objective is met, with the text Alex gets; set attachWorkFile when the work file is the thing he asked for. Choose blocked only when nothing more can be done without him, and give the one question; when only part of the work waits on him, choose continue and tell him in update.",
+        "When you are waiting on something slow that a read-only tool can show, such as a job with a status tool, choose continue with waitFor. It is checked on a timer without using your steps, and you are woken when it has happened or failed.",
+      ] : ["Finish with goal_progress. Use quiet with private notes if nothing new would change what he knows or can do. Use done with evidence and a short text only if you verified such a finding. Use continue only when another short check could make the difference."]),
       "Anything he reads is written for him: what you found, where to see it, what you need. Leave out step counts, file sizes, version numbers and the names of your tools.",
     ].map((line, index) => `${index + 1}. ${line}`).join("\n"),
   ].join("\n\n");

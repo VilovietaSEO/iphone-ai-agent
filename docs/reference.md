@@ -202,9 +202,9 @@ When each one is offered differs, so the last column says.
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
 | `approval_status` | Read the owner's approval preference and the Messages commands for changing it. | In a conversation only, never in background work. |
-| `goal_start` | Keep working on something after this reply, on your own, until it is done. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `goal_start` | For explicit wide or parallel public research, set research with the independent named subjects and shared fields. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
 | `interest_update` | Change something you noted the owner is interested in. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
-| `goal_update` | Cancel a goal the owner no longer wants, resume a blocked one with the owner's answer, or amend a running one when the owner adds to or changes what the owner wants from it. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
+| `goal_update` | Start a saved goal only when the owner asks to begin it now. | In a conversation only, never in background work. Needs `EA_AUTONOMY=1`. |
 | `reply_track` | Record that someone is waiting on the owner's reply, or update one already recorded, with how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
 | `promise_track` | Record a promise, in either direction: something the owner told someone the owner would do, or something someone told the owner they would do. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
 | `reply_update` | Close a tracked reply or promise that is settled, snooze its reminder, or change how much time matters. | In a conversation, the hourly check, background goals and the nightly tidy-up. Needs `EA_AUTONOMY=1`. |
@@ -227,7 +227,7 @@ When each one is offered differs, so the last column says.
 | `user_profile_save` | Replace the USER note with a fresh synthesis of who the owner is. | In the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 | `skill_draft` | Suggest a skill to the owner. | In background goals and the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 | `goal_notes_append` | Add results to this goal's work file so they survive between steps. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
-| `goal_notes_read` | Read this goal's work file, 8,000 characters at a time from an offset. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
+| `goal_notes_read` | Read this goal's current work file, 8,000 characters at a time. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 
 ### Skill tools
 
@@ -618,6 +618,8 @@ With `EA_AUTONOMY=1`, try “Research laptop stands in the background.” Eligib
 If you say “Take a proper look at the solar installers in Denver and get back to me,” the decision model can recognize that you want the result later. If the model is off, unavailable, or unsure, the request stays in the current conversation.
 
 Automatically continued goals use selected reads for public research or local to-dos, plus their own saved work file. A continued goal can carry a bounded snapshot of to-dos it already read. Other reads may need to run again. Drafts, provider changes and commands are outside this automatic route. Paused background work or a full goal list can prevent a handoff.
+
+For public lookups on several independent subjects, text “Do wide research on Cloudflare Pages and GitHub Pages. Use their official docs and find the published site size limit for each.” Give the subjects and shared questions. The assistant saves the goal, looks up to three subjects in parallel, and sends one report with exact coverage and citations.
 
 Ask “How is the laptop stand research going?” The tasks source in `recall_search` finds active and retained completed goals by title, objective, request, or exact goal ID. Execution and delivery are separate. A result can be complete while Messages acceptance is still unknown.
 

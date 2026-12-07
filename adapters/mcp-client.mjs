@@ -83,9 +83,11 @@ function unwrapToolResult(result) {
 export async function connectScraper(key, request = fetch, { onDiscoveryFailure } = {}) {
   let id = 0;
   const inventory = () => fetchConnectionInventory(key, request, 20_000, "Connections are unavailable.");
-  async function rpc(method, params, timeoutMs = 24_000) {
+  async function rpc(method, params, timeoutMs = 24_000, callerSignal) {
     const requestId = ++id;
-    const signal = AbortSignal.timeout(timeoutMs);
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([deadline, callerSignal]) : deadline;
+    signal.throwIfAborted();
     const timedOut = error => signal.aborted || error?.name === "TimeoutError" || error?.name === "AbortError";
     let response;
     try {
@@ -104,7 +106,7 @@ export async function connectScraper(key, request = fetch, { onDiscoveryFailure 
     if (!isRecord(response) || typeof response.ok !== "boolean") throw mcpFailure("unavailable");
     if (!response.ok) {
       const status = Number.isInteger(response.status) ? ` (HTTP ${response.status})` : "";
-      throw mcpFailure("http", `MCP Scraper rejected the request${status}.`);
+      throw Object.assign(mcpFailure("http", `MCP Scraper rejected the request${status}.`), { httpStatus: response.status });
     }
     let envelope;
     try {
@@ -240,12 +242,12 @@ export async function connectScraper(key, request = fetch, { onDiscoveryFailure 
     has: name => tools.has(name),
     connectionInventory: inventory,
     connections: async () => (await inventory()).connections,
-    async call(name, args, timeoutMs) {
+    async call(name, args, timeoutMs, signal) {
       const tool = tools.get(name);
       if (!tool) throw new Error("MCP tool unavailable.");
       const result = await rpc("tools/call", { name: tool.name, arguments: args },
         timeoutMs ?? (slow(name) ? 290_000 : name === "youtube_transcribe" ? 100_000 : name === "gmail_search_messages" ? 48_000
-          : name === "youtube_harvest" || name === "search_serp" ? 45_000 : 24_000));
+          : name === "youtube_harvest" || name === "search_serp" ? 45_000 : 24_000), signal);
       return unwrapToolResult(result);
     },
   };

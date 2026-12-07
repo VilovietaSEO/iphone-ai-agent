@@ -1,3 +1,4 @@
+import { createPublicResearchWorker, publicResearchReady } from "./research/public-research-worker.mjs";
 import { demotePacketLine } from "../durable-memory/demote-packet-line.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { join } from "node:path";
 import { writeFileAtomically } from "../memory/write-file-atomically.mjs";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./background-loop.mjs";
-import { goalReady, goalStatus, openGoals } from "./goals/goal.mjs";
+import { goalReady, goalRevision, goalStatus, openGoals } from "./goals/goal.mjs";
 import { stepLimits } from "./goals/goal-pace.mjs";
 import { assignGoalBudget } from "./goals/assign-goal-budget.mjs";
 import { stepReportSchema } from "./goals/goal-step-report.mjs";
@@ -180,6 +181,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
   lookupModel = async (id, providerId = defaultProvider) => (await modelCatalogs[providerId]?.())?.find(entry => entry.id === id) ?? null }) {
+  const researchWorker = createPublicResearchWorker({ mcp, complete });
   const packetStore = createPacketStore(memoryPort ?? mcp, { vault });
   let packetTexts;
   let builtAt;
@@ -369,7 +371,9 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         : when(at + (hoursToFour || 24) * 60 * minute - local.getUTCMinutes() * minute),
       lastNightly: a.nightly?.lastDate ?? null, lastNightlySummary: a.nightly?.summary ?? null,
       standingContextBuilt: when(builtAt),
-      goals: openGoals(state).map(goal => ({ id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt) })),
+      goals: openGoals(state).map(goal => ({ id: goal.id, title: goal.title, status: goal.status, steps: goal.steps, updated: when(goal.updatedAt),
+        ...(goal.research ? { progress: goal.notes, research: { brief: goal.research.brief, fields: goal.research.fields,
+          items: goal.research.items.map(item => item.label), sourceDomains: goal.research.sourceDomains } } : {}) })),
       goalResults: (a.goals ?? []).filter(goal => goal.deliveryOutcome || goalReady(goal)).map(goal => ({
         id: goal.id, title: goal.title, executionOutcome: goal.executionOutcome ?? null, deliveryOutcome: goal.deliveryOutcome ?? "pending",
         ...(goal.text === undefined ? {} : { resultText: goal.text }),
@@ -383,7 +387,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     };
   }
 
-  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk }) {
+  function session({ state, text, task, supported, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal }) {
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -552,8 +556,15 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       });
     } });
 
-    const goalStart = actor === "owner" ? startGoalTool({ state, mutate, text, ownerText: () => text, now, inUse, limits: selfLimits,
-      assignBudget: goal => assignGoalBudget({ judge, goal, background: talk?.() || recentTalk(state.history) }) }) : undefined;
+    const goalBackground = () => talk?.() || recentTalk(state.history);
+    const assignBudget = (goal, owner) => assignGoalBudget({ judge, goal, background: goalBackground(),
+      ...(owner ? { standing: `${goal.notes}\nCurrent start instruction: ${owner.slice(0, 1000)}` } : {}) });
+    const goalStart = actor === "owner" ? startGoalTool({ state, mutate, text, ownerText: said, now, inUse, limits: selfLimits, canStart: canStartGoal,
+      judge: judge && ((owner, proposed, open) => judge("goal_intake",
+        JSON.stringify({ owner, proposed, openGoals: open.map(({ title, asked, objective, ownerAmendment, kind, everyMinutes, status }, index) =>
+          ({ number: index + 1, title, asked, objective, ownerAmendment, kind, everyMinutes, status })) }),
+        { background: goalBackground() })),
+      assignBudget, researchReady: () => Boolean(dataDir) && publicResearchReady(mcp) }) : undefined;
     const goalTools = goalStart ? [
       goalStart,
       { name: "interest_update", schema: z.strictObject({ id: z.uuid(), action: z.enum(["drop", "keep"]) }),
@@ -571,8 +582,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           });
           return { id, title: item.title, now: action === "drop" ? "dropped" : "kept" };
         } },
-      updateGoalTool({ state, mutate, now, steps }),
-    ] : actor === "goal" ? workFileTools(work, task.goal.id, selfLimits) : [];
+      updateGoalTool({ state, mutate, now, steps, ownerText: said, canStart: canStartGoal, limits: selfLimits, assignBudget,
+        judgeStart: judge && ((owner, { title, asked, objective, ownerAmendment, kind, everyMinutes }) => judge("goal_activation",
+          JSON.stringify({ owner, goal: { title, asked, objective, ownerAmendment, kind, everyMinutes } }), { background: goalBackground() })) }),
+    ] : actor === "goal" ? workFileTools(work, task.goal.id, selfLimits, goalRevision(task.goal), task.signal) : [];
     const tools = [
       ...goalTools,
       ...(actor === "scheduled" ? [] : [
@@ -979,6 +992,8 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
+      runResearchItem: ({ settings, ...scope }) => researchWorker({ ...scope,
+        model: settings.models?.usual ? parseModelReference(settings.models.usual, defaultProvider) : undefined }),
     });
   }
 

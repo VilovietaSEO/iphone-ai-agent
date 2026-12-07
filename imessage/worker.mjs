@@ -1,3 +1,4 @@
+import { goalStatus } from "../autonomy/goals/goal.mjs";
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
 import { recentTalk } from "../permission/create-judge.mjs";
@@ -294,7 +295,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return receipt;
   }
 
-  const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false });
+  const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false, hasPendingOwnerMessages: () => pendingOwnerRows.size > 0 });
 
   async function tellAgentRuns(state) {
     const ended = agents ? await agents.finished().catch(() => {
@@ -454,19 +455,19 @@ ${link}`);
     const originalGoals = workerState.autonomy?.goals ?? [];
     const originalGoalIds = new Set(originalGoals.map(goal => goal.id));
     let continuation;
-    const canContinue = () => !closing && !deadline.signal.aborted && !turn.controller.signal.aborted &&
-      turn.inbox.length === 0 && turn.taken.length === 0 && turn.pendingSteering.size === 0;
-    const discardStagedContinuation = () => {
+    const canStartGoal = () => !closing && !deadline.signal.aborted && !turn.controller.signal.aborted &&
+      turn.inbox.length === 0 && turn.pendingSteering.size === 0;
+    const canContinue = () => canStartGoal() && turn.taken.length === 0;
+    const discardStagedGoals = () => {
       const proposedGoals = proposedWorkerState.autonomy?.goals;
       if (!proposedGoals) return;
-      const kept = proposedGoals.filter(goal => goal.handoff?.sourceRow !== rowid || originalGoalIds.has(goal.id));
-      if (kept.length === proposedGoals.length) return;
-      // Admission may have aged out the oldest goal. Restore it when admission is cancelled.
+      const kept = proposedGoals.filter(goal => originalGoalIds.has(goal.id));
       const retained = new Map(kept.map(goal => [goal.id, goal]));
-      proposedWorkerState.autonomy.goals = [
-        ...originalGoals.map(goal => retained.get(goal.id) ?? goal),
-        ...kept.filter(goal => !originalGoalIds.has(goal.id)),
-      ].slice(-8);
+      // An uncommitted admission may have displaced terminal work or started a saved goal.
+      proposedWorkerState.autonomy.goals = originalGoals.map(goal => {
+        const candidate = retained.get(goal.id);
+        return goal.status === goalStatus.saved && candidate?.status === goalStatus.active ? goal : candidate ?? goal;
+      });
     };
     const steer = () => {
       const items = turn.inbox.splice(0);
@@ -481,12 +482,12 @@ ${link}`);
     };
     try {
       answer = await assistant.reply(proposedWorkerState, text, { onProgress, react: tap, onUsage: tokens => transcript?.observe(tokens),
-        sourceRow: rowid, canContinue, steer, forget, signal: turn.controller.signal });
+        sourceRow: rowid, canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
     } catch (error) {
       deadline.signal.throwIfAborted();
-      discardStagedContinuation();
+      discardStagedGoals();
       if (proposedWorkerState.autonomy) workerState.autonomy = proposedWorkerState.autonomy;
       proposedWorkerState = workerState;
       if (turn.stops.length) {
@@ -532,7 +533,7 @@ ${link}`);
     }
     if (reactionDispatched) await gesture.sent;
     if (continuation && !canContinue()) {
-      discardStagedContinuation();
+      discardStagedGoals();
       continuation = undefined;
       answer = turn.stops.length ? "Stopped." : "I couldn’t save this as a background goal.";
       if (turn.stops.length) recordActivity(proposedWorkerState, now(), "Stopped by Alex before saving a background goal.");

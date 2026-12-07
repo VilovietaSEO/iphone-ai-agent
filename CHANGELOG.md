@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ask for wide public research on several named subjects and the same questions for each. The assistant checks up to three subjects at once, resumes unfinished work after a restart, and sends one report with verified sources and gaps.
+- Save an assignment for later and start it when you are ready. Corrections to a running goal take effect before older work or results can be delivered.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added

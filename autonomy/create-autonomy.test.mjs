@@ -959,7 +959,7 @@ test("a current-format snapshot restores authorized usable notes with revision-c
   assert.deepEqual(denied.calls, []);
 });
 
-async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers } = {}) {
+async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers, backgroundComplete } = {}) {
   const mcp = fakeVault();
   if (catalog) Object.assign(mcp, { catalog, instructions });
   if (connections) mcp.connections = connections;
@@ -973,7 +973,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(learns ? { complete: (...args) => complete(...args) } : {}) });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(backgroundComplete ? { complete: backgroundComplete } : learns ? { complete: (...args) => complete(...args) } : {}) });
   await autonomy.start();
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
@@ -987,7 +987,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const transcript = createTranscript({ dir: dataDir, now: () => time.now });
   const worker = createWorker({ store, assistant, now: () => time.now, zone, autonomy, acknowledgeAfterMs: 60_000, transcript, judge,
     send: async (text, attachment) => { if (attachment) docs.push(attachment); sent.push(attachment ? [text, attachment.title] : text); } });
-  return { mcp, store, autonomy, worker, seen, sent, docs, time, replies, transcript, assistant };
+  return { mcp, store, autonomy, worker, seen, sent, docs, time, replies, transcript, assistant, dataDir };
 }
 
 test("the newest user message is byte-identical across the rounds of a turn in which the model loads a skill", async () => {
@@ -1955,7 +1955,7 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
     call("goal_update", { id: "PLACEHOLDER", action: "resume", answer: "Lee" }, "u1"), { content: "Got it, Lee. Carrying on." },
   ] });
   const { worker, seen, sent, store, replies, autonomy } = home;
-  await worker.receive(6, "Ok execute.");
+  await worker.receive(6, "Check every CRM contact’s email status and clean up the records.");
   assert.equal(seen.length, 41);
   assert.deepEqual(sent, ["Assistant · Still working through the CRM. I’ll text you when it’s done."]);
   const id = (await store.load()).state.autonomy.goals[0].id;
@@ -2152,7 +2152,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "goal_intake", "goal_activation", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {
@@ -2171,7 +2171,7 @@ test("a held text is dropped when the conversation since made it moot, and a run
   assert.deepEqual((await home.store.load()).state.autonomy.gate.outbox, []);
 
   const state = fresh();
-  const chat = home.autonomy.session({ state, text: "Only the 2025 clients matter for that list.", supported: new Set() });
+  const chat = home.autonomy.session({ state, text: "Compile a list of clients with contact details.", supported: new Set() });
   const goal = await run(chat, "goal_start", { title: "Client list", objective: "A list of every client with contact details.", notes: "20 of 80 done.", text: "On it." });
   assert.equal(run(chat, "goal_update", { id: goal.id, action: "amend", answer: "Only the 2025 clients matter." }).status, "active");
   assert.match(state.autonomy.goals[0].notes, /20 of 80 done\.\nAlex added, and this overrides anything above it: Only the 2025 clients matter\./);
@@ -3942,8 +3942,8 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     const state = fresh();
     assert.equal((await begin(sized.autonomy, state)).started, true);
     assert.equal(state.autonomy.goals[0].budget, 88);
-    assert.equal(asked.length, 1);
-    assert.match(asked[0][1], /^What Alex asked:\nBuild the five-page site[\s\S]*What done looks like:\nAll five pages are live at the preview address\.[\s\S]*Where the work stands, in the assistant's words:\nNot started\.$/);
+    assert.deepEqual(asked.map(([kind]) => kind), ["goal_intake", "work_budget"]);
+    assert.match(asked[1][1], /^What Alex asked:\nBuild the five-page site[\s\S]*What done looks like:\nAll five pages are live at the preview address\.[\s\S]*Where the work stands, in the assistant's words:\nNot started\.$/);
     const unsized = fresh();
     await begin((await started({ at: lifecycleInstant })).autonomy, unsized);
     assert.equal(unsized.autonomy.goals[0].budget, 24);
@@ -3956,9 +3956,9 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     const request = { sourceRow: 6, title: "Review tasks", objective: text, notes: "Local to-do snapshot saved.",
       completedReads: ["todo_list"], checkpoint: { todos: [], partial: false } };
     const begin = (target, value = request) => autonomy.session({ state: target, text, supported: new Set() }).continueInBackground(value);
-    const accepted = begin(state);
+    const accepted = await begin(state);
     assert.equal(accepted.started, true);
-    assert.equal(begin(state).id, accepted.id);
+    assert.equal((await begin(state)).id, accepted.id);
     assert.equal(state.autonomy.goals.length, 1);
     assert.equal(state.autonomy.goals[0].budget, 24);
     assert.deepEqual(state.autonomy.goals[0].handoff.checkpoint, { todos: [], partial: false });
@@ -3973,7 +3973,7 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     assert.match(describeGoalStep(tasks[0], { h1: "# ", h2: "## " }), /to-do snapshot[\s\S]*to-do list was empty/i);
 
     const paused = { ...fresh(), autonomy: { paused: true } };
-    assert.match(begin(paused).error, /paused/);
+    assert.match((await begin(paused)).error, /paused/);
     assert.deepEqual(paused.autonomy.goals ?? [], []);
     const full = seeded(goal({}));
     full.autonomy.goals = [
@@ -3981,7 +3981,7 @@ test("goal execution, attachment availability, and transport acceptance stay dis
       goal({ id: "bbbbbbbb-2222-4444-8444-444444444444" }),
       goal({ id: "cccccccc-2222-4444-8444-444444444444" }),
     ];
-    assert.match(begin(full).error, /already running/);
+    assert.match((await begin(full)).error, /already running/);
     assert.equal(full.autonomy.goals.length, 3);
   });
 
@@ -4213,11 +4213,12 @@ test("goal execution, attachment availability, and transport acceptance stay dis
   await t.test("a goal can start later, or start by waiting", async () => {
     const { autonomy } = await started({ at: lifecycleInstant });
     const state = fresh();
-    const start = autonomy.session({ state, text: "Run the audit and tell me what it finds.", supported: new Set() }).tools.find(item => item.name === "goal_start");
+    const start = autonomy.session({ state, text: "Run the first audit in 20 minutes.", supported: new Set() }).tools.find(item => item.name === "goal_start");
     const base = { objective: "The audit findings are sent to him.", notes: "Audit job-1 started.", text: "Audit started. I’ll send what it finds." };
     await start.run(start.schema.parse({ ...base, title: "Later", startAfterMinutes: 20 }));
     const { tries, ...request } = waiting({});
-    await start.run(start.schema.parse({ ...base, title: "Waiting", waitFor: request }));
+    const wait = autonomy.session({ state, text: "Check the second audit job when it finishes.", supported: new Set() }).tools.find(item => item.name === "goal_start");
+    await wait.run(wait.schema.parse({ ...base, objective: "The second audit findings are sent.", title: "Waiting", waitFor: request }));
     const [later, waits] = state.autonomy.goals;
     assert.deepEqual([later.resumeAt, later.waitFor], [lifecycleInstant + 20 * minute, undefined]);
     assert.deepEqual([waits.resumeAt, waits.waitFor], [lifecycleInstant + 10 * minute, waiting({})]);
@@ -4939,4 +4940,170 @@ test("paused and learning-disabled autonomy skip recent memory, and a held captu
       }
     });
   }
+});
+
+test("a Messages request starts Wide Research and receives one sourced attachment", async t => {
+  const request = "Do wide research on Alpha and Bravo. Use their public pages. Find the usage limit per day.";
+  const plan = { brief: "Use their official public documentation.",
+    items: ["Alpha", "Bravo"], fields: [{ key: "usage", description: "Usage limit per day" }] };
+  const values = { Alpha: "10 requests per day", Bravo: "20 requests per day" };
+  const home = await household({
+    seed: state => { autonomyOf(state).settings = { sweeps: false, learning: false, meetingReminderMinutes: [],
+      replyReminders: false, meetingPrep: false, meetingDebrief: false }; },
+    replies: [call("goal_start", { title: "Compare usage limits", objective: "Find each official usage limit per day.",
+      notes: "Start the public comparison.", research: plan, text: "I’ll research the two services." })],
+    backgroundComplete: async (messages, tools) => {
+      assert.deepEqual(tools.map(tool => tool.function.name), ["record_research_fields"]);
+      const { item, pages } = JSON.parse(messages[1].content);
+      return call("record_research_fields", { fields: [{ key: "usage", source: 1, value: values[item], excerpt: pages[0].text }] });
+    },
+  });
+  t.after(() => rm(home.dataDir, { recursive: true, force: true }));
+  const sourceReads = [];
+  const toolBefore = home.mcp.call.bind(home.mcp);
+  home.mcp.call = async (name, args, ...rest) => {
+    if (name === "search_serp") {
+      const item = args.query.split(" ")[0];
+      sourceReads.push(item);
+      return { status: "done", organicResults: [{ resolvedUrl: `https://docs.example.com/${item}` }] };
+    }
+    if (name === "extract_url") {
+      const item = new URL(args.url).pathname.slice(1);
+      return { status: "done", result: { url: args.url, bodyMarkdown: `This service permits ${values[item]}.` } };
+    }
+    return toolBefore(name, args, ...rest);
+  };
+  await home.worker.receive(6, request);
+  assert.match(home.sent[0], /started research on 2 subjects/u);
+  assert.equal(sourceReads.length, 0);
+  let goal = (await home.store.load()).state.autonomy.goals[0];
+  assert.equal(goal.status, "active");
+  await home.worker.autonomyTick();
+  goal = (await home.store.load()).state.autonomy.goals[0];
+  assert.equal(goal.status, "ready");
+  await home.worker.autonomyTick();
+  await home.worker.autonomyTick();
+  goal = (await home.store.load()).state.autonomy.goals[0];
+  assert.equal(goal.status, "done");
+  assert.equal(goal.deliveryOutcome, "accepted");
+  assert.equal(home.docs.length, 1);
+  assert.equal(home.sent.length, 2);
+  assert.match(home.docs[0].markdown, /Verified 2 of 2 items\./u);
+  assert.match(home.docs[0].markdown, /https:\/\/docs\.example\.com\/Alpha/u);
+  assert.match(home.docs[0].markdown, /https:\/\/docs\.example\.com\/Bravo/u);
+});
+
+test("goal intake reuses the same assignment after restart and distinguishes discussion, new work and recurrence", async () => {
+  let budgetCalls = 0;
+  const home = lifecycleFixture({ judge: async (name, focus) => {
+    if (name === "work_budget") {
+      budgetCalls++;
+      return "steps_24";
+    }
+    if (name !== "goal_intake") return null;
+    const { owner, openGoals } = JSON.parse(focus);
+    if (owner.startsWith("How")) return "discussion";
+    if (owner.startsWith("Put")) {
+      assert.equal(openGoals[0].objective, "Summarize three months of charges by location.");
+      return "existing_1";
+    }
+    if (owner.startsWith("Save") || owner === "Check that for me.") return "clarify";
+    return null;
+  } });
+  const begin = (state, text, details = {}, canStartGoal) => run(
+    home.autonomy.session({ state, text, supported: new Set(), canStartGoal }),
+    "goal_start", { title: "Coworking spend", objective: "Summarize three months of charges by location.",
+      notes: "Find the latest receipts.", text: "I’ll send what I find.", ...details },
+  );
+  const commissioned = "Compile the last three months of coworking charges by location.";
+  await home.restart();
+  const first = await home.read();
+  const original = await begin(first.state, commissioned);
+  assert.equal(original.started, true);
+  await home.save(first.state, first.revision);
+
+  await home.restart();
+  const { state } = await home.read();
+  const replay = await begin(state, commissioned);
+  const owner = "Put together a location-by-location breakdown of the last quarter’s coworking spend.";
+  const auto = await home.autonomy.session({ state, text: owner, supported: new Set() }).continueInBackground({
+    sourceRow: 7, title: "Coworking costs", objective: owner, notes: "Begin with the original request.",
+  });
+  assert.match(auto.error, /existing goals/);
+  const rephrased = await begin(state, owner,
+    { objective: "Report coworking expenses broken down by location for the past quarter." });
+  assert.deepEqual([replay.id, rephrased.id, replay.status, rephrased.reused], [original.id, original.id, "active", true]);
+  assert.match((await begin(state, "How would a location-by-location expense breakdown help us?")).error, /current conversation/);
+  assert.match((await begin(state, "Save that for next quarter without starting.")).error, /one focused question/);
+  assert.match((await begin(state, "Check that for me.")).error, /one focused question/);
+  assert.match((await begin(state, "Check whether I should cancel the lease.")).error, /not confirmed/);
+  assert.match((await begin(state, "Check Denver day passes.", { kind: "loop", everyMinutes: 1440 })).error, /not confirmed/);
+  assert.match((await begin(state, "Check Denver cancellation terms.", {}, () => false)).error, /request changed/);
+  assert.equal(budgetCalls, 1);
+  assert.equal(state.autonomy.goals.length, 1);
+  assert.equal(state.autonomy.goals[0].asked, commissioned);
+
+  const other = await begin(state, "Check the cancellation terms for the Denver coworking contract.",
+    { title: "Denver cancellation", objective: "Report the cancellation notice and fees for the Denver contract." });
+  const watch = await begin(state, "Check Denver day passes every day until there is a weekend option.",
+    { title: "Denver day passes", kind: "loop", everyMinutes: 1440, objective: "Stop when Denver has a weekend day pass." });
+  assert.equal(new Set([original.id, other.id, watch.id]).size, 3);
+  assert.equal(state.autonomy.goals.at(-1).everyMinutes, 1440);
+  assert.equal(budgetCalls, 3);
+});
+
+test("a saved goal stays dormant across restart and starts once under the same ID on a later owner request", async () => {
+  const title = "Renewal comparison";
+  const asked = "Save the renewal comparison goal for later. Don't run it yet.";
+  const begin = { mode: "save", title, objective: "Compare both renewal options and report the main differences.",
+    notes: "The two proposals still need to be read.", text: "I saved the goal for later." };
+  const first = await household({ replies: [call("gmail_search_messages", { query: "renewal" }, "premature-read"), call("goal_start", begin)] });
+  await first.worker.receive(6, asked);
+  assert.equal(first.mcp.calls.some(item => item.name === "gmail_search_messages"), false, "the save-only turn does not start the research");
+  let saved = (await first.store.load()).state;
+  const [{ id, createdAt }] = saved.autonomy.goals;
+  assert.deepEqual(first.sent, ["Assistant · Saved “Renewal comparison” for later. I’ll wait for you to tell me to start."]);
+  assert.equal(saved.autonomy.goals[0].status, "saved");
+  assert.equal(saved.autonomy.goals[0].budget, undefined);
+
+  const observed = [];
+  const at = morning + 5 * minute;
+  const second = await household({ seed: state => Object.assign(state, saved), at, judge: async (name, context) => {
+    if (name === "goal_activation") {
+      observed.push(name);
+      return JSON.parse(context).owner.includes("Start the goal") ? "start" : "leave_saved";
+    }
+    if (name === "work_budget") {
+      observed.push(name);
+      return "steps_48";
+    }
+    return trusting(name, context);
+  }, replies: [
+    call("goal_update", { id, action: "start" }, "bad-start"),
+    { content: "It’s saved for later." },
+    call("goal_update", { id, action: "amend", objective: "Compare both renewal options and explain the full annual cost.", answer: "Include the full annual cost." }),
+    { content: "Added the annual cost. It’s still saved." },
+    call("goal_update", { id, action: "start" }, "approved"),
+    call("goal_progress", { status: "done", notes: "Both options compared.", text: "The annual cost comparison is ready." }),
+  ] });
+  await second.worker.tick();
+  await second.worker.autonomyTick();
+  assert.equal(second.seen.length, 0, "a saved goal does not consume any work or model calls");
+  assert.equal(second.autonomy.status((await second.store.load()).state).goals[0].status, "saved");
+  await second.worker.receive(7, "Is the renewal comparison still saved?");
+  assert.equal((await second.store.load()).state.autonomy.goals[0].status, "saved");
+  await second.worker.receive(8, "Add the full annual cost to the saved goal.");
+  assert.equal((await second.store.load()).state.autonomy.goals[0].status, "saved");
+  assert.deepEqual(observed, ["goal_activation"], "viewing or amending the saved goal does not size or run it");
+  await second.worker.receive(9, "Start the goal I saved for later, the renewal comparison.");
+  const [active] = (await second.store.load()).state.autonomy.goals;
+  assert.deepEqual([active.id, active.status, active.asked, active.createdAt, active.startedAt, active.budget, active.steps],
+    [id, "active", asked, createdAt, at, 48, 0]);
+  assert.match(active.ownerAmendment, /Include the full annual cost[\s\S]*Start the goal I saved for later/);
+  assert.deepEqual(observed, ["goal_activation", "goal_activation", "work_budget"]);
+  await second.worker.autonomyTick();
+  await second.worker.autonomyTick();
+  assert.equal((await second.store.load()).state.autonomy.goals[0].status, "done");
+  assert.equal(second.sent.filter(item => item.includes("annual cost comparison is ready")).length, 1);
+  assert.equal(second.seen.filter(item => item.tools.includes("goal_progress")).length, 1);
 });

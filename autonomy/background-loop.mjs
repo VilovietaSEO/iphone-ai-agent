@@ -20,12 +20,12 @@ import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
-export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true }, {
+export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true, hasPendingOwnerMessages = () => false }, {
   now, zone, log, recordDiagnostic = () => {}, mcp, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
-  interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
+  interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure, runResearchItem,
 }) {
   let cached;
   let busy = false;
@@ -35,8 +35,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let recentMemoryPending = false;
   const attempted = {};
   const gate = () => ({ now: now(), zone, window: deliveryWindow(settingsOf(cached ?? {})) });
-  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, recordDiagnostic, now, zone, limits: selfLimits });
-  const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement });
+  const goalSteps = createGoalStepRunner({ store, work, steps, assistant, settle, judge, mcp, log, recordDiagnostic, now, zone, limits: selfLimits, runResearchItem });
+  const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement, hasPendingOwnerMessages });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;
   let reminding = false;
