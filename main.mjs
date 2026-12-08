@@ -15,7 +15,7 @@ import { createServers, serverTools, withServers } from "./adapters/mcp-servers.
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
 import { ownerApprovalMode } from "./permission/owner-approval.mjs";
-import { createPermissionRouter, localPermissionCheck } from "./permission/permission-router.mjs";
+import { createPermissionRouter, localPermissionCheck, localStandingPermissionCheck } from "./permission/permission-router.mjs";
 import { createGmailFilingApproval } from "./permission/gmail-filing-approval.mjs";
 import { createChoiceJudge } from "./permission/create-choice-judge.mjs";
 import { createLedger, during } from "./ledger/create-ledger.mjs";
@@ -380,7 +380,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, createGmailFilingApproval(hub)].filter(Boolean) });
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, createGmailFilingApproval(hub)].filter(Boolean) });
     const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });

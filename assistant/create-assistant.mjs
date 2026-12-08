@@ -476,6 +476,18 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       description: "Read the owner's approval preference and the Messages commands for changing it.",
       run: async () => ({ mode: readApprovalMode ? await readApprovalMode() : approvalMode,
         changeInMessages: ["Approvals: proceed", "Approvals: ask"] }) });
+    if (!runRequest && hooks?.permissionChat && hooks.readPermissionState && permissionRouter) {
+      tools.set("permission_list", {
+        name: "permission_list", schema: z.strictObject({}), readOnly: true,
+        description: "List this direct chat's actual pre-approved standing permissions, remaining uses, expiry, and actions that support pre-approval. Use for ordinary questions about what is or can be pre-approved. For newly requested permissions, explain owner confirmation is required.",
+        run: async () => permissionRouter.inventory(await hooks.readPermissionState(), hooks.permissionChat),
+      });
+      tools.set("permission_revoke", {
+        name: "permission_revoke",
+        schema: z.strictObject({ id: z.string().regex(/^[0-9a-f]{16}$/).describe("Exact active standing permission ID from permission_list") }),
+        description: "Revoke one standing permission when the owner explicitly asks in this direct conversation. List first and use the exact ID. If more than one grant matches, ask which one. There is no tool for granting permission on the owner's behalf.",
+      });
+    }
     const viewImage = { name: "view_image",
       schema: z.strictObject({ url: z.url().max(2000), question: z.string().trim().min(3).max(400).describe("What you need to know about the image.") }),
       description: "Look at one image by its https address, such as an ad creative, and get back what it shows: the scene, the people, any words in it, the offer and the style.",
@@ -1153,6 +1165,17 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             continue;
           }
           const parsed = tool.schema ? tool.schema.parse(args) : args;
+          if (name === "permission_revoke") {
+            const inventory = await permissionRouter.inventory(await hooks.readPermissionState(), hooks.permissionChat);
+            const grant = inventory.active.find(item => item.id === parsed.id);
+            if (!grant) return "That standing permission is no longer active. I made no other changes.";
+            const verdict = await judge?.("permission_revocation",
+              JSON.stringify({ ownerText: said(), selected: { id: grant.id, permission: grant.permission },
+                activePermissions: inventory.active.map(item => item.permission) }), { signal });
+            signal.throwIfAborted();
+            if (verdict === "revoke") return { permissionRevocation: { id: grant.id, label: grant.permission } };
+            return `I need a clearer instruction to revoke “${grant.permission}”. If that’s the one you mean, reply “Revoke permission ${grant.id}”.`;
+          }
           if (!lookups.has(call) && !typedReads.has(call)) observeContinuationDispatch(tool);
           if (name === "stage_static_site" && !verifiedPages.has(new URL(parsed.sourceProperty.url).href)) {
             throw new Error("Read the exact source property with extract_url before staging.");

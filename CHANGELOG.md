@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-07
+
+### Added
+
+- Ask in your own words which standing permissions are active, how long they last, and what can be pre-approved.
+- Revoke one standing permission in Messages and keep your other grants. New standing permissions still require your approval.
+
 ## [0.26.0] - 2026-12-07
 
 ### Added

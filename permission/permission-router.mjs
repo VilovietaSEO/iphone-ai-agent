@@ -11,18 +11,23 @@ const boundPayload = z.string().min(2).max(1200);
 const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 const digest = value => createHash("sha256").update(value).digest("hex");
 const grantScope = z.string().min(1).max(120);
+const grantLabel = z.string().min(1).max(360);
+const grantId = z.string().regex(/^[0-9a-f]{16}$/);
+const grantIdentity = grant => grant.id ?? digest(JSON.stringify([grant.chatId, grant.scope, grant.expiresAt])).slice(0, 16);
 const requestSchema = z.strictObject({
   code, chatId: chat, adapter: z.string().min(1).max(64), payload: boundPayload.optional(),
   binding: fingerprint.optional(), fingerprint, label: z.string().min(1).max(80), requestedAt: time, expiresAt: time,
   privacyRevision: z.int().positive().optional(), status: z.enum(statuses),
   approval: z.enum(["owner", "grant", "proceed"]).optional(), settledAt: time.optional(),
   permissionRevision: z.int().nonnegative().optional(),
+  grantId: grantId.optional(), grantRevoked: z.literal(true).optional(), grantLabel: grantLabel.optional(),
 });
 export const permissionRoutingSchema = z.strictObject({
   revision: z.int().nonnegative().optional(),
   requests: z.array(requestSchema).max(8),
   grants: z.array(z.strictObject({
     chatId: chat, scope: grantScope, expiresAt: time, remaining: z.int().min(1).max(5),
+    id: grantId.optional(), label: grantLabel.optional(),
   })).max(4),
 });
 
@@ -39,11 +44,27 @@ export const localPermissionCheck = {
   },
 };
 
+export const localStandingPermissionCheck = {
+  ...localPermissionCheck,
+  name: "permission_check_standing",
+  label: "Local standing permission test",
+  scope: () => "local-standing-permission-test",
+  async preview() {
+    return {
+      details: "Run a local standing permission test. This can only record a test receipt in iPhone Agent.",
+      grantLabel: "Local standing permission test",
+    };
+  },
+};
+
 export function permissionCommand(text) {
   const normalized = text.trim();
-  if (/^test permissions[.!]?$/i.test(normalized)) return { action: "check" };
+  if (/^test permissions[.!]?$/i.test(normalized)) return { action: "check", adapter: localPermissionCheck.name };
+  if (/^test standing permissions[.!]?$/i.test(normalized)) return { action: "check", adapter: localStandingPermissionCheck.name };
   if (/^permission(?:s| status)[.!]?$/i.test(normalized)) return { action: "status" };
   if (/^revoke permissions[.!]?$/i.test(normalized)) return { action: "revoke" };
+  const scoped = /^revoke permission ([0-9a-f]{16})[.!]?$/i.exec(normalized);
+  if (scoped) return { action: "revokeOne", id: scoped[1].toLowerCase() };
   const match = /^(approve|decline) permission ([0-9a-f]{12})( for 24 hours)?[.!]?$/i.exec(normalized);
   if (!match || (match[3] && match[1].toLowerCase() !== "approve")) return null;
   return { action: match[1].toLowerCase(), code: match[2].toLowerCase(), standing: Boolean(match[3]) };
@@ -61,6 +82,7 @@ function finish(item, status, at) {
   item.status = status;
   item.settledAt = at;
   delete item.payload;
+  delete item.grantLabel;
 }
 
 function activePrivacy(state, request) {
@@ -92,8 +114,43 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
     return null;
   }
 
+  const liveGrants = (state, chatId) => chat.safeParse(chatId).success
+    ? (state.permissionRouting?.grants ?? []).filter(item => item.chatId === chatId && item.expiresAt > now()) : [];
+  const grantView = (item, label) => ({
+    id: grantIdentity(item), permission: label ?? item.label ?? "Existing standing permission (operation unavailable)",
+    expiresAt: new Date(item.expiresAt).toISOString(), remainingUses: item.remaining,
+  });
+  const capabilities = [...registry.values()].flatMap(adapter => adapter.standingCapabilities ?? []);
+
+  function revokeGrant(state, chatId, id, label) {
+    const item = liveGrants(state, chatId).find(grant => grantIdentity(grant) === id);
+    if (!item) return "That standing permission is no longer active. I made no other changes.";
+    const routing = state.permissionRouting;
+    routing.grants = routing.grants.filter(grant => grant !== item);
+    for (const request of routing.requests) {
+      if (request.chatId === chatId && request.status === "claimed" && request.grantId === id) request.grantRevoked = true;
+    }
+    return `Revoked: ${item.label ?? label ?? "standing permission " + id}. Any action already sent to its service may still finish.`;
+  }
+
   return {
     supports: name => registry.has(name),
+    async inventory(state, chatId) {
+      const active = liveGrants(state, chatId);
+      const unresolved = active.filter(item => !item.label);
+      const recovered = unresolved.length
+        ? await Promise.all([...registry.values()].filter(adapter => adapter.describeLegacyGrants)
+          .map(adapter => Promise.resolve(adapter.describeLegacyGrants(unresolved.map(item => item.scope))).catch(() => new Map())))
+        : [];
+      return {
+        active: active.map(item => grantView(item, recovered.map(labels => labels.get(item.scope)).find(Boolean))),
+        canBePreapproved: capabilities,
+        requiresOwnerApproval: true,
+        maxHours: 24,
+        maxFutureUses: 5,
+      };
+    },
+    revokeGrant,
     revokeStanding(state) {
       if (!state.permissionRouting) return;
       state.permissionRouting.grants = [];
@@ -146,23 +203,26 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         code: makeCode(), chatId, adapter: proposal.adapter, payload: proposal.payload, binding: proposal.binding,
         fingerprint: identity, label: adapter.label,
         requestedAt: at, expiresAt: at + 30 * minute, status: "pending", privacyRevision,
+        grantLabel: grantLabel.safeParse(proposal.grantLabel).data,
       });
       if (routing.requests.some(item => item.code === request.code)) return { text: "I couldn’t create a unique approval. Nothing ran." };
       routing.requests.push(request);
       const scope = scopeFor(adapter, payload, request.binding);
       const grant = scope && routing.grants.find(item => item.chatId === chatId && item.scope === scope);
       if (proposal.inRequest && grant) {
+        request.grantId = grantIdentity(grant);
         if (--grant.remaining === 0) routing.grants = routing.grants.filter(item => item !== grant);
         return redeem(request, "grant", routing.revision ?? 0);
       }
       if (proposal.inRequest && approvalMode === "proceed" && adapter.allowProceed) return redeem(request, "proceed", routing.revision ?? 0);
       return { text: `${proposal.details}\n\nReply “Approve permission ${request.code}” or “Decline permission ${request.code}”.` +
-        (scope ? ` To also allow the same operation on this account up to five more times in the next 24 hours, reply “Approve permission ${request.code} for 24 hours”.` : "") };
+        (scope ? ` To also allow this same operation up to five more times in the next 24 hours, reply “Approve permission ${request.code} for 24 hours”.` : "") };
     },
     command(state, command, chatId) {
       if (!chat.safeParse(chatId).success) return { text: "Use your direct iMessage chat to manage permissions." };
       const at = now();
       const routing = records(state, at);
+      if (command.action === "revokeOne") return { text: revokeGrant(state, chatId, command.id) };
       if (command.action === "revoke") {
         routing.grants = [];
         routing.revision = (routing.revision ?? 0) + 1;
@@ -172,7 +232,11 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       const own = routing.requests.filter(item => item.chatId === chatId);
       if (command.action === "status") {
         return { text: [...own.slice(-5).map(item => `${item.code} · ${item.label} · ${item.status === "claimed" ? "started, outcome unconfirmed" : item.status}`),
-          `Active grants in this chat: ${routing.grants.filter(item => item.chatId === chatId).length}.`].join("\n") };
+          ...liveGrants(state, chatId).map(item => {
+            const grant = grantView(item);
+            return `${grant.permission} · ${grant.remainingUses} uses left · expires ${grant.expiresAt} · ID ${grant.id}`;
+          }),
+          `Active grants in this chat: ${liveGrants(state, chatId).length}.`].join("\n") };
       }
       const request = own.find(item => item.code === command.code);
       if (request?.status !== "pending" || !activePrivacy(state, request)) {
@@ -193,7 +257,10 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         if (!scope) return { text: "This action supports one-time approval. Reply with the one-time approval to run it." };
         const grants = routing.grants.filter(item => item.chatId !== chatId || item.scope !== scope);
         if (grants.length >= 4) return { text: "The standing permission list is full. A one-time approval is still available." };
-        routing.grants = [...grants, { chatId, scope, expiresAt: at + day, remaining: 5 }];
+        routing.grants = [...grants, {
+          chatId, scope, expiresAt: at + day, remaining: 5,
+          id: digest(request.code).slice(0, 16), label: request.grantLabel,
+        }];
       }
       return redeem(request, "owner", routing.revision ?? 0);
     },
@@ -202,7 +269,7 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       return current?.status === "claimed" && current.chatId === claimed.chatId && current.payload === claimed.payload &&
         current.adapter === claimed.adapter && current.approval === claimed.approval && current.binding === claimed.binding &&
         current.permissionRevision === (state.permissionRouting.revision ?? 0) &&
-        now() < claimed.expiresAt && activePrivacy(state, current);
+        !current.grantRevoked && now() < claimed.expiresAt && activePrivacy(state, current);
     },
     async execute(request, signal, canProceed) {
       const adapter = getAdapter(request.adapter);

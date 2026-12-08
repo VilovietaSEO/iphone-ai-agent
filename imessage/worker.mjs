@@ -428,7 +428,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     const permission = permissionRouter && permissionCommand(text);
     if (permission) {
       const proposal = permission.action === "check" &&
-        await permissionRouter.prepare("permission_check", {}, { signal: deadline.signal });
+        await permissionRouter.prepare(permission.adapter, {}, { signal: deadline.signal });
       const result = permission.action === "check"
         ? proposal
           ? permissionRouter.route(workerState, proposal, origin.chatId, undefined, "ask")
@@ -597,6 +597,7 @@ ${link}`);
           .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
         react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
         sourceRow: rowid, permissionChat: Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined,
+        readPermissionState: async () => (await store.load()).state,
         canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
       if (answer?.continuation) continuation = answer;
@@ -681,6 +682,11 @@ ${link}`);
           tapbackText = "";
           Object.assign(pair, historyPair(receivedAt, pair.user, pending));
         }
+      }
+      if (answer?.permissionRevocation && permissionRouter) {
+        const { id, label } = answer.permissionRevocation;
+        permissionChat = origin.chatId;
+        answer = permissionRouter.revokeGrant(state, origin.chatId, id, label);
       }
       if (answer?.permissionReview && permissionRouter) {
         const mode = pendingApprovalRevocations.size ? "ask" : ownerApprovalMode(state);
