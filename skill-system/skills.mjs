@@ -1,5 +1,8 @@
-import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { closeSync, constants, lstatSync, openSync, realpathSync } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
@@ -7,8 +10,14 @@ import { modelReferencePattern } from "../models/model-choice.mjs";
 
 const bundled = fileURLToPath(new URL("../skills", import.meta.url));
 const id = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const revisionPattern = /^[a-f0-9]{64}$/;
+export const skillPackagePointer = ".package-current";
+export const skillPackageRevisions = ".revisions";
+const publicationGuard = ".package-publication.sqlite3";
+const publicationBusy = "Another skill change is publishing. Check the current skill and try again.";
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const frontmatter = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
-const pathPattern = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:md|html|ts|js|mjs|css|json|sh|py)$/;
+const pathPattern = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.(?:md|html|ts|mts|js|cjs|mjs|css|json|sh|py|txt|yaml|yml|csv|svg|sql|swift|toml)$/;
 const toolName = /^[a-z][a-z0-9_]{1,63}$/;
 const namedModel = value => (typeof value === "string" && modelReferencePattern.test(value) ? { model: value } : {});
 const modelField = z.string().regex(modelReferencePattern).optional()
@@ -34,37 +43,124 @@ export function useSkillHome(dir) {
   home = dir || null;
 }
 
+function checkPrivateFile(path, required) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat && !required) return;
+  if (!stat?.isFile() || stat.nlink !== 1 || stat.mode & 0o077 ||
+      (process.getuid && stat.uid !== process.getuid())) throw new Error("The skill publication guard must be a private owner-controlled file.");
+}
+
+// Callers may perform bounded local I/O in the critical section. Never call an
+// approval callback, a remote service, or another skill mutation while holding it.
+export async function withSkillPublicationGuard(root, publish) {
+  const owner = lstatSync(root);
+  if (realpathSync(root) !== root || !owner.isDirectory() ||
+      (process.getuid && owner.uid !== process.getuid()) || owner.mode & 0o022) {
+    throw new Error("Use a skill directory writable only by the local owner.");
+  }
+  const path = join(root, publicationGuard);
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    try { closeSync(openSync(path, "wx", 0o600)); } catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+  checkPrivateFile(path, true);
+  for (const suffix of ["-journal", "-wal", "-shm"]) checkPrivateFile(path + suffix, false);
+  const database = new DatabaseSync(path, { allowExtension: false });
+  try {
+    // SQLite only serializes cooperating processes. The filesystem owns both
+    // the active pointer and authored entries, including on interruption.
+    database.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+    return await publish();
+  } catch (error) {
+    if (error.errcode === 5 || error.errcode === 6) throw new Error(publicationBusy, { cause: error });
+    throw error;
+  } finally { database.close(); }
+}
+
+function authoringResult(error) {
+  if (error.message === publicationBusy) return { error: publicationBusy };
+  throw error;
+}
+
 async function roots() {
   const builtIn = await realpath(bundled).catch(() => bundled);
   const own = home ? await realpath(home).catch(() => "") : "";
   return [{ dir: builtIn, own: false }, ...(own ? [{ dir: own, own: true }] : [])];
 }
 
-async function metadata(base, folder) {
-  const directory = join(base, folder);
-  const source = await realpath(join(directory, "SKILL.md")).catch(() => "");
-  if (!source.startsWith(directory + sep)) return null;
-  const handle = await open(source, "r").catch(() => null);
-  if (!handle) return null;
-  let header;
-  try {
-    const buffer = Buffer.alloc(8192);
-    const { bytesRead } = await handle.read(buffer);
-    header = frontmatter.exec(buffer.toString("utf8", 0, bytesRead));
-  } finally { await handle.close(); }
+export function parseSkillHeader(text, folder) {
+  const header = frontmatter.exec(text);
   if (!header || header.index !== 0) return null;
   const document = parseDocument(header[1]);
-  if (document.errors.length) return null;
-  const name = document.get("name");
-  const description = document.get("description");
+  if (document.errors.length || document.warnings.length) return null;
+  let fields;
+  try { fields = document.toJS({ maxAliasCount: 16 }); } catch { return null; }
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return null;
+  const { name, description } = fields;
   if (name !== folder || typeof description !== "string" || !description.trim() || description.length > 1024) return null;
-  const listed = document.toJS().tools;
-  const tools = Array.isArray(listed) ? listed.filter(item => typeof item === "string" && toolName.test(item)).slice(0, 40) : [];
-  return { name, description: named(description.trim()), manual: document.get("disable-model-invocation") === true, tools,
-    ...namedModel(document.get("model")) };
+  const tools = Array.isArray(fields.tools) ? fields.tools.filter(item => typeof item === "string" && toolName.test(item)).slice(0, 40) : [];
+  return { name, description: description.trim(), manual: fields["disable-model-invocation"] === true, tools,
+    ...namedModel(fields.model) };
+}
+
+async function metadata(directory, folder, files) {
+  if (files) {
+    const packageEntry = await readResource(join(directory, "SKILL.md"), "SKILL.md", files);
+    const info = packageEntry && parseSkillHeader(Buffer.from(packageEntry).subarray(0, 8192).toString("utf8"), folder);
+    return info && { ...info, description: named(info.description) };
+  }
+  const handle = await open(join(directory, "SKILL.md"), constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+  if (!handle) return null;
+  try {
+    if (!(await handle.stat()).isFile()) return null;
+    const buffer = Buffer.alloc(8192);
+    const { bytesRead } = await handle.read(buffer);
+    const info = parseSkillHeader(buffer.toString("utf8", 0, bytesRead), folder);
+    return info && { ...info, description: named(info.description) };
+  } finally { await handle.close(); }
 }
 
 const holdsSkill = async directory => Boolean((await stat(join(directory, "SKILL.md")).catch(() => null))?.isFile());
+const hasPointer = async directory => Boolean(await lstat(join(directory, skillPackagePointer)).catch(() => null));
+
+async function activeRevision(directory) {
+  const entry = await open(join(directory, skillPackagePointer), constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+  if (!entry) return null;
+  try {
+    const stat = await entry.stat();
+    if (!stat.isFile() || stat.size > 256) return null;
+    const { revision, overridesBundled } = JSON.parse(await entry.readFile("utf8"));
+    if (typeof revision !== "string" || !revisionPattern.test(revision) || typeof overridesBundled !== "boolean") return null;
+    const selected = join(directory, skillPackageRevisions, revision);
+    if (await realpath(selected) !== selected) return null;
+    const integrity = await open(`${selected}.json`, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const stat = await integrity.stat();
+      if (!stat.isFile() || stat.size > 356_000) return null;
+      const { files, source } = JSON.parse(await integrity.readFile("utf8"));
+      if (!Array.isArray(files) || files.length > 1024 || sha256(JSON.stringify(files)) !== revision ||
+          files.some(item => !Array.isArray(item) || item.length !== 3 || typeof item[0] !== "string" ||
+            !Number.isSafeInteger(item[1]) || item[1] < 0 || item[1] > 8 * 1024 * 1024 ||
+            typeof item[2] !== "string" || !revisionPattern.test(item[2]))) return null;
+      return { directory: selected, revision, overridesBundled, source,
+        files: new Map(files.map(([path, bytes, digest]) => [path, { bytes, digest }])) };
+    } finally { await integrity.close(); }
+  } catch { return null; } finally { await entry.close(); }
+}
+
+async function readResource(target, resource, files) {
+  if (!files) return readFile(target, "utf8").catch(() => null);
+  const expected = files.get(resource);
+  if (!expected) return null;
+  const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+  if (!handle) return null;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== expected.bytes) return null;
+    const buffer = Buffer.alloc(expected.bytes);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return bytesRead === expected.bytes && sha256(buffer) === expected.digest ? buffer.toString("utf8") : null;
+  } finally { await handle.close(); }
+}
 
 async function folders(dir, own) {
   const entries = await readdir(dir, { withFileTypes: true }).catch(error => { if (own) return []; throw error; });
@@ -75,7 +171,7 @@ async function places({ dir, own }) {
   const top = [];
   const nested = [];
   for (const name of await folders(dir, own)) {
-    if (await holdsSkill(join(dir, name))) top.push({ base: dir, folder: name });
+    if (await holdsSkill(join(dir, name)) || (own && await hasPointer(join(dir, name)))) top.push({ base: dir, folder: name });
     else for (const inner of await folders(join(dir, name), true)) nested.push({ base: join(dir, name), folder: inner, group: name });
   }
   return [...top, ...nested];
@@ -83,20 +179,52 @@ async function places({ dir, own }) {
 
 async function inFolder(root) {
   const found = await Promise.all((await places(root)).map(async ({ base, folder, group }) => {
-    const skill = await metadata(base, folder);
-    return skill && { ...skill, ...(group ? { group } : {}), ...(root.own ? { own: true } : {}) };
+    const baseDirectory = join(base, folder);
+    if (await realpath(baseDirectory).catch(() => "") !== baseDirectory) return null;
+    const managed = root.own && !group && await hasPointer(baseDirectory);
+    const selected = managed ? await activeRevision(baseDirectory) : { directory: baseDirectory };
+    if (!selected) return null;
+    const skill = await metadata(selected.directory, folder, selected.files);
+    return skill && { info: { ...skill, ...(group ? { group } : {}), ...(root.own ? { own: true } : {}),
+      ...(selected.revision ? { revision: selected.revision } : {}) },
+    directory: selected.directory, baseDirectory, overridesBundled: selected.overridesBundled === true,
+    files: selected.files, source: selected.source };
   }));
   const byName = new Map();
-  for (const skill of found) if (skill && !byName.has(skill.name)) byName.set(skill.name, skill);
+  for (const skill of found) if (skill && !byName.has(skill.info.name)) byName.set(skill.info.name, skill);
   return [...byName.values()];
 }
 
-export async function skillCatalog() {
+async function selectedSkills() {
   const byName = new Map();
   for (const root of await roots()) {
-    for (const skill of await inFolder(root)) if (!byName.has(skill.name) && !hidden.has(skill.name)) byName.set(skill.name, skill);
+    for (const skill of await inFolder(root)) {
+      const name = skill.info.name;
+      if (!hidden.has(name) && (!byName.has(name) || skill.overridesBundled)) byName.set(name, skill);
+    }
   }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return byName;
+}
+
+export async function skillCatalog() {
+  return [...(await selectedSkills()).values()].map(entry => entry.info).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function selectedSkill(skill) {
+  if (typeof skill !== "string" || !id.test(skill) || hidden.has(skill)) return null;
+  return (await selectedSkills()).get(skill);
+}
+
+export async function skillPackage(skill) {
+  const record = await selectedSkill(skill);
+  return record && { ...record.info, directory: record.directory, ...(record.source ? { source: record.source } : {}) };
+}
+
+export async function installationSkillSlots(ownerRoot, name) {
+  const builtIn = (await inFolder({ dir: await realpath(bundled).catch(() => bundled), own: false }))
+    .find(record => record.info.name === name);
+  const owner = (await inFolder({ dir: ownerRoot, own: true })).find(record => record.info.name === name);
+  return { builtIn, owner };
 }
 
 export function requestedSkills(text, catalog) {
@@ -106,21 +234,11 @@ export function requestedSkills(text, catalog) {
 }
 
 async function folderIn(root, skill) {
-  for (const { base, folder } of await places(root)) {
-    if (folder !== skill) continue;
-    const candidate = await realpath(join(base, folder)).catch(() => "");
-    if (candidate.startsWith(root.dir + sep) && await holdsSkill(candidate)) return candidate;
-  }
-  return "";
+  return (await inFolder(root)).find(entry => entry.info.name === skill)?.directory ?? "";
 }
 
 export async function skillFolder(skill) {
-  if (typeof skill !== "string" || !id.test(skill) || hidden.has(skill)) return "";
-  for (const root of await roots()) {
-    const found = await folderIn(root, skill);
-    if (found) return found;
-  }
-  return "";
+  return (await skillPackage(skill))?.directory ?? "";
 }
 
 export const loadSkill = {
@@ -129,18 +247,23 @@ export const loadSkill = {
   schema: z.strictObject({
     skill: z.string().regex(id).max(64),
     resource: z.string().max(180).optional().describe("Relative path of a reference or example file named by the active skill: Markdown, HTML, or a code example. Omit it to activate."),
+    revision: z.string().regex(revisionPattern).optional().describe("For a packaged skill, use the revision received when you opened its instructions."),
     page: z.number().int().min(1).max(50).optional(),
   }),
-  async run({ skill, resource = "SKILL.md", page = 1 }) {
+  async run({ skill, resource = "SKILL.md", page = 1, revision }) {
     if (!id.test(skill) || !pathPattern.test(resource)) {
       return { error: "Choose a skill and a specific reference or example file it names." };
     }
-    const folder = await skillFolder(skill);
+    const selected = await selectedSkill(skill);
+    const folder = selected?.directory;
     if (!folder) return { error: "That skill is unavailable." };
+    if (revision && revision !== selected.info.revision) return { error: "That skill changed. Open its current instructions before continuing." };
     const target = await realpath(join(folder, resource)).catch(() => "");
-    if (!target.startsWith(folder + sep)) return { error: "That reference is unavailable." };
-    const full = await readFile(target, "utf8");
-    if (resource === "SKILL.md") return { skill, resource, guidance: named(full) };
+    if (!target.startsWith(folder + sep) || (selected.files && target !== join(folder, resource))) return { error: "That reference is unavailable." };
+    const full = await readResource(target, resource, selected.files);
+    if (full === null) return { error: "That reference is unavailable." };
+    if (resource === "SKILL.md") return { skill, resource, guidance: named(full),
+      ...(selected.info.revision ? { revision: selected.info.revision } : {}) };
     const offset = (page - 1) * pageSize;
     if (offset >= full.length) return { error: "No further pages." };
     return { skill, resource, page, nextPage: offset + pageSize < full.length ? page + 1 : null,
@@ -148,36 +271,49 @@ export const loadSkill = {
   },
 };
 
-const builtIn = async name => (await inFolder({ dir: await realpath(bundled).catch(() => bundled), own: false })).some(skill => skill.name === name);
+const builtIn = async name => (await inFolder({ dir: await realpath(bundled).catch(() => bundled), own: false })).some(skill => skill.info.name === name);
 const page = ({ name, description, instructions, tools = [], model }) =>
   `---\n${stringify({ name, description, ...(tools.length ? { tools } : {}), ...namedModel(model) }, { lineWidth: 0 })}---\n\n${instructions.trim()}\n`;
 
 async function saveSkill({ name, description, instructions, tools = [], model }) {
   if (!home) return { error: "Skills cannot be saved here." };
   if (await builtIn(name)) return { error: "That name belongs to a built-in skill. Choose another name." };
-  await mkdir(home, { recursive: true, mode: 0o700 });
-  const mine = await inFolder({ dir: await realpath(home), own: true });
-  const replacing = mine.some(skill => skill.name === name);
-  if (mine.some(skill => skill.group === name)) return { error: "That name belongs to a group of your skills. Choose another name." };
-  if (!replacing && mine.length >= mostOwn) return { error: `${mostOwn} of your own skills is the most. Remove one you no longer use first.` };
-  const folder = join(home, name);
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  await writeFile(join(folder, "SKILL.md.tmp"), page({ name, description, instructions, tools, model }), { mode: 0o600 });
-  await rename(join(folder, "SKILL.md.tmp"), join(folder, "SKILL.md"));
-  if (!await metadata(await realpath(home), name)) {
-    await rm(folder, { recursive: true, force: true });
+  const body = page({ name, description, instructions, tools, model });
+  if (!parseSkillHeader(Buffer.from(body).subarray(0, 8192).toString("utf8"), name)) {
     return { error: "The skill could not be read back, so it was not kept. Shorten the description to one plain paragraph and try again." };
   }
-  return { saved: name, ...(replacing ? { replaced: true } : {}), note: "It is in your skill list from the next message on. Load it with load_skill when its description fits the work." };
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const root = await realpath(home);
+  return withSkillPublicationGuard(root, async () => {
+    const mine = await inFolder({ dir: root, own: true });
+    const previous = mine.find(skill => skill.info.name === name);
+    const folder = previous?.baseDirectory ?? join(root, name);
+    if (await hasPointer(folder)) return { error: "Use the package installer to update an installed skill." };
+    const replacing = Boolean(previous);
+    if (mine.some(skill => skill.info.group === name)) return { error: "That name belongs to a group of your skills. Choose another name." };
+    if (!replacing && mine.length >= mostOwn) return { error: `${mostOwn} of your own skills is the most. Remove one you no longer use first.` };
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (await realpath(folder) !== folder) return { error: "Choose a different skill name." };
+    const staging = join(folder, `.entry-${randomUUID()}`);
+    try {
+      await writeFile(staging, body, { mode: 0o600, flag: "wx" });
+      await rename(staging, join(folder, "SKILL.md"));
+    } finally { await rm(staging, { force: true }); }
+    return { saved: name, ...(replacing ? { replaced: true } : {}), note: "It is in your skill list from the next message on. Load it with load_skill when its description fits the work." };
+  }).catch(authoringResult);
 }
 
 async function removeSkill({ name }) {
   if (!home) return { error: "No skill of your own has that name." };
   const base = await realpath(home).catch(() => "");
-  const folder = base ? await folderIn({ dir: base, own: true }, name) : "";
-  if (!folder) return { error: "No skill of your own has that name. Built-in skills cannot be removed." };
-  await rm(folder, { recursive: true, force: true });
-  return { removed: name };
+  if (!base) return { error: "No skill of your own has that name. Built-in skills cannot be removed." };
+  return withSkillPublicationGuard(base, async () => {
+    if (await hasPointer(join(base, name))) return { error: "Use the package installer to manage an installed skill." };
+    const folder = await folderIn({ dir: base, own: true }, name);
+    if (!folder) return { error: "No skill of your own has that name. Built-in skills cannot be removed." };
+    await rm(folder, { recursive: true, force: true });
+    return { removed: name };
+  }).catch(authoringResult);
 }
 
 const skillName = z.string().regex(id).min(3).max(64);

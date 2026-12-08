@@ -149,6 +149,32 @@ With this on, scheduled tasks and its own background runs can use tools that cha
 | `EA_SITES` | `0` | Removes the site-building tools. |
 | `EA_AGENTS` | `1` | Lets it run Codex or Claude Code when you text it to, in the folders you allow. |
 
+### Local code and Mac desktop access
+
+Set `EA_CODE_HARNESS=1` and restart to let the assistant run Python, JavaScript or TypeScript for relevant requests. The assistant uses `run_code` and chooses the appropriate capability in the sandbox. Text naturally, for example “Use Python to total 6, 7 and 8”, “Which browsers are installed on this Mac?” or “Fetch the title from https://example.com”. An ordinary conversation needs no code execution.
+
+The local engine runs through the Mac's sandbox with an isolated workspace. The host offers only the approved typed operations for the selected task. A short result and any explicitly saved artifact references return to the conversation. The full code and intermediate output stay out of later model calls. A retained artifact stays in the local run store and reopening its contents requires approval for the exact reference.
+
+| Setting | What it configures |
+| --- | --- |
+| `EA_CODE_HELPER` | Absolute path to a compatible, verified Mac desktop helper when the installed Mac needs a prebuilt executable. Without it, the assistant tries to compile the packaged Swift helper on the first desktop request. |
+| `EA_CODE_REPO` | Optional absolute path to the local Git checkout you want available. Ordinary Git reads work with this setting alone. |
+| `EA_CODE_REPO_ID`, `EA_CODE_GH` | The exact GitHub `owner/repository` identity for issue work and the optional absolute path to a signed-in GitHub CLI. |
+| `EA_LIFE_ROOT` | The local Life workspace, which defaults to `~/life`. It holds editable notes, current calendar and task views, and the inbox proposal file. |
+| `EA_CODE_PACKAGE_MANIFEST`, `EA_CODE_PYTHON` | Optional owner-private package manifest and absolute Python path for the configured Database v2 tool. Set up and verify its separate store using the authorized native Database v2 workflow before using it from Messages. |
+
+**Desktop consent.** The helper acts in the foreground login of the account running the assistant. Keep that session unlocked for the action. In System Settings → Privacy & Security, allow the requesting helper or host **Accessibility** access for observation and input, and **Screen and System Audio Recording** for screenshots. Use the permission prompt or the log to identify the program that requested access. The assistant asks separately in your direct chat before controlling a window or taking a screenshot. Read-only observation approval stays with the chosen app, window and graphical session. Clipboard access starts with a direct request and a separate approval.
+
+**The Life inbox.** Editing `inbox/queue.md` drafts a proposal. Review and approve its exact action in Messages before it can update the owning task state. Check the receipt if it stays pending or the outcome is unknown. The calendar view is a local copy; Calendar writes use the configured owning Calendar tools.
+
+**Portable skills.** Stage a ZIP with its SHA-256 digest, or use a pinned commit with the configured GitHub CLI. A local ZIP goes into `skill-staging` under the configured data directory. The assistant checks the package before asking to publish its exact revision. A package can keep its references, examples, templates, assets and approved scripts together. Launching an installed script requires its exact active revision and capability approval, after an isolated syntax check using the configured remote backend.
+
+**Optional remote compute.** Configure the host-only `E2B_API_KEY`, exact `EA_E2B_TEMPLATE_ID`, and corresponding verified `EA_E2B_BUILD_ID`. The host asks before provider creation or source and file transfers. Remote guests work without Mac desktop or clipboard access. An isolated public-page rendering request also needs a Playwright-enabled template. The local runner works with remote settings unset. An installed script that needs remote validation reports that prerequisite if it is missing.
+
+**Verify the installed setup.** Check the installed revision and running worker on the Mac mini after restart. The packaged harness modules and Swift helper source should match the approved release artifact. Send a harmless, unique text from your usual direct conversation and match the reply and receipt on both Macs. For desktop checks, choose an installed browser and a disposable window showing public test content. Match the permission prompt and visible result to that app and window. Leave any other browser untouched. Use a separate test for a declined action and verify that it had no effect. Keep screenshots in the private artifact store and record only the result and a reference in shared notes. Tests with fixtures establish the software behavior. A separate check on the installed Mac establishes desktop permissions, delivery and browser availability.
+
+Set `EA_CODE_HARNESS=0` and restart to disable these tools. This keeps the installed skills, local files, and existing Messages permission history available.
+
 ### Thorbit
 
 | Setting | Value | What it does |

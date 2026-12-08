@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
+export const permissionRequestTtlMs = 30 * minute;
 const code = z.string().regex(/^[0-9a-f]{12}$/);
 const time = z.int().nonnegative();
 const chat = z.int().positive();
@@ -88,6 +89,13 @@ function finish(item, status, at) {
 function activePrivacy(state, request) {
   return state.forgetSourceRevision === request.privacyRevision &&
     !["claimed", "incomplete"].includes(state.forgetPlan?.status);
+}
+
+function sameClaim(current, request) {
+  return current?.chatId === request.chatId && current.adapter === request.adapter &&
+    current.code === request.code && current.fingerprint === request.fingerprint &&
+    current.binding === request.binding && current.approval === request.approval &&
+    current.permissionRevision === request.permissionRevision && current.privacyRevision === request.privacyRevision;
 }
 
 const redeem = (request, approval, revision) => {
@@ -178,7 +186,8 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       const at = now();
       const adapter = getAdapter(proposal.adapter);
       const payload = adapter && frozen(adapter, proposal.payload);
-      if (!payload || !chat.safeParse(chatId).success || !activePrivacy(state, { privacyRevision })) {
+      if (!payload || !chat.safeParse(chatId).success || !activePrivacy(state, { privacyRevision }) ||
+          (adapter.admits && !adapter.admits(payload, chatId, proposal.binding))) {
         return { text: "I couldn’t bind that action to this conversation. Nothing ran." };
       }
       const routing = records(state, at);
@@ -202,7 +211,7 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       const request = requestSchema.parse({
         code: makeCode(), chatId, adapter: proposal.adapter, payload: proposal.payload, binding: proposal.binding,
         fingerprint: identity, label: adapter.label,
-        requestedAt: at, expiresAt: at + 30 * minute, status: "pending", privacyRevision,
+        requestedAt: at, expiresAt: at + permissionRequestTtlMs, status: "pending", privacyRevision,
         grantLabel: grantLabel.safeParse(proposal.grantLabel).data,
       });
       if (routing.requests.some(item => item.code === request.code)) return { text: "I couldn’t create a unique approval. Nothing ran." };
@@ -216,7 +225,8 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       }
       if (proposal.inRequest && approvalMode === "proceed" && adapter.allowProceed) return redeem(request, "proceed", routing.revision ?? 0);
       return { text: `${proposal.details}\n\nReply “Approve permission ${request.code}” or “Decline permission ${request.code}”.` +
-        (scope ? ` To also allow this same operation up to five more times in the next 24 hours, reply “Approve permission ${request.code} for 24 hours”.` : "") };
+        (scope ? ` To also allow this same operation up to five more times in the next 24 hours, reply “Approve permission ${request.code} for 24 hours”.` : ""),
+      ...(adapter.continuation ? { pending: true } : {}) };
     },
     command(state, command, chatId) {
       if (!chat.safeParse(chatId).success) return { text: "Use your direct iMessage chat to manage permissions." };
@@ -239,6 +249,15 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
           `Active grants in this chat: ${liveGrants(state, chatId).length}.`].join("\n") };
       }
       const request = own.find(item => item.code === command.code);
+      const adapter = request && getAdapter(request.adapter);
+      if (request?.status === "claimed") {
+        const payload = adapter?.claimedStatus && frozen(adapter, request.payload);
+        if (payload) return { text: adapter.claimedStatus(payload, request) };
+      }
+      if (adapter?.continuation && request.status === "confirmed") return { text: "That approval was already used." };
+      if (adapter?.continuation && request.status === "unknown") {
+        return { text: "The approved code operation has an unknown outcome. Check the source before trying again." };
+      }
       if (request?.status !== "pending" || !activePrivacy(state, request)) {
         return { text: "That approval is no longer pending in this chat. Nothing ran." };
       }
@@ -246,7 +265,6 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         finish(request, "declined", at);
         return { text: "Declined. Nothing ran." };
       }
-      const adapter = getAdapter(request.adapter);
       const payload = adapter && frozen(adapter, request.payload);
       if (!payload) {
         finish(request, "blocked", at);
@@ -266,24 +284,31 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
     },
     canDispatch(state, claimed) {
       const current = state.permissionRouting?.requests.find(item => item.code === claimed.code);
-      return current?.status === "claimed" && current.chatId === claimed.chatId && current.payload === claimed.payload &&
-        current.adapter === claimed.adapter && current.approval === claimed.approval && current.binding === claimed.binding &&
+      return current?.status === "claimed" && sameClaim(current, claimed) && current.payload === claimed.payload &&
         current.permissionRevision === (state.permissionRouting.revision ?? 0) &&
-        !current.grantRevoked && now() < claimed.expiresAt && activePrivacy(state, current);
+        !current.grantRevoked && now() < current.expiresAt && activePrivacy(state, current);
     },
-    async execute(request, signal, canProceed) {
+    canRetainSession(state, claimed) {
+      const current = state.permissionRouting?.requests.find(item => item.code === claimed.code);
+      return getAdapter(claimed.adapter)?.continuation === true && ["claimed", "confirmed"].includes(current?.status) &&
+        sameClaim(current, claimed) && current.approval === "owner" && !current.grantRevoked &&
+        current.permissionRevision === (state.permissionRouting.revision ?? 0) &&
+        now() < current.expiresAt && activePrivacy(state, current);
+    },
+    async execute(request, signal, canProceed, canRetain) {
       const adapter = getAdapter(request.adapter);
       const payload = adapter && frozen(adapter, request.payload);
       if (!payload || signal?.aborted) return { status: "blocked", text: "The approved action was stopped before dispatch." };
       try {
-        const result = await adapter.execute(payload, { signal, binding: request.binding, canProceed });
-        if (result?.status === "confirmed" || result?.status === "blocked") return result;
+        const result = await adapter.execute(payload, { signal, binding: request.binding, canProceed, canRetain, request });
+        if (result?.status === "confirmed" || result?.status === "blocked" ||
+            (adapter.continuation && result?.status === "unknown")) return result;
       } catch { /* A dispatched action without a receipt cannot safely replay. */ }
       return { status: "unknown", text: "I couldn’t confirm whether the approved action succeeded. Check the source before trying again." };
     },
     settle(state, request, status) {
       const stored = state.permissionRouting?.requests.find(item => item.code === request.code);
-      if (!stored || stored.status !== "claimed" || stored.chatId !== request.chatId) return false;
+      if (stored?.status !== "claimed" || !sameClaim(stored, request) || stored.payload !== request.payload) return false;
       finish(stored, status, now());
       return true;
     },
