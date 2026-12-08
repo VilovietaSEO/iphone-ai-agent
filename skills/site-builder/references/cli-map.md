@@ -26,6 +26,6 @@ These are the programs people most often use to build and ship sites. Each row s
 | ffmpeg, magick, cwebp | Converting video and images | brew install ffmpeg imagemagick webp | None | ffmpeg -version |
 | jq, curl, rsync, zip | Reading JSON, fetching, copying, packing | Already on the Mac, or brew install jq | None | jq --version |
 
-Two programs in this list sign in with a token or key the owner makes on that service's website. Tell the owner where to make it. They can run that one sign-in on the Mac themselves, or text you the token: save it with `credential_save` under the name the program reads from its environment, which its help gives, and pass that name in `credentials` on `site_command`. A token never goes in a command's arguments or in a file.
+Two programs in this list sign in with a token or key the owner makes on that service's website. Tell the owner where to make it. They can run that one sign-in on the Mac themselves, or save it privately using the secure-credentials skill. Pass its saved name in `credentials` on `site_command`. Keep values out of command arguments.
 
 Building on this Mac with npm, pnpm or bun runs other people's code. Vercel and Netlify build a site on their side when you deploy, so prefer that unless the owner wants local builds.

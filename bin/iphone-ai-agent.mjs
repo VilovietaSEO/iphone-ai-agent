@@ -15,6 +15,7 @@ Usage: iphone-ai-agent <command>
 
   install   Set up this Mac: checks it, asks for your keys, and installs the background service
   start     Run the assistant in this terminal
+  credentials  Manage saved credentials in a private terminal
   version   Print the version
 
 Guide: https://github.com/VilovietaSEO/iphone-ai-agent/blob/main/docs/getting-started.md
@@ -29,6 +30,7 @@ const commands = {
     }
     return spawnSync(process.execPath, [`--env-file=${settings}`, join(root, "main.mjs"), "run"], { stdio: "inherit" }).status ?? 1;
   },
+  credentials: () => spawnSync("/usr/bin/python3", [join(root, "bin", "owner-credentials.py"), ...process.argv.slice(3)], { stdio: "inherit" }).status ?? 1,
   version: () => (console.log(version), 0),
 };
 

@@ -1,3 +1,4 @@
+import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
@@ -113,7 +114,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -941,6 +942,18 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
+    const credential = credentialIntake && credentialEntry(text);
+    if (credential) return serial(async () => {
+      const { state, revision } = await store.load();
+      if (ownerRowSettled(state, rowid)) {
+        pendingOwnerRows.delete(rowid);
+        return;
+      }
+      const direct = origin.verifiedOwnerText === true && Number.isSafeInteger(origin.chatId) && origin.chatId > 0;
+      const reply = await credentialIntake(direct ? credential : { rejected: true });
+      await commitOwnerState(state, revision, [rowid]);
+      if (direct) await deliver(reply, undefined, { chatId: origin.chatId });
+    });
     const timing = { admitted: performance.now(), receivedAt: now() };
     const item = { rowid, text };
     const approval = ownerApprovalCommand(text);

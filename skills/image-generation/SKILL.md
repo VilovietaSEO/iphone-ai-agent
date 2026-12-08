@@ -49,7 +49,7 @@ generate one test image, before batching a set of more than two or three.
   `references/styles/` for one that already fits before composing a new one — reusing a
   validated recipe is cheaper and more reliable than composing fresh every time.
 - **Alex's own `FAL_KEY` in his settings file.** The tools return a clear error if it's
-  unset — pass that on and don't work around it. Alex can also text you the key: save it with `credential_save` as `FAL_KEY` and the tools work at once.
+  unset — pass that on and don't work around it. For setup, use the secure-credentials skill for private entry under `FAL_KEY`.
 - **For an edit or background-removal call:** the actual source image(s), as https addresses or as
   files already in an artifact or site project. `site_file_fetch` brings a web image into a project and `site_file_list` shows what a project holds.
 - **Where the result goes.** The artifact or site project the image is for and a path in it, or no project when a link is enough. Read `site_project_list` for the project's name instead of guessing it. A saved file is at most 5 MB; when a result is larger the tool returns its link with a warning, and a 1K resolution or a JPEG or WebP edit is the way to a smaller file.

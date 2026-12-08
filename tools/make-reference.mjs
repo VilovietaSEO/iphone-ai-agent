@@ -98,7 +98,7 @@ const placesIn = base => ({ data: join(base, "data"), home: join(base, "home"), 
 
 async function assistantParts(catalog, places, without) {
   const scraper = fakeScraper(without !== "scraper");
-  const credentials = createCredentials({ dataDir: places.data });
+  const credentials = createCredentials({ dataDir: places.data, secureEntry: true });
   const sites = without === "sites" ? undefined : createSites({ roots: places.roots, workbench: places.workbench, protectedFolders: [places.data], folders: [places.bin],
     env: { HOME: places.home }, execute: refuse, start: refuse, download: refuse, credentials });
   const autonomy = without === "autonomy" ? undefined : createAutonomy({ mcp: scraper, vault: "Reference", zone: "UTC", skills: async () => catalog,
@@ -173,7 +173,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
     { id: "servers", title: "Other MCP servers", tools: names(serverTools(servers, credentials)),
       about: "Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key." },
     { id: "keys", title: "Saved keys and passwords", tools: names(credentials.tools({ run: "conversation" })),
-      about: "Saving an API key, a token or a password you text it under a name, listing the names it holds, and forgetting one when you ask." },
+      about: "Listing available credential names and their sources." },
     { id: "preview", title: "Checking a page it built", tools: ["page_preview_check"],
       about: "Opens a built page in a real browser on the Mac at phone and desktop widths, in light and dark, measures it, looks at it and compares it with the design that was asked for. It runs after every deploy of a page." },
     { id: "sites", title: "Sites, artifacts, commands and sign-in", tools: names(sites.tools({ state: freshState(), run: "conversation", ask: async () => false })),
@@ -685,14 +685,14 @@ function permissionSection({ classes, keys, agentFacts, generalQuestion, closedM
       `- **Background work.** Nothing there counts as asked. It can read, keep its notes and the CRM up to date and save drafts, but it cannot send, invite, post, or change your schedules and to-dos. The only action tools available to ordinary background runs are ${listed(drafting)}. Automatically continued goals have a narrower scope: selected reads and their own work file.`,
       `- **Without the decision model.** With ${setting("EA_JUDGE", 0)} the first group does not run at all, the second runs only while nothing from outside has been read, and no new permission, program, folder or sign-in can be added.`].join("\n"),
     heading(3, "Keys and passwords it saves"),
-    "When you text the assistant a key, a token or a password, it saves the value under a name and works with the name from then on.",
+    "Send only “Save credential NAME” and the credential on the next line in the owner’s direct iMessage chat. The worker saves it in the owner-only environment file and returns a masked receipt.",
     [`- **A value is never returned.** ${listed(families.find(family => family.id === "keys").tools.map(tool => code(tool.name)))} answer with names, dates and notes only.`,
-      `- **The text that carried it is rewritten.** Right after saving, the value is taken out of the conversation the assistant keeps on the Mac, which shows ${code(keys.savedMarker)} in its place. Your own text in the Messages app is not the assistant's to change.`,
+      "- **Credential text stays out of assistant history.** The Messages worker keeps the credential out of model context and assistant history. Requests that combine credential entry with another action are rejected.",
       `- **What a program prints is blanked.** If a command or any other tool gives back a saved value, the assistant is shown ${code(keys.printedMarker)} in its place, and the log is written the same way.`,
       `- **Which names a program can be given.** ${code("site_command")} can hand a saved value to the one program it runs, as an environment variable of the same name, when the name ends in ${passedEndings.slice(0, -1).map(code).join(", ")} or ${code(passedEndings.at(-1))}. For any other name it answers: ${quoted(keys.notGiven)} A name that is not saved stops the command before it runs.`,
       "- **A key changes nothing about permission.** A command that is given a saved key is still sorted and asked about as above.",
       `- **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as ${setting("FAL_KEY")} switches on the image tools at once. The assistant reads its model provider and MCP Scraper keys from settings at startup.`,
-      `- **How long a value can be.** Asked to save something as short as a four-digit code, it answers: ${quoted(keys.tooShort)}`].join("\n"),
+      `- **Private terminal entry.** Manage saved values on the agent Mac with ${code("iphone-ai-agent credentials")}. Use the terminal for values that contain whitespace.`].join("\n"),
     heading(3, "Running Codex or Claude Code"),
     `With ${setting("EA_AGENTS", 1)} the assistant can start Codex or Claude Code in a folder, on this Mac or on a computer you connected. An agent runs only in a folder you allowed, at one of three levels. A run may use less than its folder's level and never more. Each agent is started inside that folder with the brief on its standard input.`,
     table(["Level", "What it means", "How Codex is started", "How Claude Code is started"], accessLevels.map(level => [capital(level), `${capital(accessMeaning[level])}.`,

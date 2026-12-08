@@ -46,7 +46,7 @@ Use `site_file_grep` to find source text by file and line, read the matches with
 
 ### Connecting an account
 
-When a service is not signed in and the owner wants it connected, use `site_connect`. It starts that program's own sign-in on the Mac and gives you a link, and for GitHub a short code. Text the owner the link and the code exactly as given and tell them to approve it. Then check `site_connect_status`. GitHub and Vercel are the two built-in paths, and once they connect you know the account name. Use the sign-in link wherever a program has one, and never ask for a password. A program that signs in with a token, where no sign-in link exists, takes it through `credentials` on `site_command`: the owner texts you the token, you save it with `credential_save` under the name the program reads, and you name it in `credentials`, never in the arguments.
+When a service is not signed in and the owner wants it connected, use `site_connect`. It starts that program's own sign-in on the Mac and gives you a link, and for GitHub a short code. Text the owner the link and the code exactly as given and tell them to approve it. Then check `site_connect_status`. GitHub and Vercel are the two built-in paths, and once they connect you know the account name. Use the sign-in link wherever a program has one, and never ask for a password. A program that signs in with a token, where no sign-in link exists, takes it through `credentials` on `site_command`: the owner saves it privately as described in the secure-credentials skill. Pass the saved name in `credentials` and keep its value out of arguments.
 
 ### Adding another program
 
