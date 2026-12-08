@@ -43,7 +43,7 @@ test("every built-in skill and every tool family appears in the reference", asyn
     "file tools": createFileTools({ home: nowhere }),
     "MCP server tools": serverTools(createServers({ presets: thorbitPresets })),
     "skill tools": [loadSkill, ...skillTools()],
-    "key and password tools": createCredentials({}).tools({ run: "conversation" }),
+    "key and password tools": createCredentials({ secureEntry: true }).tools({ run: "conversation" }),
     "Codex and Claude Code tools": createCodingAgents({}).tools({ state: {}, run: "conversation", ask: async () => false }),
     "schedule tools": scheduleTools({ tasks: [] }, Date.now),
     "to-do tools": todoTools({ todos: [] }, Date.now, true),

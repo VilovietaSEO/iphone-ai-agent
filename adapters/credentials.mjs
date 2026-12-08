@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { configuredCredentialNames } from "./owner-credential-env.mjs";
 import { z } from "zod";
 
 export const credentialNamePattern = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -17,16 +18,20 @@ const longestValue = 4000;
 const written = value => JSON.stringify(value).slice(1, -1);
 const swap = (text, value, label) => [...new Set([written(value), value])].reduce((shown, form) => shown.split(form).join(label), text);
 
-export function createCredentials({ dataDir, limit = 100, now = Date.now }) {
+export function createCredentials({ dataDir, limit = 100, now = Date.now, ownerEnv = {}, configured = {}, secureEntry = false }) {
   const file = dataDir ? join(dataDir, "credentials.json") : null;
   const saved = new Map();
+  const connected = Object.entries(configured).filter(([, value]) => value);
+  const managed = new Map(Object.entries(ownerEnv.values ?? {}).filter(([, value]) => value));
   let opening = null;
   let broken = false;
   let hidden = [];
 
   const index = () => {
-    hidden = [...saved].filter(([, held]) => held.value.length >= shortestValue).map(([name, held]) => [name, held.value]).sort((a, b) => b[1].length - a[1].length);
+    hidden = [...connected, ...managed, ...[...saved].map(([name, held]) => [name, held.value])]
+      .filter(([, value]) => value.length >= shortestValue).sort((a, b) => b[1].length - a[1].length);
   };
+  index();
   async function persist() {
     if (!file) return;
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -58,8 +63,8 @@ export function createCredentials({ dataDir, limit = 100, now = Date.now }) {
     return opening;
   };
   const names = () => [...saved].sort((a, b) => a[0].localeCompare(b[0])).map(([name, held]) => ({ name, saved: new Date(held.savedAt).toISOString(), ...(held.note ? { note: held.note } : {}) }));
-  const has = name => saved.has(name);
-  const value = name => saved.get(name)?.value;
+  const value = name => secureEntry && name !== "FAL_KEY" && configuredCredentialNames.includes(name) ? undefined : managed.get(name) ?? saved.get(name)?.value;
+  const has = name => Boolean(value(name));
   const scrub = text => hidden.reduce((shown, [name, secret]) => swap(shown, secret, `[${name}]`), String(text ?? ""));
 
   async function change(name, next) {
@@ -96,14 +101,29 @@ export function createCredentials({ dataDir, limit = 100, now = Date.now }) {
   const named = z.string().regex(credentialNamePattern);
   return {
     ready, names, has, value, save, remove, scrub,
+    rememberOwnerValue(name, value) {
+      managed.set(name, value);
+      index();
+    },
     tools({ run, forget }) {
       const list = { name: "credential_list", schema: z.strictObject({}),
-        description: "List the names of the saved keys and passwords, with when each was saved and its note. Values are never returned.",
+        description: secureEntry
+          ? "Check available credentials and configured provider routes, including OpenRouter, before reporting that a key is missing. Returns names, sources and available routes only."
+          : "List the names of the saved keys and passwords, with when each was saved and its note. Values are never returned.",
         run: async () => {
           await ready();
-          return { credentials: names() };
+          if (!secureEntry) return { credentials: names() };
+          const listed = new Map(names().map(item => [item.name, { ...item, source: "local saved store" }]));
+          for (const [name] of managed) listed.set(name, { name, source: "owner credential ENV" });
+          for (const [name] of connected) listed.set(name, { name, source: "runtime configuration", available: true });
+          const openRouter = connected.some(([name]) => name === "IMESSAGE_OPENROUTER_KEY" || name === "OPENROUTER_API_KEY");
+          return { credentials: [...listed.values()].sort((a, b) => a.name.localeCompare(b.name)),
+            ...(ownerEnv.unavailable ? { warning: "The owner credential ENV is unreadable. Check its ownership and permissions on the Mac." } : {}),
+            providerAccess: { openrouter: openRouter ? "Configured. Use the runtime’s OpenRouter provider for model calls and its existing Jev decision route. The underlying key is not a workspace file or a sandbox environment variable." : "No OpenRouter runtime credential configured." },
+            management: "Manage values with iphone-ai-agent credentials on the Mac. For direct iMessage entry, send only Save credential NAME and the value on a separate line. The Messages worker handles it privately before the model." };
+
         } };
-      if (run !== "conversation") return [list];
+      if (run !== "conversation" || secureEntry) return [list];
       return [
         { name: "credential_save",
           schema: z.strictObject({

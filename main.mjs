@@ -9,6 +9,8 @@ import { createSites } from "./cloud/sites.mjs";
 import { createImageTools } from "./adapters/fal-images.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
 import { createCredentials } from "./adapters/credentials.mjs";
+import { configuredCredentialNames, credentialRuntimeEnv, ownerCredentialPath, readOwnerCredentials } from "./adapters/owner-credential-env.mjs";
+import { createCredentialIntake, credentialEntry } from "./imessage/credential-intake.mjs";
 import { createCodingAgents } from "./adapters/coding-agents.mjs";
 import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
@@ -26,7 +28,7 @@ import { createLedger, during } from "./ledger/create-ledger.mjs";
 import { createTranscript } from "./history/create-transcript.mjs";
 import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { summarizeCheckpoint } from "./history/compaction.mjs";
 import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
@@ -845,7 +847,9 @@ function readRuntimeConfig(env, argv) {
 }
 
 export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new URL("./cloud-drafts/", import.meta.url)) } = {}) {
-  const config = readRuntimeConfig(process.env, process.argv);
+  const ownerEnv = await readOwnerCredentials(process.env);
+  const runtimeEnv = credentialRuntimeEnv(process.env, ownerEnv.values);
+  const config = readRuntimeConfig(runtimeEnv, process.argv);
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
   const { model, descriptor, keys } = modelConfig ?? {};
   const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
@@ -989,15 +993,18 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
     const stdioServers = process.env.EA_STDIO_SERVERS !== "0";
-    const credentials = createCredentials({ dataDir });
+    const credentials = createCredentials({ dataDir, ownerEnv, secureEntry: true,
+      configured: Object.fromEntries(configuredCredentialNames.map(name => [name, runtimeEnv[name]])) });
+    const credentialFile = ownerCredentialPath(process.env);
+    const credentialIntake = createCredentialIntake({ path: credentialFile, saved: credentials.rememberOwnerValue });
     await credentials.ready();
     const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     withoutSavedValues = credentials.scrub;
     const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
-      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
+      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir, dirname(credentialFile)], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
       repositoryGit: cloud?.repositoryGit, resolveVercelTarget: cloud?.resolveVercelTarget,
       readProductionTargets: async () => (await store.load()).state.autonomy?.settings?.siteProductionTargets }) : undefined;
-    const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir] }) : [];
+    const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir, dirname(credentialFile)] }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});
     const agents = createCodingAgents({ dataDir, credentials, enabled: config.agentsEnabled, tailscale });
@@ -1108,6 +1115,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       writeCheckIn: assistant.checkIn,
+      credentialIntake,
       parallelRequests: true,
       summarize: plan => during("compaction", () => summarizeCheckpoint(complete, plan)),
       connectGmail: mcp.connected ? () => startGmailConnection(scraperKey) : undefined,
@@ -1148,6 +1156,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
       admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
+      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text)
+        ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {
         timer.wake();
         selfTimer?.wake();

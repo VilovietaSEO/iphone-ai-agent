@@ -1,4 +1,4 @@
-export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, wakeTimers, fail, observeAdmission = () => {} }) {
+export function createMessagesIntake({ cursor, signal, baseline, route, verifyChat, admit, admitVerifiedText, wakeTimers, fail, observeAdmission = () => {} }) {
   let hasBaseline = cursor !== null;
   const admitted = new Set();
   async function receiveWatchEvent(watchEvent) {
@@ -35,7 +35,8 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
 
     const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
     observeAdmission({ total: performance.now() - observed, verification: verifiedAt - verifyStarted });
-    const work = admit(admittedOwnerMessage).then(() => {
+    const accepted = typeof routed === "string" ? admitVerifiedText?.(admittedOwnerMessage) : undefined;
+    const work = (accepted ?? admit(admittedOwnerMessage)).then(() => {
       if (!signal.aborted) wakeTimers();
     }).catch(error => {
       if (signal.aborted && error?.name === "AbortError") return;

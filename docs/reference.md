@@ -96,12 +96,12 @@ No built-in skill names a model of its own today, so every one of them runs on y
 | `packet-soul` | Keeps the SOUL context packet: the owner's standing rules for voice and character, and the owner's two lists, Go ahead without asking and Always ask first. |
 | `packet-tools` | Keeps the TOOL PREFERENCES context packet: how the owner wants tools, accounts and programs used, which route or program for which job, what to avoid, and what each connected tool can and cannot do on this setup. |
 | `packet-user` | Keeps the USER context packet: who the owner is, how the owner works and decides, how the owner writes, what the owner is focused on, the people and companies that matter, and the interests the owner has voiced. |
-| `secure-credentials` | How you keep and use the API keys, tokens and passwords the owner gives you. |
+| `secure-credentials` | Check available credential names and help the owner manage logins, API keys and tokens privately. |
 | `self-upkeep` | How the assistant keeps itself: the rules every change to its context packets shares, the order of the nightly consolidation, and which packet skill holds the rules for each packet. |
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 131 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 129 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -286,15 +286,13 @@ Each is offered in a conversation only, never in background work.
 
 ### Saved keys and passwords
 
-Saving an API key, a token or a password you text it under a name, listing the names it holds, and forgetting one when you ask.
+Listing available credential names and their sources.
 
-When each one is offered differs, so the last column says.
+Offered always, in a conversation and in every kind of background work.
 
-| Tool | What it does | When it is offered |
-| --- | --- | --- |
-| `credential_save` | Save an API key, token or password the owner gave you, under a name, so you and your tools can use it from now on. | In a conversation only, never in background work. |
-| `credential_list` | List the names of the saved keys and passwords, with when each was saved and its note. | Always, in a conversation and in every kind of background work. |
-| `credential_remove` | Forget one saved key or password by name. | In a conversation only, never in background work. |
+| Tool | What it does |
+| --- | --- |
+| `credential_list` | Check available credentials and configured provider routes, including OpenRouter, before reporting that a key is missing. |
 
 ### Checking a page it built
 
@@ -466,15 +464,15 @@ Apart from commands, the same line holds for every tool that changes something.
 
 ### Keys and passwords it saves
 
-When you text the assistant a key, a token or a password, it saves the value under a name and works with the name from then on.
+Send only “Save credential NAME” and the credential on the next line in the owner’s direct iMessage chat. The worker saves it in the owner-only environment file and returns a masked receipt.
 
-- **A value is never returned.** `credential_save`, `credential_list` and `credential_remove` answer with names, dates and notes only.
-- **The text that carried it is rewritten.** Right after saving, the value is taken out of the conversation the assistant keeps on the Mac, which shows `[saved as NAME]` in its place. Your own text in the Messages app is not the assistant's to change.
+- **A value is never returned.** `credential_list` answer with names, dates and notes only.
+- **Credential text stays out of assistant history.** The Messages worker keeps the credential out of model context and assistant history. Requests that combine credential entry with another action are rejected.
 - **What a program prints is blanked.** If a command or any other tool gives back a saved value, the assistant is shown `[NAME]` in its place, and the log is written the same way.
 - **Which names a program can be given.** `site_command` can hand a saved value to the one program it runs, as an environment variable of the same name, when the name ends in `_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD` or `_ID`. For any other name it answers: “Only a saved name that ends in _KEY, _TOKEN, _SECRET, _PASSWORD or _ID can be given to a program, because other names can change how a program runs. Save it under such a name.” A name that is not saved stops the command before it runs.
 - **A key changes nothing about permission.** A command that is given a saved key is still sorted and asked about as above.
 - **Where else a saved key is used.** An MCP server you connect can be given one by name, and saving one as `FAL_KEY` switches on the image tools at once. The assistant reads its model provider and MCP Scraper keys from settings at startup.
-- **How long a value can be.** Asked to save something as short as a four-digit code, it answers: “A value is 8 to 4000 characters.”
+- **Private terminal entry.** Manage saved values on the agent Mac with `iphone-ai-agent credentials`. Use the terminal for values that contain whitespace.
 
 ### Running Codex or Claude Code
 
