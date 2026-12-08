@@ -1,4 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import { createAutonomy, seedUser } from "./autonomy/create-autonomy.mjs";
 import { createCloud } from "./cloud/create-cloud.mjs";
 import { createSites } from "./cloud/sites.mjs";
@@ -10,7 +14,7 @@ import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
 import { ownerNamer } from "./assistant/owner-name.mjs";
 import * as prompts from "./packets/plain-prompt.mjs";
-import { hideSkills, loadSkill, skillCatalog, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
+import { hideSkills, loadSkill, skillCatalog, skillPackage, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
@@ -22,20 +26,20 @@ import { createLedger, during } from "./ledger/create-ledger.mjs";
 import { createTranscript } from "./history/create-transcript.mjs";
 import { writeCheckpoint } from "./history/checkpoint-authoring.mjs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { summarizeCheckpoint } from "./history/compaction.mjs";
 import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { createWorker } from "./imessage/worker.mjs";
-import { connectScraper } from "./adapters/mcp-client.mjs";
+import { connectScraper, connectionIsReady } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
 import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
 import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
-import { taskListPath } from "./autonomy/on-time.mjs";
+import { calendarRows, decodeCalendarRead, taskListPath } from "./autonomy/on-time.mjs";
 import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
@@ -56,6 +60,21 @@ import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
 import { canUseConsole } from "./imessage/desktop-session.mjs";
 import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
 import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
+import { createHarnessAmbientContext } from "./harness/ambient-context.mjs";
+import { createConnectedRecall } from "./assistant/create-connected-recall.mjs";
+import { createConnectedHarnessOperations, createHarnessBroker, HarnessOperationBlocked } from "./harness/broker.mjs";
+import { createComputerUse } from "./harness/computer-use.mjs";
+import { createLifeWorkspace } from "./harness/life-workspace.mjs";
+import { createLocalRuntime } from "./harness/local-runtime.mjs";
+import { createHarnessContinuation } from "./harness/messages-continuation.mjs";
+import { createRemoteRuntime } from "./harness/remote-runtime.mjs";
+import { artifactRefSchema, digestSchema, languageSchema, maximumOperations, maximumSourceBytes,
+  operationNameSchema, runCodeSchema, runIdSchema, runResultSchema, sourceSchema } from "./harness/run-contract.mjs";
+import { createHarnessRunStore } from "./harness/run-store.mjs";
+import { createGitHubSkillArchive, createSkillInstaller, createSkillSyntaxValidator } from "./harness/skill-install.mjs";
+import { createGitOperations, createHttpOperations, createWorkspaceOperations } from "./harness/workspace-operations.mjs";
+import { credentialFree } from "./packets/check-packet-usable.mjs";
+import { createDatabaseV2ProjectRead, thorbitPackagePlan } from "./harness/thorbit-packages.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -73,6 +92,662 @@ function logTimerFailure({ timerId, stage }) {
 
 class SetupError extends Error {}
 const readinessArguments = z.strictObject({});
+
+const execBounded = promisify(execFile);
+const sha256 = input => createHash("sha256").update(input).digest("hex");
+const packageName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u);
+const repositoryName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/u);
+const requestedScript = runCodeSchema.shape.code.options[1];
+const skillScope = z.array(operationNameSchema).max(24);
+const stagePath = z.string().min(5).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\.zip$/u);
+const stageFolders = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_./-]*$/u);
+const skillSource = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("zip"), file: stagePath, sha256: digestSchema, subfolder: stageFolders.optional() }),
+  z.strictObject({ kind: z.literal("github"), repository: repositoryName,
+    commit: z.string().regex(/^[a-f0-9]{40}$/u), subfolder: stageFolders.optional() }),
+]);
+const folderReplacement = z.strictObject({ revision: digestSchema, bundled: z.boolean().optional() });
+const hostRemoteName = z.enum(["remote.create", "remote.upload", "remote.reply"]);
+const remoteDestination = z.strictObject({
+  provider: z.literal("e2b"), apiUrl: z.literal("https://api.e2b.app"), templateId: z.string().max(128),
+  buildId: z.uuid(), sandboxId: z.string().max(128).optional(), path: z.string().max(180).optional(),
+  sequence: z.int().positive().max(maximumOperations).optional(),
+});
+const remoteGateSchema = z.strictObject({
+  destination: remoteDestination, digest: digestSchema.optional(), bytes: z.int().nonnegative().max(512_000).optional(),
+});
+
+function harnessConfiguration(env, dataDir) {
+  if (env.EA_CODE_HARNESS !== "1") return undefined;
+  const path = (name, fallback) => {
+    const value = env[name]?.trim() || fallback;
+    if (value && !isAbsolute(value)) throw new SetupError(name + " requires an absolute owner-local path.");
+    return value;
+  };
+  const repository = env.EA_CODE_REPO_ID?.trim() || "local/selected";
+  if (!repositoryName.safeParse(repository).success) throw new SetupError("EA_CODE_REPO_ID requires an owner/repository name.");
+  return {
+    dataDir, repository,
+    lifeRoot: path("EA_LIFE_ROOT", join(homedir(), "life")),
+    checkout: path("EA_CODE_REPO"),
+    helper: path("EA_CODE_HELPER"),
+    gh: path("EA_CODE_GH"),
+    packageManifest: path("EA_CODE_PACKAGE_MANIFEST"),
+    packagePython: path("EA_CODE_PYTHON", "/usr/bin/python3"),
+    remote: { apiKey: env.E2B_API_KEY?.trim(), templateId: env.EA_E2B_TEMPLATE_ID?.trim(),
+      buildId: env.EA_E2B_BUILD_ID?.trim() },
+  };
+}
+
+async function boundedLocalFile(path, maximum) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > maximum) throw new HarnessOperationBlocked();
+    const result = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await handle.read(result, 0, result.length, 0);
+    if (bytesRead !== stat.size) throw new HarnessOperationBlocked();
+    return result.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+function helperExecutable(info) {
+  return info?.isFile() && info.nlink === 1 && (info.uid === process.getuid?.() || info.uid === 0) &&
+    !(info.mode & 0o022) && Boolean(info.mode & 0o111);
+}
+
+function desktopOperations({ helper, dataDir, writeArtifact }) {
+  const source = fileURLToPath(new URL("./harness/macos-computer-use.swift", import.meta.url));
+  const path = helper ?? join(dataDir, "harness-desktop-helper");
+  let preparing;
+  async function prepareHelper() {
+    if (process.platform !== "darwin") throw new HarnessOperationBlocked("desktop_helper_requires_macos");
+    if (helper) {
+      if (!helperExecutable(await lstat(path).catch(() => null))) throw new HarnessOperationBlocked("desktop_helper_unavailable");
+      return;
+    }
+    preparing ??= (async () => {
+      // A versioned binary is built from the shipped Swift source, never from guest input.
+      const hash = sha256(await readFile(source));
+      const ready = path + "-" + hash.slice(0, 24);
+      if (!helperExecutable(await lstat(ready).catch(() => null))) {
+        const temporary = ready + "-" + randomUUID();
+        try {
+          await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", source, "-o", temporary], {
+            cwd: dataDir, env: { HOME: homedir(), PATH: "/usr/bin:/bin" }, timeout: 90_000, maxBuffer: 64_000,
+          });
+          if (!helperExecutable(await lstat(temporary))) throw new HarnessOperationBlocked("desktop_helper_build_failed");
+          await rename(temporary, ready);
+        } finally {
+          await unlink(temporary).catch(() => {});
+        }
+      }
+      return ready;
+    })().catch(() => {
+      preparing = undefined;
+      throw new HarnessOperationBlocked("desktop_helper_build_failed");
+    });
+    return preparing;
+  }
+
+  const configured = createComputerUse({ helperPath: path, writeArtifact });
+  let compiled;
+  // Keep one instance so window and observation handles survive later frames.
+  const native = () => helper ? configured : (compiled ??= prepareHelper()
+    .then(helperPath => createComputerUse({ helperPath, writeArtifact })).catch(error => {
+      compiled = undefined;
+      throw error;
+    }));
+  const nativeOperation = async name => (await native()).operations.find(item => item.name === name);
+  return configured.operations.map(descriptor => ({
+    ...descriptor,
+    async prepare(args, context) {
+      if (context.signal?.aborted || !await canUseConsole()) throw new HarnessOperationBlocked("owner_console_unavailable");
+      if (helper) await prepareHelper();
+      return (await nativeOperation(descriptor.name)).prepare(args, context);
+    },
+    async run(args, context) {
+      return (await nativeOperation(descriptor.name)).run(args, context);
+    },
+  }));
+}
+
+function createHarnessCalendarReader(mcp) {
+  return async ({ from, to, signal }) => {
+    if (mcp.connected === false || typeof mcp.connectionInventory !== "function" || !mcp.has?.("read_service_connection")) {
+      return { events: [], partial: true };
+    }
+    const inventory = await mcp.connectionInventory();
+    if (signal?.aborted) return { events: [], partial: true };
+    const calendars = inventory.connections.filter(item => (item.provider ?? item.providerConfigKey) === "google-calendar");
+    const ready = [...new Map(calendars.filter(connectionIsReady).map(item => [item.connectionId, item])).values()];
+    const reads = await Promise.all(ready.slice(0, 8).map(async item => {
+      const call = { connectionId: item.connectionId, tool: "list-events",
+        args: { calendarId: "primary", timeMin: from, timeMax: to, maxResults: 100, singleEvents: true } };
+      const raw = await mcp.call("read_service_connection", call, 8_000, signal).catch(() => null);
+      const parsed = decodeCalendarRead(raw, item.connectionId, Infinity);
+      return {
+        complete: parsed.coverage === "complete",
+        events: parsed.coverage === "unavailable" ? [] : calendarRows(raw, { connectionId: item.connectionId,
+          label: item.providerAccountEmail ?? item.label }),
+      };
+    }));
+    const rows = reads.flatMap(read => read.events);
+    return { events: rows.slice(0, 120), partial: !ready.length || ready.length !== calendars.length ||
+      inventory.omittedConnections > 0 || ready.length > 8 || reads.some(read => !read.complete) || rows.length > 120 };
+  };
+}
+
+function selectedConnectedReads(mcp, readCalendar) {
+  const connected = createConnectedRecall({ mcp, readAccounts: typeof mcp.connectionInventory === "function"
+    ? () => mcp.connectionInventory() : undefined });
+  const query = z.strictObject({ query: z.string().trim().min(2).max(200) });
+  return [
+    ...(mcp.has?.("gmail_search_messages") ? [{ name: "gmail_search", description: "Read bounded results from connected Gmail accounts.",
+      schema: query, run: ({ query }) => connected.communications(query, { providers: ["gmail"] }) }] : []),
+    ...(mcp.has?.("slack_search_messages") ? [{ name: "slack_search", description: "Read bounded results from connected Slack accounts.",
+      schema: query, run: ({ query }) => connected.communications(query, { providers: ["slack"] }) }] : []),
+    ...(mcp.has?.("crm_person_search") ? [{ name: "crm_search", description: "Read bounded people and organization results from the connected CRM.",
+      schema: query, run: ({ query }) => connected.crm(query) }] : []),
+    ...(mcp.has?.("read_service_connection") ? [{ name: "calendar_events", description: "Read current events from the connected calendar over an exact date range.",
+      schema: z.strictObject({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) })
+        .refine(({ from, to }) => Date.parse(to) > Date.parse(from) && Date.parse(to) - Date.parse(from) <= 7 * 86_400_000),
+      run: (args, context) => readCalendar({ ...args, signal: context.signal }) }] : []),
+  ];
+}
+
+async function readPinnedScript(code) {
+  const selected = await skillPackage(code.skill);
+  if (selected?.revision !== code.revision) throw new HarnessOperationBlocked("skill_revision_unavailable");
+  const folder = join(selected.directory, "scripts");
+  const script = join(folder, code.script);
+  if (!((await lstat(folder)).isDirectory()) || realpathSync(folder) !== folder || realpathSync(script) !== script) {
+    throw new HarnessOperationBlocked("skill_script_unavailable");
+  }
+  const source = sourceSchema.parse(new TextDecoder("utf-8", { fatal: true }).decode(await boundedLocalFile(script, maximumSourceBytes)));
+  let declared = [];
+  try {
+    const config = await boundedLocalFile(join(selected.directory, "skill-harness.json"), 65_536);
+    declared = skillScope.parse(JSON.parse(config.toString("utf8")).scripts?.[code.script]?.capabilities ?? []);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return { source, declared };
+}
+
+function safeRunError(error) {
+  const code = error?.code ?? error?.reason;
+  if (error instanceof HarnessOperationBlocked) {
+    if (error.message === "skill_revision_unavailable") return "The installed skill revision changed. Open the active skill before running it.";
+    if (error.message === "skill_script_unavailable") return "The named script is unavailable at that skill revision.";
+  }
+  if (code === "LOCAL_BUSY") return "The local sandbox is busy. No new run started.";
+  if (["remote_unavailable", "remote_not_approved", "remote_create_unconfirmed", "remote_cleanup_unconfirmed",
+    "remote_build_unverified", "remote_stopped", "remote_credential", "remote_execution"].includes(code) ||
+    ["LOCAL_CANCELLED", "LOCAL_UNAVAILABLE", "LOCAL_TIMEOUT", "LOCAL_GUEST_FAILED"].includes(code)) return error.message;
+  return "The code run could not confirm a result. Check its approvals or use a smaller operation.";
+}
+
+const renderPublicPage = [
+  'import { chromium } from "playwright";',
+  'const browser = await chromium.launch({ headless: true });',
+  'try {',
+  '  const context = await browser.newContext({ javaScriptEnabled: false, serviceWorkers: "block" });',
+  '  await context.route("**/*", route => route.abort());',
+  '  const page = await context.newPage();',
+  '  await page.setContent(input.html, { waitUntil: "domcontentloaded", timeout: 8000 });',
+  '  finish({ title: (await page.title()).slice(0, 240), text: (await page.locator("body").innerText()).slice(0, 4000) });',
+  '} finally { await browser.close(); }',
+].join("\n");
+
+const taskStateDigest = state => sha256(JSON.stringify([state.todos ?? [], state.tasks ?? []]));
+const nativeBlockers = {
+  owner_console_unavailable: "The assistant’s account is not on the active unlocked Mac desktop.",
+  desktop_helper_build_failed: "The Mac could not build its desktop helper. Use the verified executable in EA_CODE_HELPER.",
+  desktop_helper_unavailable: "The Mac desktop helper is unavailable. Check the configured executable.",
+  accessibility_required: "This Mac still needs to grant Accessibility permission to the desktop helper.",
+  screen_recording_required: "This Mac still needs to grant Screen Recording permission to the desktop helper.",
+  app_not_installed: "The requested app is not installed on the Mac running iPhone Agent.",
+};
+const lifeBlockers = {
+  life_task_pending: "The Life task was approved and is still pending. Check this task’s receipt before retrying.",
+  life_task_outcome_unknown: "The Life task was admitted but its outcome is unknown. Check the task’s receipt before retrying.",
+};
+
+async function waitForLifeReceipt(queue, { id, digest, expectedRevision }, signal) {
+  const deadline = AbortSignal.any([AbortSignal.timeout(5000), ...[signal].filter(Boolean)]);
+  // Join the Life owner's drain when it is already working. The owner's
+  // projection refresh may outlast the exact task receipt, so observe that
+  // receipt independently of the drain's completion.
+  let drainFailed = false;
+  void queue.drain({ signal }).catch(() => { drainFailed = true; });
+  do {
+    const receipt = queue.receipt(id);
+    if (!receipt || receipt.id !== id || receipt.digest !== digest || receipt.expectedRevision !== expectedRevision) {
+      return { status: "unknown", reason: "life_task_outcome_unknown" };
+    }
+    if (receipt.status === "confirmed") return { status: "confirmed", queue: receipt };
+    if (receipt.status === "unknown") return { status: "unknown", reason: "life_task_outcome_unknown" };
+    if (!["admitted", "dispatching"].includes(receipt.status)) {
+      return { status: "blocked", reason: "life_task_no_longer_current" };
+    }
+    if (drainFailed) return { status: "unknown", reason: "life_task_outcome_unknown" };
+    if (deadline.aborted) return { status: "unknown", reason: "life_task_pending" };
+    await wait(60, undefined, { signal: deadline }).catch(() => {});
+  } while (true);
+}
+
+function approvalLabel(label, detail) {
+  return [label, typeof detail === "string" ? detail.slice(0, 115).replace(/[^\p{L}\p{N} ._/@:+#-]+/gu, " ").trim() : ""]
+    .filter(Boolean).join(" ").slice(0, 180);
+}
+
+export async function createProductionHarness({ config, ownerStore, mcp, zone = "UTC", scrub = value => value, log = () => {},
+  local = createLocalRuntime(), remoteFactory = createRemoteRuntime, registeredOperations = [] }) {
+  const skillRoot = join(config.dataDir, "skills");
+  const skillStagingRoot = join(config.dataDir, "skill-staging");
+  await Promise.all([mkdir(skillRoot, { mode: 0o700, recursive: true }), mkdir(skillStagingRoot, { mode: 0o700, recursive: true })]);
+  const store = createHarnessRunStore({ dataDir: config.dataDir, scrub });
+  const continuation = createHarnessContinuation({ store, scrub });
+  const sessionSeed = randomUUID();
+  const liveRuns = new Map();
+  const stages = new Map();
+  const approvals = new WeakMap();
+  const boundWrites = request => request?.context?.verifyAuthorization?.();
+  const readCalendar = createHarnessCalendarReader(mcp);
+  let worker;
+  let life;
+  const remoteReady = Boolean(config.remote?.apiKey && config.remote.templateId && config.remote.buildId);
+  const scriptSetupBlocker = "Running an installed skill script requires E2B for isolated syntax validation. E2B is not configured on this Mac. You can still read the skill and its references or run standalone local code.";
+  const approvedInstaller = options => ({
+    root: skillRoot, ...options,
+    authorize: (binding, context) => context.match(binding) ? boundWrites(context) : false,
+    verifyAuthorization: (binding, context) => context.match(binding) ? boundWrites(context) : false,
+  });
+  const githubHome = homedir();
+  const ghArchive = config.gh ? createGitHubSkillArchive({ gh: config.gh, githubHome }) : undefined;
+  const skillInstaller = createSkillInstaller(approvedInstaller({ fetchGitArchive: ghArchive, allowBundledOverride: ["thorbit"] }));
+  const git = config.checkout ? createGitOperations({
+    repositories: { [config.repository]: config.checkout }, gh: config.repository !== "local/selected" ? config.gh : undefined, githubHome,
+  }) : [];
+  const selectedRepo = git.find(operation => operation.name === "git.status");
+  const [httpGet] = createHttpOperations();
+  const queueItem = z.strictObject({ id: runIdSchema, digest: digestSchema });
+
+  function queue() {
+    if (!life) throw new HarnessOperationBlocked("life_workspace_unavailable");
+    return life.queue;
+  }
+
+  function currentRun({ runId }) {
+    const entry = liveRuns.get(runId);
+    if (!entry) throw new HarnessOperationBlocked();
+    return entry;
+  }
+
+  function remoteFor(runId) {
+    return remoteFactory({ ...config.remote, scrub, async authorize({ kind, destination, digest, bytes }, { signal }) {
+      if (!hostRemoteName.safeParse(kind).success) return false;
+      const result = await liveRuns.get(runId)?.forward(kind, { destination, ...(digest ? { digest, bytes } : {}) }, signal);
+      return result?.ok === true;
+    } });
+  }
+
+  const operations = [
+    ...createWorkspaceOperations({ lifeRoot: config.lifeRoot, skillStagingRoot, databases: config.databases })
+      .filter(operation => operation.name !== "sqlite.read" || Object.keys(config.databases ?? {}).length),
+    ...git, httpGet,
+    ...createConnectedHarnessOperations({ validatedReads: selectedConnectedReads(mcp, readCalendar) }),
+    ...desktopOperations({ ...config, writeArtifact: store.writeArtifact }),
+    ...registeredOperations,
+    {
+      name: "artifact.save_text", description: "Keep one short selected text result under a local private artifact ID.",
+      schema: z.strictObject({ text: z.string().min(1).max(12_000) }), approval: "required", effect: "write",
+      async run({ text }, context) {
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        return store.writeArtifact({ ...context, mediaType: "text/plain", bytes: Buffer.from(text) });
+      },
+    },
+    {
+      name: "artifact.read_text", description: "Reopen a bounded plain-text or JSON slice from an exact owner-scoped artifact reference from an earlier run.",
+      schema: z.strictObject({ runId: runIdSchema, artifact: artifactRefSchema,
+        offset: z.int().min(0).max(1_048_576).default(0) }),
+      approval: "required", effect: "read", allowProceed: false,
+      prepare({ runId, artifact, offset }, { actor }) {
+        if (!["text/plain", "application/json"].includes(artifact.mediaType)) throw new HarnessOperationBlocked();
+        store.readRun({ actor, runId });
+        return { service: "Local text artifact " + artifact.artifactId, runId, artifact, offset };
+      },
+      async run({ runId, artifact, offset }, context) {
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(store.readArtifact({ actor: context.actor, runId, ref: artifact }));
+        const end = Math.min(text.length, offset + 4000);
+        return { text: text.slice(offset, end), nextOffset: end < text.length ? end : null };
+      },
+    },
+    {
+      name: "artifact.read_receipt", description: "Read the outcome and verified reference for one exact owner run ID.",
+      schema: z.strictObject({ runId: runIdSchema }), approval: "none", effect: "read",
+      run({ runId }, { actor }) {
+        const receipt = store.readReceipt({ actor, runId });
+        return receipt ? { runId, backend: receipt.backend, finishedAt: receipt.finishedAt, outcome: receipt.outcome,
+          ...(receipt.result ? { artifacts: receipt.result.artifacts } : {}) } : { outcome: "unavailable" };
+      },
+    },
+    {
+      name: "clipboard.read", description: "Read current plain text clipboard content on the owner's Mac when explicitly requested.",
+      schema: z.strictObject({}), approval: "required", effect: "read", allowProceed: false,
+      prepare(_, context) {
+        if (!currentRun(context).scopes.includes("clipboard")) throw new HarnessOperationBlocked();
+        return { service: "Mac clipboard" };
+      },
+      async run(_, context) {
+        if (process.platform !== "darwin" || !await canUseConsole()) throw new HarnessOperationBlocked("owner_console_unavailable");
+        if (!await context.verifyAuthorization() || context.signal?.aborted) throw new HarnessOperationBlocked();
+        const { stdout } = await execBounded("/usr/bin/pbpaste", ["-Prefer", "txt"], {
+          env: { LANG: "en_US.UTF-8" }, timeout: 1800, maxBuffer: 6000, signal: context.signal,
+        });
+        return { text: stdout };
+      },
+    },
+    {
+      name: "life.list_queue", description: "Read bounded proposals and current receipts from the local Life inbox.",
+      schema: z.strictObject({}), approval: "none", effect: "read",
+      run() {
+        const current = queue();
+        const rows = current.inspect();
+        return { proposals: rows.slice(0, 8).map(({ id, digest, name, args }) => ({
+          id, digest, name, title: approvalLabel("", args.title ?? args.summary), receipt: current.receipt(id),
+        })), count: rows.length };
+      },
+    },
+    {
+      name: "life.approve_queue_item", description: "Ask approval for one exact current Life proposal, then admit only that action.",
+      schema: queueItem, approval: "required", effect: "write", allowProceed: false, reportsOutcome: true,
+      async prepare({ id, digest }) {
+        const row = queue().inspect().find(item => item.id === id && item.digest === digest);
+        const { state } = await ownerStore.load();
+        if (!row) throw new HarnessOperationBlocked("life_proposal_unavailable");
+        return { ...row, service: approvalLabel(row.name, row.args.title), taskState: taskStateDigest(state) };
+      },
+      async run(_, context) {
+        const { id, digest, name, taskState } = context.binding;
+        const { state, revision: expectedRevision } = await ownerStore.load();
+        // The approval itself writes Messages state. Only task-owner changes
+        // invalidate the proposed edit at this point. Dispatch uses the exact current revision.
+        if (taskStateDigest(state) !== taskState || !await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        const evidence = {};
+        approvals.set(evidence, { id, digest, expectedRevision, name, verify: context.verifyAuthorization });
+        try {
+          const result = await queue().admit({ id, digest, expectedRevision, evidence });
+          if (!["admitted", "confirmed", "dispatching"].includes(result.status)) throw new HarnessOperationBlocked();
+          return await waitForLifeReceipt(queue(), { id, digest, expectedRevision }, context.signal);
+        } finally {
+          approvals.delete(evidence);
+        }
+      },
+    },
+    {
+      name: "life.withdraw_queue_item", description: "Withdraw one exact undispatched Life approval.",
+      schema: queueItem, approval: "required", effect: "write", allowProceed: false,
+      prepare: ({ id, digest }) => ({ id, digest, service: "Life inbox approval" }),
+      async run(args, context) {
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        return { withdrawn: queue().revoke(args) };
+      },
+    },
+    {
+      name: "skills.inspect", description: "Read the active skill revision before installing a replacement.",
+      schema: z.strictObject({ name: packageName }), approval: "none", effect: "read",
+      run: (args, context) => skillInstaller.preview(args, context),
+    },
+    {
+      name: "skills.stage", description: "Stage a skill folder by an exact signed-in GitHub commit or an SHA-256-pinned ZIP in local skill staging.",
+      schema: z.strictObject({ name: packageName, source: skillSource, replace: folderReplacement.optional() }),
+      approval: "required", effect: "write", allowProceed: false,
+      prepare: ({ name, source, replace }) => ({
+        service: approvalLabel(name, source.kind === "github" ? source.repository + " " + source.commit.slice(0, 12) : source.file),
+        ...source, prior: replace ?? null,
+      }),
+      async run({ name, source, replace }, context) {
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        let incoming = source;
+        if (source.kind === "zip") {
+          const { file, ...fields } = source;
+          incoming = { ...fields, bytes: await boundedLocalFile(join(skillStagingRoot, file), 32 * 1024 * 1024) };
+        }
+        const match = binding => binding.operation === "skill.fetch" && source.kind === "github" &&
+          binding.source.repository === source.repository && binding.source.commit === source.commit &&
+          binding.source.subfolder === (source.subfolder ?? null) && binding.destination === "api.github.com";
+        const result = await skillInstaller.stage({ name, source: incoming, replace }, { ...context, context, match });
+        for (const [id, stage] of stages) if (stage.until <= Date.now()) stages.delete(id);
+        stages.set(result.stageId, { ...result, source, chatId: context.actor.chatId, session: context.session, until: Date.now() + 600_000 });
+        return result;
+      },
+    },
+    {
+      name: "skills.install", description: "Publish exactly one previously staged skill folder after its separate approval.",
+      schema: z.strictObject({ stageId: runIdSchema }), approval: "required", effect: "write", allowProceed: false,
+      prepare({ stageId }, context) {
+        const entry = stages.get(stageId);
+        if (!entry || entry.chatId !== context.actor.chatId || entry.session !== context.session || entry.until <= Date.now()) {
+          throw new HarnessOperationBlocked("staged_skill_unavailable");
+        }
+        return { name: entry.name, service: approvalLabel(entry.name, "revision " + entry.revision.slice(0, 12)),
+          revision: entry.revision, replaces: entry.replaces, source: entry.source, stageId };
+      },
+      async run({ stageId }, context) {
+        const { binding } = context;
+        const match = candidate => candidate.operation === "skill.install" && candidate.name === binding.name &&
+          candidate.revision === binding.revision && candidate.replaces === binding.replaces &&
+          candidate.source.kind === binding.source.kind &&
+          (candidate.source.kind === "github" ? candidate.source.commit === binding.source.commit &&
+            candidate.source.repository === binding.source.repository : candidate.source.sha256 === binding.source.sha256);
+        try {
+          return await skillInstaller.install({ stageId }, { ...context, context, match });
+        } finally {
+          stages.delete(stageId);
+        }
+      },
+    },
+    {
+      name: "skills.run_script", description: "Admit one exact installed script revision and capability set.",
+      schema: z.strictObject({ code: requestedScript, language: languageSchema, capabilities: skillScope }),
+      approval: "required", effect: "write", allowProceed: false, backends: ["local", "remote"],
+      prepare({ code, language, capabilities }, context) {
+        const current = currentRun(context);
+        if (!current.script || current.script.revision !== code.revision || current.language !== language) throw new HarnessOperationBlocked();
+        return { skill: code.skill, revision: code.revision, capabilities, sourceDigest: sha256(current.source), script: code.script };
+      },
+      async run({ code, language, capabilities }, context) {
+        const current = currentRun(context);
+        const match = binding => binding.operation === "skill.script" && binding.skill === code.skill &&
+          binding.revision === code.revision && binding.script === code.script && binding.language === language &&
+          binding.sourceDigest === context.binding.sourceDigest && binding.backend === context.backend &&
+          binding.argsDigest === sha256(JSON.stringify(code.args ?? [])) && JSON.stringify(binding.capabilities) === JSON.stringify(capabilities);
+        const syntax = createSkillSyntaxValidator({ backend: "remote", runtime: remoteFor(context.runId) });
+        const installer = createSkillInstaller(approvedInstaller({ checkSyntax: syntax, syntaxBackend: "remote" }));
+        const resolved = await installer.resolveScript(code, { ...context, context, match, language, scope: capabilities });
+        if (resolved.source !== current.source || !await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        return current.execute(resolved.source, resolved.input, new Set(resolved.capabilities), context.signal);
+      },
+    },
+    ...(remoteReady ? [{
+      ...httpGet, name: "browser.read_public_page", backends: ["remote"],
+      description: "Render a small exact approved HTTPS page snapshot in the isolated remote browser with network and page JavaScript disabled.",
+      async run(args, context) {
+        const page = await httpGet.run(args, context);
+        if (page.contentType !== "text/html" || typeof page.text !== "string") throw new HarnessOperationBlocked();
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        const result = await remoteFor(context.runId).run({ runId: randomUUID(), language: "javascript", source: renderPublicPage,
+          input: { html: page.text }, tools: [], signal: context.signal });
+        const checked = z.strictObject({ title: z.string().max(240), text: z.string().max(4000) }).safeParse(result);
+        if (!checked.success) throw new HarnessOperationBlocked();
+        return checked.data;
+      },
+    }] : []),
+    ...hostRemoteName.options.map(name => ({
+      name, description: "Authorize one exact provider action or outbound frame for this isolated run.",
+      schema: remoteGateSchema, approval: "required", effect: "write", allowProceed: false, backends: ["local", "remote"],
+      prepare: ({ destination, ...metadata }) => ({
+        service: approvalLabel("E2B api.e2b.app", [destination.templateId, "build", destination.buildId.slice(0, 8),
+          destination.sandboxId, destination.path ?? (destination.sequence ? "frame " + destination.sequence : undefined),
+          metadata.digest?.slice(0, 12)].filter(Boolean).join(" ")),
+        ...destination, ...metadata,
+      }),
+      async run(_, context) {
+        if (!await context.verifyAuthorization()) throw new HarnessOperationBlocked();
+        return { authorized: true };
+      },
+    })),
+  ];
+  const broker = createHarnessBroker({ store, operations, scrub,
+    authorize: continuation.authorize, verifyAuthorization: continuation.verifyAuthorization });
+  const permitted = (name, scopes, backend) => {
+    const group = name.split(".")[0];
+    if (group === "remote" || name === "skills.run_script") return false;
+    if (group === "artifact") return scopes.includes("artifact") || name === "artifact.save_text" &&
+      ["files", "computer", "code", "sqlite"].some(scope => scopes.includes(scope));
+    if (group === "browser") return backend === "remote" && scopes.includes("http") && scopes.includes("remote");
+    if (group === "database_v2") return scopes.includes("sqlite");
+    if (group === "github") return scopes.includes("git");
+    return scopes.includes(group);
+  };
+
+  const context = createHarnessAmbientContext({ readAgenda: () => life?.readAgenda(), scrub, zone,
+    readRepo: selectedRepo && (async ({ signal }) => {
+      const args = { repository: config.repository };
+      const binding = await selectedRepo.prepare(args);
+      const { status } = await selectedRepo.run(args, { binding, signal });
+      const heading = status.split("\n", 1)[0];
+      const branch = /^## (?!HEAD\b)(?:No commits yet on |Initial commit on )?([^\s.]+(?:\.(?!\.\.)[^\s.]+)*)/u.exec(heading)?.[1] ?? null;
+      return { repository: config.repository, branch };
+    }),
+  });
+
+  async function run(unparsed, { scopes, hooks, signal }) {
+    let owner;
+    let record;
+    try {
+      const request = runCodeSchema.parse(unparsed);
+      const selected = request.backend === "auto" ? (scopes.includes("remote") ? "remote" : "local") : request.backend;
+      if (selected === "remote" && (scopes.includes("computer") || scopes.includes("clipboard"))) {
+        return { error: "Mac desktop and clipboard work requires the local backend." };
+      }
+      if (selected === "remote" && !remoteReady) return { error: "Remote execution needs the configured E2B key, template and build. Local runs are available." };
+      const script = typeof request.code === "string" ? null : request.code;
+      if (script && !remoteReady) return { error: scriptSetupBlocker };
+      const loaded = script && await readPinnedScript(script);
+      const source = loaded?.source ?? request.code;
+      owner = { kind: "messages", chatId: hooks.permissionChat };
+      if (hooks.harnessTurn?.chatId !== owner.chatId || signal?.aborted) return { error: "This code run needs its verified Messages turn." };
+      const chatSession = sha256(sessionSeed + ":" + owner.chatId);
+      record = store.createRun({ actor: owner, request, backend: selected, source });
+      const { runId } = record;
+      const service = selected === "local" ? local : remoteFor(runId);
+      const bound = continuation.forRun(broker, { actor: owner, runId, backend: selected, session: chatSession, scope: scopes }, hooks.harnessTurn);
+      let sequence = 0;
+      async function forward(name, args, operationSignal = signal) {
+        if (sequence >= maximumOperations) throw new HarnessOperationBlocked("run_operation_limit");
+        const reply = await bound.onOperation({ kind: "operation", sequence: ++sequence, name, args }, { signal: operationSignal });
+        if (!reply.ok) {
+          const reason = /\(([a-z_]+)\)$/u.exec(reply.error)?.[1];
+          if (name.startsWith("computer.") && nativeBlockers[reason]) liveRuns.get(runId).lastNativeBlocker = nativeBlockers[reason];
+          if (name === "life.approve_queue_item" && lifeBlockers[reason]) liveRuns.get(runId).lastLifeBlocker = lifeBlockers[reason];
+        }
+        return reply;
+      }
+      const allowed = bound.tools.filter(tool => permitted(tool.name, scopes, selected));
+      const capabilities = loaded ? [...new Set(loaded.declared.filter(name => allowed.some(tool => tool.name === name)))].sort() : [];
+      async function execute(program, input, names, runSignal = signal) {
+        const exposed = allowed.filter(tool => !names || names.has(tool.name));
+        const allowedNames = new Set(exposed.map(tool => tool.name));
+        return service.run({ runId, language: request.language, source: program, input, tools: exposed, signal: runSignal,
+          async onOperation(frame, { signal: stepSignal } = {}) {
+            if (!allowedNames.has(frame.name)) throw new HarnessOperationBlocked();
+            const result = await forward(frame.name, frame.args, stepSignal ?? runSignal);
+            return { ...result, sequence: frame.sequence };
+          },
+        });
+      }
+      liveRuns.set(runId, { source, script, scopes, language: request.language, execute, forward });
+      let result;
+      if (script) {
+        const reply = await forward("skills.run_script", { code: script, language: request.language, capabilities });
+        if (!reply.ok) throw new HarnessOperationBlocked(reply.error);
+        result = reply.value;
+      } else result = await execute(source, null);
+      const checked = runResultSchema.parse(result);
+      const receipt = settle(record, owner, "completed", checked);
+      if (receipt.outcome === "unknown") {
+        return { runId, backend: selected, error: liveRuns.get(runId)?.lastLifeBlocker ??
+          "A tool action’s outcome is unknown. Verify the original source before trying it again." };
+      }
+      const finalOperations = new Map(store.readAudit({ actor: owner, runId }).map(event => [event.sequence, event]));
+      const entries = [...finalOperations.values()].filter(event => !event.name.startsWith("remote."));
+      const counts = {};
+      for (const event of entries) counts[event.outcome] = (counts[event.outcome] ?? 0) + 1;
+      return { runId, backend: selected, outcome: receipt.outcome, summary: checked.summary, artifacts: checked.artifacts,
+        ...(entries.length ? { operations: counts, recentOperations: entries.slice(-8).map(({ name, outcome }) => ({ name, outcome })) } : {}) };
+    } catch (error) {
+      const outcome = error?.code?.endsWith("_unconfirmed") ? "unknown" : signal?.aborted ? "cancelled" : "blocked";
+      const receipt = record && settle(record, owner, outcome);
+      const blocker = record && liveRuns.get(record.runId)?.lastNativeBlocker;
+      const lifeBlocker = record && liveRuns.get(record.runId)?.lastLifeBlocker;
+      return { ...(record ? { runId: record.runId, backend: record.backend } : {}),
+        error: receipt?.outcome === "unknown" ? lifeBlocker ?? "A tool or provider outcome is unknown. Verify the original source before trying again."
+          : blocker ?? safeRunError(error) };
+    } finally {
+      if (record) liveRuns.delete(record.runId);
+    }
+  }
+
+  function settle({ runId }, actor, outcome, result) {
+    try {
+      return store.finishRun({ runId, actor, outcome, result });
+    } catch {
+      try { return store.finishRun({ runId, actor, outcome: "unknown" }); }
+      catch { return { outcome: "unknown" }; }
+    }
+  }
+
+  return {
+    continuation, context, run,
+    describe(scopes) {
+      const signatures = broker.describe(name => permitted(name, scopes, "local") ||
+        remoteReady && permitted(name, scopes, "remote"));
+      return (signatures.length ? "Available operation signatures (pass only the listed keys, ? means optional): " +
+        signatures.join("; ") + "." : "")
+        + (!remoteReady && (scopes.includes("code") || scopes.includes("skills")) ? " " + scriptSetupBlocker +
+          " For a request to run an installed script, tell the owner about this blocker and do not run that script as inline code." : "")
+        + (scopes.includes("computer") ? " To select known Mac bundles, use com.apple.MobileSMS for Messages or the Safari, Chrome, Opera and Opera GX aliases after checking current availability." : "")
+        + (scopes.includes("git") ? config.checkout ? " Owner-selected checkout: " + config.repository + "." : " No owner-selected Git checkout is configured." : "");
+    },
+    attach(workerInstance) {
+      worker = workerInstance;
+      try {
+        life = createLifeWorkspace({ root: config.lifeRoot, dataDir: config.dataDir,
+          readOwnerState: () => ownerStore.load(), readCalendar, scrub, log,
+          serializeOwnerState: request => worker.serializeOwnerState(request),
+          async verifyQueueAdmission(binding, evidence) {
+            const held = approvals.get(evidence);
+            return Boolean(held && held.id === binding.id && held.digest === binding.digest &&
+              held.expectedRevision === binding.expectedRevision && held.name === binding.name && await held.verify());
+          },
+        });
+        life.start();
+      } catch {
+        log("The Life workspace could not start. Check the owner-only workspace directory.");
+      }
+    },
+    stop: () => life?.stop(),
+    async close() {
+      try { await life?.close(); } finally { store.close(); }
+    },
+  };
+}
 
 function readRuntimeConfig(env, argv) {
   const mode = argv[2] ?? "run";
@@ -143,6 +818,7 @@ function readRuntimeConfig(env, argv) {
   }
   return {
     ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    harness: mode === "run" ? harnessConfiguration(env, state.dataDir) : undefined,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
@@ -263,6 +939,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   let selfTimer;
   let diagnosticsTimer;
   let durableMemory;
+  let harness;
   try {
     if (mode === "check") {
       if (mcp.connected) log(`MCP Scraper connected. Available read tools: ${mcp.reads.map(tool => tool.name).join(", ")}.`);
@@ -380,8 +1057,35 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const transcribe = config.voiceTranscribes && keys.openrouter ? createTranscriber({ key: keys.openrouter, model: config.voiceModel,
       onUsage: usage => ledger.record({ kind: "voice", model: config.voiceModel, usage }) }) : undefined;
     const media = config.mediaEnabled && mode === "run" ? createMedia({ owner, log, transcribe }) : undefined;
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, createGmailFilingApproval(hub)].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure,
+    if (config.harness) {
+      const input = config.harness;
+      const operations = [];
+      const selectedSecrets = [...Object.values(keys), input.remote.apiKey, scraperKey, config.falKey]
+        .filter(value => typeof value === "string" && value.length >= 6);
+      const scrub = value => selectedSecrets.reduce((safe, secret) => safe.split(secret).join("[protected]"), credentials.scrub(value));
+      if (input.packageManifest) {
+        try {
+          const plan = await thorbitPackagePlan({ manifestPath: input.packageManifest });
+          await access(input.packagePython, constants.X_OK);
+          operations.push(createDatabaseV2ProjectRead({ plan, python: input.packagePython }));
+        } catch {
+          log("Database v2 was not enabled. Check the private package manifest and selected Python runtime.");
+        }
+      }
+      if (!input.gh) {
+        const candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+        for (const candidate of candidates) {
+          if (await access(candidate, constants.X_OK).then(() => true, () => false)) {
+            input.gh = candidate;
+            break;
+          }
+        }
+      }
+      harness = await createProductionHarness({ config: input, ownerStore: store, mcp, zone, scrub, log, registeredOperations: operations });
+    }
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck,
+      createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
+    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
@@ -396,6 +1100,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     if (abort.signal.aborted) return;
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents, permissionRouter,
+      harnessContinuation: harness?.continuation,
       initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
       react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
@@ -410,6 +1115,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         return { count: connections.length, omittedConnections };
       } : undefined,
     });
+    harness?.attach(worker);
 
     const timerFailed = event => {
       recordFailure("timer_failed");
@@ -456,7 +1162,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     });
     const draining = new Promise(resolve => {
       stopService = () => {
-        const timerStops = Promise.all([timer?.stop(), selfTimer?.stop(), diagnosticsTimer?.stop()]);
+        const timerStops = Promise.all([timer?.stop(), selfTimer?.stop(), diagnosticsTimer?.stop(), harness?.stop()]);
         resolve(worker.shutdown({ timeoutMs: shutdownTimeoutMs, waitFor: [watching, timerStops, intake.settled()] }));
       };
     });
@@ -480,6 +1186,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       await replicated?.flushNow();
     } finally {
       replicated?.stop();
+      await harness?.close();
       await durableMemory?.close();
       notesDatabase?.close();
       await journal?.drain();

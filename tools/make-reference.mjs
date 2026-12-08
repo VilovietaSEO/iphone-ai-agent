@@ -278,6 +278,7 @@ const keptInDataFolder = [
   ["servers.json", "The other MCP servers you had it connect, with the key you gave for each."],
   ["credentials.json", "The keys and passwords you had it save, in a file only your own account on the Mac can read."],
   ["skills/<skill-name>/SKILL.md", "A skill the assistant wrote and saved."],
+  ["skills/.package-publication.sqlite3", "A local coordination file that keeps concurrent skill installs, saves, and removals in order."],
   ["skills-drafts/<skill-name>.md", "A skill it drafted in the background that is waiting for your answer."],
   ["goals/<goal-id>.md", "The work file of one background goal."],
   ["artifacts/<project-name>/", "The files of one artifact."],
@@ -811,12 +812,18 @@ function keptSection({ setting }) {
     table(["Path", "What it holds"], keptInDataFolder.map(([path, holds]) => [code(path), holds]))];
 }
 
+function harnessSection() {
+  return [heading(2, "Code and Mac desktop access"),
+    `When ${code("EA_CODE_HARNESS")} is enabled, the assistant can use ${code("run_code")} for Python, JavaScript, and TypeScript in a local sandbox. You can text a request in ordinary language, such as ${quoted("Check which browsers are installed on this Mac")}.`,
+    "The desktop helper checks the foreground Mac session and asks separately before controlling a window or taking a screenshot. Optional remote sandboxes run isolated work and have no access to the Mac desktop. Connected accounts keep their own permissions."];
+}
+
 export async function buildReference() {
   const facts = await referenceFacts();
   const page = [heading(1, "What the assistant can do"),
     "Everything iPhone AI Agent can do, in one place, for the person who installed it.",
     `This page is written from the code by ${code("node tools/make-reference.mjs")}. Run that again after a change; do not edit the page by hand.`,
-    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...durableMemorySection(), ...continuationSection(facts), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
+    ...askSection(facts), ...skillSection(facts), ...toolSection(facts), ...harnessSection(), ...permissionSection(facts), ...programSection(facts), ...packetsSection(facts), ...memorySection(facts), ...durableMemorySection(), ...continuationSection(facts), ...modelProvidersSection(facts), ...settingsSection(facts), ...keptSection(facts)].join("\n\n") + "\n";
   const headings = page.split("\n").filter(line => /^#+ /.test(line)).map(line => slug(line.replace(/^#+ /, "")));
   must(new Set(headings).size === headings.length, "two headings have the same name");
   must(!/\bAlex\b/.test(page), "the page still uses the placeholder name for the owner");

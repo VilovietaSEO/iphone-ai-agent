@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-08
+
+### Added
+
+- Enable `run_code` to ask from Messages for sandboxed Python, JavaScript, or TypeScript on the Mac. Optional remote execution uses a separately configured sandbox.
+- Ask in Messages to inspect or operate a specific Mac app. Desktop consent is tied to the foreground session and approved target. Remote runs have no desktop access.
+- Keep notes in a local Life workspace and review proposed task changes in Messages. The assistant confirms a change after the owning task system records it.
+- Install complete skill folders from a pinned GitHub commit or a verified ZIP. Approve the exact package revision to run a named script after isolated syntax validation.
+
 ## [0.27.0] - 2026-12-07
 
 ### Added

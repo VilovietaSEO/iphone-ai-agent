@@ -58,7 +58,7 @@ test("provisioning writes a starter owner note only when the vault has none", as
 test("the example settings file lists every setting the program reads, and the installer fills it in safely", async () => {
   const example = await readFile(new URL("../.env.example", import.meta.url), "utf8");
   const source = await readFile(new URL("../main.mjs", import.meta.url), "utf8");
-  const read = new Set([...source.matchAll(/\benv\.([A-Z][A-Z_]{3,})/g), ...source.matchAll(/rowId\("([A-Z_]+)"/g)].map(match => match[1]));
+  const read = new Set([...source.matchAll(/\benv\.([A-Z][A-Z0-9_]{3,})/g), ...source.matchAll(/rowId\("([A-Z0-9_]+)"/g)].map(match => match[1]));
   assert.ok(read.size >= 18);
   for (const name of read) assert.match(example, new RegExp(`^(?:# )?${name}=`, "m"), `${name} is missing from .env.example`);
   assert.doesNotMatch(example, /sk-or-|@gmail\.com/, "the example carries no real key or address");

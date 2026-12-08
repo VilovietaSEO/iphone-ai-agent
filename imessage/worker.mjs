@@ -10,10 +10,10 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { approvalStatus, ownerApprovalCommand, ownerApprovalMode } from "../permission/owner-approval.mjs";
-import { maxSettledOwnerRows, nextOccurrence, stateSchema } from "../autonomy/schedules.mjs";
+import { maxSettledOwnerRows, nextOccurrence, scheduleTools, stateSchema } from "../autonomy/schedules.mjs";
 import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../history/compaction.mjs";
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
-import { recordActivity } from "../autonomy/todos.mjs";
+import { recordActivity, todoTools } from "../autonomy/todos.mjs";
 import { eventKey } from "../autonomy/unprompted-text-gate.mjs";
 import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
 
@@ -24,6 +24,7 @@ const preferenceCommand = /^proactive preferences:\s*(.+)$/is;
 const standingNoticeFeedback = /^(?:going forward|from now on|as a standing preference)[, ]+((?:only |never |don't |do not )?(?:text|notify|alert|tell) me\b.+)$/is;
 const preferenceStatus = /^(?:show|list) (?:my )?proactive preferences[.!?]*$/i;
 const publishRequest = /^publish (github pages|vercel) ([a-z][a-z0-9]*(?:-[a-z0-9]+)*)[.!]?$/i;
+const stopRequest = /^(?:please\s+)?stop[.!]?$/i;
 
 const bubble = 650;
 
@@ -112,7 +113,11 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, writeCheckIn, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, progressAfterMs = 25_000, parallelRequests = false }) {
+  if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
+    throw new TypeError("The Messages continuation requires its registered adapter.");
+  }
+  parallelRequests ||= Boolean(harnessContinuation);
   let tail = Promise.resolve();
   let serialVersion = 0;
   let serialRunning = false;
@@ -137,6 +142,8 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let ownerSettlement;
   let settlementLoad;
   let settlementFailure;
+
+  const sharesActiveTurn = (turn, chatId) => !harnessContinuation || turn.harnessOrigin?.chatId === chatId;
 
   function track(job) {
     work.add(job);
@@ -194,6 +201,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       const saved = await store.save(state, revision);
       rememberOwnerSettlement(saved.state);
       for (const rowid of rows ?? []) pendingOwnerRows.delete(rowid);
+      harnessContinuation?.permissionChanged(saved.state);
       return saved;
     } catch (error) {
       settlementFailure = error;
@@ -260,6 +268,30 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     });
     tail = job.catch(() => {});
     return track(job);
+  }
+
+  // Trusted host callers verify and claim the exact action before using this
+  // seam. A queue's synchronous admission check runs again before the write.
+  function serializeOwnerState({ expectedRevision, name, args, canProceed }) {
+    return serial(async () => {
+      const { state, revision } = await store.load();
+      if (closing) return { status: "blocked", revision };
+      if (revision !== expectedRevision) return { status: "stale", revision };
+      const taskTool = [...scheduleTools(state, now), ...todoTools(state, now, true)].find(tool => tool.name === name);
+      const parsed = taskTool?.schema.safeParse(args);
+      if (!parsed?.success) return { status: "blocked", revision };
+      try {
+        if (canProceed !== undefined && canProceed() !== true) return { status: "blocked", revision };
+      } catch {
+        return { status: "blocked", revision };
+      }
+      const result = taskTool.run(parsed.data);
+      if (result.error) return { status: "blocked", revision, result };
+      if (name === "todo_list" || name === "scheduled_task_list") return { status: "confirmed", revision, result };
+      const saved = await commitOwnerState(state, revision);
+      loop?.observe(saved.state);
+      return { status: "confirmed", revision: saved.revision, result };
+    });
   }
 
   async function deliver(body, attachment, { reportUnknown = true, chatId } = {}) {
@@ -381,22 +413,78 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
   }
 
+  function publishHarnessApproval({ actor, name, args, signal }, origin) {
+    return track((async () => {
+      const current = () => !closing && !deadline.signal.aborted && !signal?.aborted &&
+        !origin.signal.aborted && name === harnessContinuation.adapter.name && actor.kind === "messages" &&
+        actor.chatId === origin.chatId && ownerTurns.get(origin.sourceRow)?.harnessOrigin === origin &&
+        !pendingApprovalRevocations.size;
+      if (!current()) return { status: "blocked" };
+      const proposal = await permissionRouter.prepare(name, args, { signal });
+      if (!proposal) return { status: "blocked" };
+      const pending = await serial(async () => {
+        const { state, revision } = await store.load();
+        if (!current() || state.forgetSourceRevision !== origin.privacyRevision) return;
+        const routed = permissionRouter.route(state, proposal, actor.chatId, origin.privacyRevision, "ask");
+        if (routed.pending !== true) return;
+        const request = state.permissionRouting.requests.find(item => item.status === "pending" &&
+          item.chatId === actor.chatId && item.adapter === name && item.binding === proposal.binding);
+        if (!request) return;
+        const saved = await commitOwnerState(state, revision);
+        loop?.observe(saved.state);
+        return { code: request.code, text: routed.text };
+      });
+      if (!pending) return { status: "blocked" };
+      const release = async () => {
+        await serial(async () => {
+          const { state, revision } = await store.load();
+          const request = state.permissionRouting?.requests.find(item => item.code === pending.code &&
+            item.chatId === actor.chatId && item.adapter === name && item.binding === proposal.binding);
+          if (request?.status !== "pending") return;
+          permissionRouter.command(state, { action: "decline", code: pending.code }, actor.chatId);
+          const saved = await commitOwnerState(state, revision);
+          loop?.observe(saved.state);
+        });
+      };
+      const remove = () => {
+        void release().catch(() => log("The stopped code approval could not be cleared."));
+      };
+      signal?.addEventListener("abort", remove, { once: true });
+      const outcome = current() ? await deliver(pending.text, undefined, { chatId: actor.chatId }) : "suppressed";
+      if (outcome === "accepted" && current()) return { status: "pending" };
+      signal?.removeEventListener("abort", remove);
+      await release();
+      return { status: "blocked" };
+    })());
+  }
+  harnessContinuation?.attachPublisher(publishHarnessApproval);
+
   function dispatchPermission(request) {
     return track((async () => {
       const canProceed = async () => {
         const { state } = await store.load();
         return !closing && !pendingApprovalRevocations.size && permissionRouter.canDispatch(state, request);
       };
+      const canRetain = async () => {
+        const { state } = await store.load();
+        return !closing && !pendingApprovalRevocations.size && permissionRouter.canRetainSession(state, request);
+      };
       const result = await canProceed()
-        ? await permissionRouter.execute(request, deadline.signal, canProceed)
+        ? await permissionRouter.execute(request, deadline.signal, canProceed, canRetain)
         : { status: "blocked", text: "The approval expired or was superseded before dispatch. Nothing ran." };
       const saved = await serial(async () => {
         const { state, revision } = await store.load();
         if (!permissionRouter.settle(state, request, result.status)) return false;
         const receipt = await store.save(state, revision);
+        harnessContinuation?.permissionChanged(receipt.state);
         loop?.observe(receipt.state);
         return true;
       }).catch(() => false);
+      if (saved && result.ownerReply) {
+        const final = await result.ownerReply;
+        if (final?.outcome === "accepted" && final.fromRun) return;
+        if (final && final.outcome !== "accepted" && final.totalParts > 0) return;
+      }
       const text = saved ? result.text : "I couldn’t save the approved action’s result. Check the source before trying again.";
       const response = await deliver(text, undefined, { chatId: request.chatId });
       if (response === "accepted") await onItsOwn(text);
@@ -557,6 +645,19 @@ ${link}`);
     const onProgress = names => { steps.push(...names); checkIns.onProgress(names); };
     const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
+    const originChat = Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined;
+    if (harnessContinuation && originChat) {
+      turn.harnessWaits = 0;
+      turn.harnessReply = Promise.withResolvers();
+      turn.harnessOrigin = Object.freeze({
+        chatId: originChat, sourceRow: rowid, privacyRevision: workerState.forgetSourceRevision,
+        signal: turn.controller.signal, reply: turn.harnessReply.promise,
+        changeWaiting: delta => {
+          turn.harnessWaits += delta;
+          if (delta > 0) turn.harnessUsed = true;
+        },
+      });
+    }
     ownerTurns.set(rowid, turn);
     turn.controller.signal.addEventListener("abort", () => turn.pendingSteering.clear(), { once: true });
     turn.controller.signal.addEventListener("abort", () => checkIns.close(), { once: true });
@@ -593,13 +694,15 @@ ${link}`);
       answer = await assistant.reply(proposedWorkerState, text, { onProgress,
         deliveredMessages: checkIns.delivered,
         onChecked: names => { turn.checkedSteps.push(...names); checkIns.onChecked(names); },
-        activeRequests: () => [...ownerTurns.values()].filter(other => other !== turn && !other.controller.signal.aborted)
+        activeRequests: () => [...ownerTurns.values()].filter(other => other !== turn && !other.controller.signal.aborted &&
+          sharesActiveTurn(other, originChat))
           .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
         react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
-        sourceRow: rowid, permissionChat: Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined,
+        sourceRow: rowid, permissionChat: originChat, harnessTurn: turn.harnessOrigin,
         readPermissionState: async () => (await store.load()).state,
         canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
+      turn.harnessAnswered = true;
       if (answer?.continuation) continuation = answer;
     } catch (error) {
       deadline.signal.throwIfAborted();
@@ -666,7 +769,7 @@ ${link}`);
     // Commit schedule edits and claim the text together before touching Messages.
     const rows = [rowid, ...absorbed.map(item => item.rowid)];
     let permissionDispatch;
-    let permissionChat;
+    let permissionChat = turn.harnessOrigin?.chatId;
     async function claim(version) {
       let state = proposedWorkerState;
       let expected = revision;
@@ -780,11 +883,11 @@ ${link}`);
     };
   }
 
-  async function steerArrival(turn, item) {
+  async function steerArrival(turn, item, stopHarness) {
     const { rowid, text } = item;
     const done = progressLine(turn.steps)?.slice(9, -1);
     const queued = turn.inbox.map(item => item.text);
-    const wants = judge ? await judge("midturn", [`The request being worked on:\n${turn.text}`,
+    const wants = stopHarness ? "stop" : judge ? await judge("midturn", [`The request being worked on:\n${turn.text}`,
       `What the assistant has done on it so far:\n${done ? `Checked ${done}.` : "Nothing yet."}`,
       ...(queued.length ? [`Texts he already sent during this work:\n${queued.join("\n")}`] : []),
       `The new text:\n${text}`].join("\n\n"), { background: turn.talk }) : null;
@@ -846,11 +949,14 @@ ${link}`);
       countGmail && gmailStatusRequest.test(trimmed) ||
       connectGmail && (gmailConnectRequest.test(trimmed) || gmailLinkRequest.test(trimmed)) ||
       !autonomy && (preferenceCommand.test(trimmed) || standingNoticeFeedback.test(trimmed) || preferenceStatus.test(trimmed));
-    const activeTurn = allowSteering && !exclusive ? running : undefined;
+    const heldTurn = !exclusive && stopRequest.test(trimmed) ? [...ownerTurns.values()].findLast(turn =>
+      turn.working && turn.harnessWaits > 0 && turn.harnessOrigin.chatId === origin.chatId) : undefined;
+    const activeTurn = heldTurn ?? (allowSteering && !exclusive && running &&
+      sharesActiveTurn(running, origin.chatId) ? running : undefined);
     let decision;
     if (activeTurn) {
       if (!activeTurn.controller.signal.aborted) activeTurn.pendingSteering.add(item);
-      decision = steerArrival(activeTurn, item).finally(() => activeTurn.pendingSteering.delete(item));
+      decision = steerArrival(activeTurn, item, activeTurn === heldTurn).finally(() => activeTurn.pendingSteering.delete(item));
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     const checkIns = startTurnCheckIns({ asked: text, write: approval || permission ? undefined : writeCheckIn,
@@ -881,19 +987,29 @@ ${link}`);
     // Reserve the fallback's position in arrival order while decisions may finish
     // in a different order. Classification and cancellation run outside this queue.
     const run = async () => {
+      let completion;
       try {
         const steered = await decision;
         if (steered && parallelRequests) await activeTurn.done.promise;
         if (!pendingOwnerRows.has(rowid)) return;
         if (steered && parallelRequests) notice();
         timing.started = performance.now();
-        return await receive(rowid, text, origin, timing, checkIns);
+        completion = await receive(rowid, text, origin, timing, checkIns);
+        return completion;
       } finally {
         checkIns.close();
         clearPresence(rowid);
         const ownTurn = ownerTurns.get(rowid);
         ownerTurns.delete(rowid);
         if (running === ownTurn) running = [...ownerTurns.values()].findLast(other => other.working);
+        if (ownTurn?.harnessReply) {
+          const receipt = completion?.result?.receipt;
+          const fromRun = ownTurn.harnessAnswered === true;
+          ownTurn.harnessReply.resolve(receipt ? { ...receipt, fromRun } : null);
+          if (fromRun && ownTurn.harnessUsed && receipt?.outcome !== "accepted" && receipt?.totalParts) {
+            log("The final code reply has an incomplete Messages receipt. Its operation receipts remain available; the reply will not be resent automatically.");
+          }
+        }
         ownTurn?.done.resolve();
     const finished = performance.now();
         if (finished - timing.admitted >= 2_000) {
@@ -1045,7 +1161,7 @@ ${link}`);
   }
 
   const worker = {
-    compactHistory, compactTranscript, shutdown,
+    compactHistory, compactTranscript, serializeOwnerState, shutdown,
     autonomyTick: () => !closing && loop ? track(loop.tick()) : null,
     baseline: rowid => closing ? Promise.reject(new Error("Messages worker admission is closed.")) : serial(async () => {
       const { state, revision } = await store.load();

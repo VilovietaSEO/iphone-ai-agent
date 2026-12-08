@@ -420,6 +420,12 @@ When each one is offered differs, so the last column says.
 | `report_nightly` | Finish the nightly consolidation. | In the nightly tidy-up only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 | `goal_progress` | Finish this step: continue when more remains, with an update for the owner when this step asks for one or the owner should hear something now; done with the text for the owner; or blocked with the one question only the owner can answer. | In background goals only, never in a conversation. Needs `EA_AUTONOMY=1`. |
 
+## Code and Mac desktop access
+
+When `EA_CODE_HARNESS` is enabled, the assistant can use `run_code` for Python, JavaScript, and TypeScript in a local sandbox. You can text a request in ordinary language, such as “Check which browsers are installed on this Mac”.
+
+The desktop helper checks the foreground Mac session and asks separately before controlling a window or taking a screenshot. Optional remote sandboxes run isolated work and have no access to the Mac desktop. Connected accounts keep their own permissions.
+
 ## Permission and what asks first
 
 The assistant reads freely. Anything that changes something outside its own notes, or reaches another person, waits until you have asked for it.
@@ -698,6 +704,22 @@ Remove the leading "# " to use one.
 | `EA_GITHUB_OWNER` | Publishing sites to GitHub and Vercel. This needs credentials on the Mac that install.sh does not set up; see docs/getting-started.md. | Empty |
 | `EA_VERCEL_SCOPE` | Publishing sites to GitHub and Vercel. This needs credentials on the Mac that install.sh does not set up; see docs/getting-started.md. | Empty |
 
+### Code harness settings
+
+| Setting | What it does | In the example file |
+| --- | --- | --- |
+| `EA_CODE_HARNESS` | 1 enables run_code for local sandboxed work and configured optional remote work. Desktop operations use separate owner approval. | `0` |
+| `EA_CODE_HELPER` | Absolute path to the built Mac desktop helper, if configured outside the standard setup. | Empty |
+| `EA_CODE_REPO` | Absolute path for the owner-selected Git repository used by relevant requests. | Empty |
+| `EA_CODE_REPO_ID` | Exact GitHub owner/repository name for GitHub actions on the selected repository. | Empty |
+| `EA_CODE_GH` | Absolute path to a signed-in GitHub CLI, if installed outside a standard location. | Empty |
+| `EA_LIFE_ROOT` | Absolute path for the private life workspace, which defaults to ~/life. | Empty |
+| `EA_CODE_PACKAGE_MANIFEST` | Absolute path to an owner-private manifest for the optional Thorbit packages. | Empty |
+| `EA_CODE_PYTHON` | Absolute path to the Python runtime selected for the optional Database v2 tools. | Empty |
+| `EA_E2B_TEMPLATE_ID` | Optional E2B sandbox. Use the exact approved isolated template. The host uses https://api.e2b.app. Remote sandboxes have no access to the Mac desktop. | Empty |
+| `EA_E2B_BUILD_ID` | The verified build ID for the approved E2B template. | Empty |
+| `E2B_API_KEY` | Load the E2B key on the host from your credential store. The key is never sent to guest code. | Empty |
+
 ## Where things are kept
 
 The assistant keeps its working files in one data folder on the Mac, `~/Library/Application Support/Executive Text Data` unless `EA_DATA_DIR` names another. Three things live elsewhere.
@@ -722,6 +744,7 @@ Each of these appears the first time the assistant needs it, so a new install ha
 | `servers.json` | The other MCP servers you had it connect, with the key you gave for each. |
 | `credentials.json` | The keys and passwords you had it save, in a file only your own account on the Mac can read. |
 | `skills/<skill-name>/SKILL.md` | A skill the assistant wrote and saved. |
+| `skills/.package-publication.sqlite3` | A local coordination file that keeps concurrent skill installs, saves, and removals in order. |
 | `skills-drafts/<skill-name>.md` | A skill it drafted in the background that is waiting for your answer. |
 | `goals/<goal-id>.md` | The work file of one background goal. |
 | `artifacts/<project-name>/` | The files of one artifact. |
