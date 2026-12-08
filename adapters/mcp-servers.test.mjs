@@ -217,3 +217,32 @@ test("a saved server whose key was removed is not started and the problem says w
   assert.equal(opened.length, 0);
   assert.match(servers.list()[0].problem, /GONE_KEY/);
 });
+
+test("saved connectors use the same validation as new connectors before opening either transport", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aa-servers-validate-"));
+  const file = join(dir, "servers.json");
+  const persisted = JSON.stringify({ version: 1, servers: [
+    { id: "badurl", name: "Bad URL", url: "invalid" },
+    { id: "plaintext", name: "Plain HTTP", url: "http://example.test/mcp" },
+    { id: "userinfo", name: "User info", url: "https://fixture@example.test/mcp" },
+    { id: "combined", name: "Combined", url: "https://example.test/mcp", command: process.execPath, args: [] },
+    { id: "wrongheader", name: "Wrong header", url: "https://example.test/mcp", header: { name: "Host", value: "fixture" } },
+    { id: "relative", name: "Relative", command: "./fixture", args: [] },
+    { id: "badenv", name: "Bad env", command: process.execPath, args: [], envCredentials: { API_KEY: "invalid alias" } },
+    { id: "valid", name: "Valid", url: "https://example.test/mcp", header: { name: "X-Api-Key", value: "fixture" } },
+  ] });
+  await writeFile(file, persisted);
+  const opened = [];
+  const servers = createServers({ dir, connect: async ({ url, header }) => {
+    opened.push({ url, header });
+    return { tools };
+  }, connectStdio: async () => assert.fail("invalid saved commands must not start") });
+  await servers.ready();
+  assert.deepEqual(opened, [{ url: "https://example.test/mcp", header: { name: "X-Api-Key", value: "fixture" } }]);
+  assert.deepEqual(servers.list().map(server => server.name), ["Valid"]);
+  assert.match((await servers.add({ name: "No plain HTTP", url: "http://example.test/mcp" })).error, /https/);
+  assert.match((await servers.add({ name: "No mixing", url: "https://example.test/mcp", command: process.execPath })).error, /not both/);
+  assert.match((await servers.add({ name: "No host header", url: "https://example.test/mcp", key: "fixture", keyHeader: "Host" })).error, /invalid/);
+  assert.equal(opened.length, 1);
+  assert.equal(await readFile(file, "utf8"), persisted, "validation does not rewrite the saved file at startup");
+});

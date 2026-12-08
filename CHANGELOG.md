@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-08
+
+### Added
+
+- View and change the standing approval limit in Messages. It defaults to ten, and lowering it keeps existing grants active.
+
+### Fixed
+
+- Apply the same checks to new and saved MCP connectors. Skip invalid saved settings on startup while continuing to load valid connectors.
+
 ## [0.29.0] - 2026-12-08
 
 ### Fixed

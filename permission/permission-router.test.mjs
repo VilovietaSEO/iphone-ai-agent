@@ -314,3 +314,69 @@ test("revoking a grant stops its claimed action before dispatch and preserves un
   assert.deepEqual(state.permissionRouting.grants, [other]);
   assert.equal(router.settle(state, dispatch, "blocked"), true);
 });
+
+test("the owner can change the default limit of ten in Messages without revoking existing grants", { timeout: 5000 }, async () => {
+  const f = fixture({
+    decision: async (kind, prompt) => {
+      if (kind !== "standing_permission_limit") return null;
+      const { ownerText, proposedLimit } = JSON.parse(prompt);
+      return ownerText === `Please set the standing approval limit to ${proposedLimit}.` ? "set_limit" : "clarify";
+    },
+    answer: async (messages, tools) => {
+      assert.ok(tools.some(tool => tool.function.name === "permission_set_limit"));
+      const text = messages.findLast(message => message.role === "user").content;
+      const limit = Number(/limit to (\d+)/.exec(text)[1]);
+      return { tool_calls: [{ id: "change-limit", type: "function",
+        function: { name: "permission_set_limit", arguments: JSON.stringify({ limit }) } }] };
+    },
+  });
+  await f.store.provision(5);
+  const { state, revision } = await f.store.load();
+  state.permissionRouting = {
+    requests: [],
+    grants: Array.from({ length: 9 }, (_, index) => ({
+      chatId: origin.chatId, scope: `existing-${index}`, expiresAt: Date.parse("2026-12-08T01:00:00Z"), remaining: 5,
+    })),
+  };
+  await f.store.save(state, revision);
+  const worker = f.launch();
+  await worker.arrive(6, "Permission status", origin);
+  assert.match(f.output.at(-1).text, /Standing approval limit: 10/);
+  await worker.arrive(7, "Test standing permissions", origin);
+  const firstCode = matchingCode.exec(f.output.at(-1).text)[1];
+  const done = f.waiter();
+  await worker.arrive(8, `Approve permission ${firstCode} for 24 hours`, origin);
+  assert.match((await done).text, /Permission check completed/);
+  assert.equal((await f.store.load()).state.permissionRouting.grants.length, 10);
+  await worker.arrive(9, "What if we moved the limit to 15?", origin);
+  assert.match(f.output.at(-1).text, /need a direct request/);
+  assert.equal((await f.store.load()).state.permissionRouting.standingGrantLimit, undefined);
+  await worker.arrive(10, "Please set the standing approval limit to 2.", origin);
+  assert.match(f.output.at(-1).text, /limit is now 2.*10 active/);
+  await worker.shutdown();
+
+  const restarted = f.launch();
+  await restarted.arrive(11, "Permission status", origin);
+  assert.match(f.output.at(-1).text, /Active grants in this chat: 10. Standing approval limit: 2/);
+  await restarted.arrive(12, "Test standing permissions", origin);
+  const renewalCode = matchingCode.exec(f.output.at(-1).text)[1];
+  const renewed = f.waiter();
+  await restarted.arrive(13, `Approve permission ${renewalCode} for 24 hours`, origin);
+  assert.match((await renewed).text, /Permission check completed/);
+  assert.equal((await f.store.load()).state.permissionRouting.grants.length, 10);
+  await restarted.shutdown();
+});
+
+test("the configured cap blocks only an additional standing grant and leaves the pending one-time action available", async () => {
+  const router = createPermissionRouter({ adapters: [localStandingPermissionCheck], now: () => 1000 });
+  const state = { permissionRouting: { standingGrantLimit: 1, requests: [], grants: [{
+    chatId: origin.chatId, scope: "other-operation", expiresAt: 10000, remaining: 5,
+  }] } };
+  const proposal = await router.prepare(localStandingPermissionCheck.name, {});
+  const { text } = router.route(state, proposal, origin.chatId, undefined, "ask");
+  const code = matchingCode.exec(text)[1];
+  assert.match(router.command(state, { action: "approve", code, standing: true }, origin.chatId).text, /limit of 1/);
+  assert.equal(state.permissionRouting.requests[0].status, "pending");
+  assert.ok(router.command(state, { action: "approve", code }, origin.chatId).dispatch);
+  assert.equal(state.permissionRouting.grants.length, 1);
+});

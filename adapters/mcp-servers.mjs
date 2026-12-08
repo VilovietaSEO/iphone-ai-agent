@@ -9,7 +9,7 @@ import { findProgram } from "./find-program.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
 import { quoteCommandLine } from "./quote-command-line.mjs";
 import { refuseServerCommand } from "./refuse-server-command.mjs";
-import { savedServerSchema } from "./saved-server-schema.mjs";
+import { mcpCommand, mcpCommandArgs, mcpEnvironment, mcpHeaderName, mcpServerId, mcpServerName, mcpServerUrl, savedServerSchema } from "./saved-server-schema.mjs";
 
 const newest = "2026-07-28";
 const handshake = handshakeVersion;
@@ -212,7 +212,11 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         if (file) try { stored = JSON.parse(await readFile(file, "utf8")); } catch { stored = null; }
         for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
           const checked = savedServerSchema.safeParse(server);
-          if (checked.success && !isSaved(checked.data.id)) saved.push(checked.data);
+          if (!checked.success) {
+            log("Skipped a saved MCP connector with invalid settings.");
+            continue;
+          }
+          if (!isSaved(checked.data.id) && !presets.some(preset => !preset.needsKey && preset.id === checked.data.id)) saved.push(checked.data);
         }
         settle();
         const [, keyless] = await Promise.all([
@@ -283,10 +287,12 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       await this.ready();
       if (url !== undefined && command !== undefined) return { error: "Give either an address or a command, not both." };
       if (url === undefined && command === undefined) return { error: "Give an address or a command." };
+      if (url !== undefined && (args !== undefined || envCredentials !== undefined)) return { error: "Arguments and environment credentials require a command connector." };
+      if (keyHeader !== undefined && typeof key !== "string") return { error: "A credential is required when choosing its header." };
       let address;
       if (command === undefined) {
         try { address = new URL(url); } catch { return { error: "That is not a web address." }; }
-        if (address.protocol !== "https:" || address.username || address.password) return { error: "The address must start with https:// and carry no sign-in details in it." };
+        if (!mcpServerUrl.safeParse(address.href).success) return { error: "The address must start with https:// and carry no sign-in details in it." };
       } else {
         if (key !== undefined || keyHeader !== undefined) return { error: "A command takes its keys through env, not key." };
         const refused = refuseServerCommand(command);
@@ -296,14 +302,17 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         if (unsaved) return { error: `No key is saved under ${unsaved}. See credential_list.` };
       }
       const id = plain(name).replaceAll("_", "").slice(0, 12);
-      if (!/^[a-z][a-z0-9]{1,11}$/.test(id)) return { error: "Give it a short name that starts with a letter." };
+      if (!mcpServerId.safeParse(id).success) return { error: "Give it a short name that starts with a letter." };
       if (isSaved(id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
       if (fixed.some(preset => preset.id === id)) return { error: "That name belongs to a server that is built in. Choose another name." };
       if (saved.length >= most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
       const base = { id, name: String(name).trim().slice(0, 60), addedAt: now(), ...(readOnly ? { readOnly: true } : {}) };
-      const server = command !== undefined
+      const proposedServer = command !== undefined
         ? { ...base, command, args: args ?? [], ...(Object.keys(envCredentials ?? {}).length ? { envCredentials } : {}) }
         : { ...base, url: address.href, ...(key ? { header: keyHeader ? { name: keyHeader.toLowerCase(), value: key } : { name: "authorization", value: `Bearer ${key}` } } : {}) };
+      const checked = savedServerSchema.safeParse(proposedServer);
+      if (!checked.success) return { error: "The connector settings are invalid for that connection type." };
+      const server = checked.data;
       let state;
       try { state = await open(server); } catch (error) { return { error: `It was not connected: ${reason(error)}` }; }
       if (!state.tools.length) {
@@ -340,6 +349,7 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       const header = { name: "authorization", value: `Bearer ${key}` };
       const tried = await Promise.all(waiting.map(async preset => {
         const server = { id: preset.id, name: preset.name, url: preset.url, addedAt: now(), header };
+        if (!savedServerSchema.safeParse(server).success) return { server, problem: "the connector settings are invalid." };
         try {
           const state = await open(server);
           if (preset.check) await state.link.call(preset.check, {}, 30_000);
@@ -404,13 +414,13 @@ export function withServers(mcp, servers) {
   });
 }
 
-const serverName = z.string().trim().min(2).max(60);
+const serverName = mcpServerName;
 const thorbitKey = /^[A-Za-z0-9_-]{43,128}$/;
 
 const stdioFields = {
-  command: z.string().trim().min(1).max(200).optional().describe("A program on this Mac that speaks MCP over standard input and output, such as npx or uvx or an absolute path. Give this instead of url, never both. Shells, env, sudo and osascript are refused."),
-  args: z.array(z.string().max(400)).max(40).optional().describe("The arguments to pass to the program, one string each."),
-  env: z.record(z.string().regex(credentialNamePattern), z.string().regex(credentialNamePattern)).optional()
+  command: mcpCommand.optional().describe("A program on this Mac that speaks MCP over standard input and output, such as npx or uvx or an absolute path. Give this instead of url, never both. Shells, env, sudo and osascript are refused."),
+  args: mcpCommandArgs.optional().describe("The arguments to pass to the program, one string each."),
+  env: mcpEnvironment.optional()
     .describe("Environment variables the program needs: each name maps to the name of a saved key, never the key itself. See credential_list."),
 };
 
@@ -418,10 +428,10 @@ export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO
   { name: "mcp_server_add", write: true, outward: true,
     schema: z.strictObject({
       name: serverName.describe("A short name for the server, such as notion. Its tools are listed under this name."),
-      url: z.string().trim().min(12).max(500).optional().describe("The server's MCP address, starting with https://. Give this or a command."),
+      url: mcpServerUrl.optional().describe("The server's MCP address, starting with https://. Give this or a command."),
       key: z.string().trim().min(1).max(4000).optional().describe("The API key or token Alex gave for this server. Leave it out when the server needs none."),
       credential: z.string().regex(credentialNamePattern).optional().describe("The name of a saved key to use as this server's key, in place of key. See credential_list."),
-      keyHeader: z.string().trim().regex(/^(?!mcp-|content-|accept$|host$)[A-Za-z][A-Za-z0-9-]{1,40}$/).optional()
+      keyHeader: mcpHeaderName.optional()
         .describe("The header the key goes in, when the server's instructions name one, such as x-api-key. Left out, the key is sent as a bearer token."),
       readOnly: z.boolean().optional().describe("True only when Alex says this server just looks things up. Many servers do not mark which of their tools are read-only, and an unmarked tool otherwise counts as one that changes something and waits for him to ask."),
       ...(stdio ? stdioFields : {}),
