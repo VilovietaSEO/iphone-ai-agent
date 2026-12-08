@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { canUseConsole } from "../imessage/desktop-session.mjs";
@@ -126,7 +125,7 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 
 export function createComputerUse({
   helperPath, helper = request => nativeHelper(helperPath, request), checkConsole = canUseConsole,
-  consoleOwner = async () => (await stat("/dev/console")).uid, effectiveUid = () => process.geteuid?.(),
+  effectiveUid = () => process.geteuid?.(),
   writeArtifact, now = Date.now,
 } = {}) {
   const handles = new Map();
@@ -139,8 +138,9 @@ export function createComputerUse({
   async function session(capability) {
     const uid = effectiveUid();
     try {
-      if (!Number.isSafeInteger(uid) || uid <= 0 || uid !== await consoleOwner() ||
-          !await checkConsole({ uid })) return failure("owner_console_unavailable");
+      if (!Number.isSafeInteger(uid) || uid <= 0 || !await checkConsole({ uid })) {
+        return failure("owner_console_unavailable");
+      }
       const status = await invoke({ operation: "status" });
       if (status.status !== "confirmed") return status;
       const current = sessionSchema.parse(status.value);

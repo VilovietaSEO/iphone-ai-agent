@@ -10,7 +10,7 @@ import {
   installationSkillSlots, parseSkillHeader, skillPackage, skillPackagePointer, skillPackageRevisions,
   withSkillPublicationGuard,
 } from "../skill-system/skills.mjs";
-import { actorSchema, backendSchema, languageSchema, operationNameSchema, runCodeSchema, sourceSchema } from "./run-contract.mjs";
+import { actorSchema, backendSchema, languageSchema, operationNameSchema, runCodeSchema, skillScriptName, sourceSchema } from "./run-contract.mjs";
 
 const exec = promisify(execFile);
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -509,11 +509,13 @@ export function createSkillInstaller({ root, authorize, verifyAuthorization, che
 
   async function resolveScript(request, context) {
     const language = languageSchema.parse(context?.language);
-    const code = runCodeSchema.parse({ code: request, language, backend: context?.backend }).code;
+    const parsed = runCodeSchema.parse({ code: request, language, backend: context?.backend }).code;
+    if (typeof parsed === "string") throw blocked();
+    const code = { ...parsed, script: skillScriptName(parsed.script) };
     const backend = backendSchema.parse(context?.backend);
     const identity = exactIdentity(context);
     const capabilities = [...new Set(capabilitiesSchema.parse(context?.scope ?? []))].sort();
-    if (typeof code === "string" || typeof checkSyntax !== "function" || scriptLanguage(code.script) !== language) throw blocked();
+    if (typeof checkSyntax !== "function" || scriptLanguage(code.script) !== language) throw blocked();
     const selected = await selectSkill(code.skill);
     const ownerRoot = await realpath(root);
     if (selected?.revision !== code.revision ||
@@ -539,7 +541,7 @@ export function createSkillInstaller({ root, authorize, verifyAuthorization, che
     const current = await selectSkill(code.skill);
     if (current?.revision !== code.revision || current.directory !== selected.directory ||
         revisionOf(await readPackage(current.directory)) !== code.revision) throw changed();
-    return { source, input: { args: code.args ?? [] }, capabilities,
+    return { source, input: { args: code.args ?? [] }, capabilities, skill: { entry: code.script, files },
       syntax: { backend: syntax.backend, ...(syntax.runId ? { runId: syntax.runId } : {}) } };
   }
 

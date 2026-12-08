@@ -243,10 +243,10 @@ export async function skillFolder(skill) {
 
 export const loadSkill = {
   name: "load_skill",
-  description: "Activate a skill from the available skill catalog by name. With no resource, returns its complete SKILL.md instructions. After activation, load only the supporting resources required for this task.",
+  description: "Activate a skill by name and read its complete SKILL.md. Open the references, templates, or examples needed for the task. Use run_code when the skill calls for running an installed script.",
   schema: z.strictObject({
     skill: z.string().regex(id).max(64),
-    resource: z.string().max(180).optional().describe("Relative path of a reference or example file named by the active skill: Markdown, HTML, or a code example. Omit it to activate."),
+    resource: z.string().max(180).optional().describe("Relative path of a text reference, template, or example in the active skill. Omit it to activate."),
     revision: z.string().regex(revisionPattern).optional().describe("For a packaged skill, use the revision received when you opened its instructions."),
     page: z.number().int().min(1).max(50).optional(),
   }),

@@ -22,7 +22,7 @@ export const actorSchema = z.discriminatedUnion("kind", [
 const skillScriptSchema = z.strictObject({
   skill: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u),
   revision: digestSchema,
-  script: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}(?:\.[a-zA-Z0-9]{1,8})?$/u),
+  script: z.string().regex(/^(?:scripts\/)?[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.(?:py|js|mjs|ts|mts)$/u),
   args: z.array(byteBound(1024)).max(16).optional(),
 });
 
@@ -31,6 +31,20 @@ export const runCodeSchema = z.strictObject({
   code: z.union([sourceSchema, skillScriptSchema]),
   backend: z.enum(["auto", "local", "remote"]).default("auto"),
 });
+
+export function skillScriptName(path) {
+  return path.replace(/^scripts\//u, "");
+}
+
+export function normalizeSkillScriptCode(code) {
+  if (typeof code !== "string" || !code.trimStart().startsWith("{")) return code;
+  try {
+    const request = skillScriptSchema.safeParse(JSON.parse(code));
+    return request.success ? request.data : code;
+  } catch {
+    return code;
+  }
+}
 
 export const sequenceSchema = z.number().int().min(1).max(maximumOperations);
 export const operationNameSchema = z.string().max(72).regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/u);

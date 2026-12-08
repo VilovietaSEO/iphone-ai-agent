@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-08
+
+### Fixed
+
+- Run installed skill scripts in the local sandbox without an E2B account. The script can import sibling modules and read bundled templates and assets from the approved revision.
+- Recognize the active Mac desktop correctly after switching users. Desktop operations still require an unlocked session and the relevant approvals.
+- Tell the assistant how to use supporting skill files and verify saved deliverables.
+
+### Added
+
+- Let owners with a configured E2B sandbox choose it as their preferred backend.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added

@@ -24,8 +24,7 @@ function fixture() {
   const artifacts = [];
   const desktop = createComputerUse({
     effectiveUid: () => 501,
-    consoleOwner: async () => state.owner,
-    checkConsole: async () => !state.locked,
+    checkConsole: async ({ uid }) => uid === state.owner && !state.locked,
     now: () => state.now,
     helper: async request => {
       requests.push(request);
