@@ -272,11 +272,15 @@ export function createComputerUse({
             request.control = observed?.controls.find(item => digest(JSON.stringify(item)) === binding.controlDigest);
             if (!request.control) return failure("stale_target");
           }
+          // Durable receipts canonicalize object key order. Parse the exact actor and
+          // target back into the same schema order used for the live observation.
+          const approvedActor = actorSchema.safeParse(context.binding?.actor);
+          const approvedTarget = targetSchema.optional().safeParse(context.binding?.target);
           if (!consent.has(context.approval) || context.binding?.epoch !== current.epoch ||
-              JSON.stringify(context.binding.actor) !== id.owner || context.binding.runId !== id.runId ||
+              !approvedActor.success || JSON.stringify(approvedActor.data) !== id.owner || context.binding.runId !== id.runId ||
               context.binding.argumentsDigest !== binding.argumentsDigest ||
               context.binding.app !== args.app ||
-              JSON.stringify(context.binding.target) !== JSON.stringify(binding.target) ||
+              !approvedTarget.success || JSON.stringify(approvedTarget.data) !== JSON.stringify(binding.target) ||
               context.binding.controlDigest !== binding.controlDigest ||
               context.binding.pixelDigest !== binding.pixelDigest) {
             return failure("desktop_approval_or_target_stale");

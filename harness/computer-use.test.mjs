@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { createHarnessBroker } from "./broker.mjs";
 import { createComputerUse } from "./computer-use.mjs";
+import { createHarnessRunStore } from "./run-store.mjs";
 
 const safari = "com.apple.Safari";
 const opera = "com.operasoftware.Opera";
@@ -96,6 +101,30 @@ test("resource descriptors use exact native browser aliases, local routing and s
   assert.ok(result.apps.every(app => !("identity" in app) && !("process" in app)));
   await assert.rejects(app.approved("open", { app: "Opera" }), /app_not_installed/);
   assert.equal(app.requests.some(request => request.operation === "open"), false);
+});
+
+test("approved desktop discovery and window observation survive durable receipt serialization", async t => {
+  const app = fixture();
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "iphone-agent-desktop-receipt-"));
+  const store = createHarnessRunStore({ dataDir: directory });
+  t.after(async () => {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const broker = createHarnessBroker({ store, operations: app.desktop.operations,
+    authorize: () => "owner-approved", verifyAuthorization: () => true });
+  const actors = [{ kind: "messages", chatId: 21 }, { kind: "operator", id: "desktop-fixture" }];
+  for (const actor of actors) {
+    const { runId } = store.createRun({ actor, request: { language: "javascript", code: "fixture" }, backend: "local" });
+    const { onOperation } = broker.forRun({ actor, runId, backend: "local", session: "desktop-fixture" });
+    const discovered = await onOperation({ kind: "operation", sequence: 1, name: "computer.windows", args: { app: safari } });
+    assert.equal(discovered.ok, true, discovered.error);
+    const [{ window }] = discovered.value.windows;
+    const observed = await onOperation({ kind: "operation", sequence: 2, name: "computer.observe", args: { window } });
+    assert.equal(observed.ok, true, observed.error);
+    assert.deepEqual(observed.value.controls, [control]);
+    assert.equal(store.readAudit({ runId, actor }).at(-1).outcome, "confirmed");
+  }
 });
 
 test("remote runs, mismatched console UIDs and locked owner sessions fail before native work", async () => {
