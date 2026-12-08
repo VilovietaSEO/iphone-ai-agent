@@ -128,6 +128,6 @@ test("a key cut by the end of the error output is still hidden", async () => {
 test("a saved key shorter than four characters is refused for a command server with a plain error", async () => {
   const credentials = { has: () => true, value: () => "abc" };
   const servers = createServers({ credentials, connectStdio: async () => { throw new Error("must not start"); }, findExecutable: async () => true });
-  const result = await servers.add({ name: "notes", command: "fake-server", envCredentials: { API_KEY: "short" } });
+  const result = await servers.add({ name: "notes", command: "fake-server", envCredentials: { API_KEY: "SHORT" } });
   assert.match(result.error, /shorter than 4 characters/);
 });
