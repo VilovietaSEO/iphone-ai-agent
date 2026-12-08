@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-08
+
 ### Added
 
 - Save a credential from a verified direct iMessage before it reaches the model or assistant history. Get a masked receipt after the local save is verified.
