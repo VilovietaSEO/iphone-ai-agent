@@ -208,7 +208,7 @@ export function createWorkspaceOperations({ lifeRoot, skillStagingRoot, database
     if (!root) throw blocked();
     return locate(root, path, options);
   };
-  const file = { workspace: label, path: pathSchema };
+  const file = { workspace: z.enum([...roots.keys()]), path: pathSchema };
   const operations = [
     {
       name: "files.read_text", description: "Read one small text file in the selected local workspace.",

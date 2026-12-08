@@ -971,7 +971,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         description: [
           "Run Python, JavaScript or TypeScript in an isolated workspace. Desktop work uses local typed operations on the owner's Mac.",
           "Use backend auto or local unless the task needs isolated remote work. Remote has no desktop, private workspace, or accounts.",
-          "JavaScript and TypeScript: await callTool(name, args). Python: callTool(name, args). discoverTools() returns this run's typed schemas.",
+          "JavaScript and TypeScript: await callTool(name, args). Python: callTool(name, args). Use discoverTools() for the exact schemas, including nested arguments. invalid_arguments means fix the argument shape before retrying.",
           "End every program with finish, including a single calculation. Use finish({summary: String(total)}) in JavaScript or TypeScript and finish({'summary': str(total)}) in Python. Include artifact references from this run when needed.",
           "Console output and intermediate values stay in the guest. Report execution as completed only when the run has a confirmed result. If execution stays blocked after a safe recovery attempt, say what prevented it.",
           "For an installed script pass {skill, revision, script, args} as code. Use the revision from load_skill. The host asks for exact approvals where needed.",

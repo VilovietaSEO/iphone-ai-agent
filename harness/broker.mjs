@@ -24,6 +24,16 @@ function typedReason(value) {
   return typeof value === "string" && /^[a-z][a-z0-9_]{1,79}$/u.test(value) ? ` (${value})` : "";
 }
 
+function operationSignature({ name, inputSchema }) {
+  const required = new Set(inputSchema.required ?? []);
+  const fields = Object.entries(inputSchema.properties ?? {}).map(([key, schema]) => {
+    const type = schema.enum ? schema.enum.map(value => JSON.stringify(value)).join("|")
+      : Object.hasOwn(schema, "const") ? JSON.stringify(schema.const) : schema.type ?? "schema";
+    return `${key}${required.has(key) ? "" : "?"}: ${type}`;
+  });
+  return `${name}({${fields.join(", ")}})`;
+}
+
 function successFrame(sequence, value) {
   return operationResultSchema.safeParse({ kind: "result", sequence, ok: true, value });
 }
@@ -121,7 +131,7 @@ export function createHarnessBroker({ store, operations = [], authorize, verifyA
         if (args?.success) freezeJson(args.data);
         let blocked = signal?.aborted || !args?.success;
         let binding = null;
-        let reason = "";
+        let reason = operation && !args?.success && !signal?.aborted ? " (invalid_arguments)" : "";
         const prior = store.readOperation({ runId, actor: owner, sequence });
         if (!prior && !blocked) {
           try {
@@ -211,5 +221,8 @@ export function createHarnessBroker({ store, operations = [], authorize, verifyA
     return { tools, onOperation };
   }
 
-  return { forRun };
+  return {
+    forRun,
+    describe: include => [...registry.values()].filter(({ name }) => include(name)).map(operationSignature),
+  };
 }

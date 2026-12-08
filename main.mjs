@@ -715,9 +715,10 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
   return {
     continuation, context, run,
     describe(scopes) {
-      const names = operations.filter(operation => permitted(operation.name, scopes, "local") ||
-        remoteReady && permitted(operation.name, scopes, "remote")).map(operation => operation.name);
-      return (names.length ? "Capabilities that may be offered for this request: " + names.join(", ") + "." : "")
+      const signatures = broker.describe(name => permitted(name, scopes, "local") ||
+        remoteReady && permitted(name, scopes, "remote"));
+      return (signatures.length ? "Available operation signatures (pass only the listed keys, ? means optional): " +
+        signatures.join("; ") + "." : "")
         + (scopes.includes("computer") ? " To select known Mac bundles, use com.apple.MobileSMS for Messages or the Safari, Chrome, Opera and Opera GX aliases after checking current availability." : "")
         + (scopes.includes("git") ? config.checkout ? " Owner-selected checkout: " + config.repository + "." : " No owner-selected Git checkout is configured." : "");
     },

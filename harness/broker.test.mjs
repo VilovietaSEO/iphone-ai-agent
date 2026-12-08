@@ -41,8 +41,11 @@ test("strict broker denies undisclosed operations and malformed inputs with audi
   assert.throws(() => broker.forRun({ runId: f.runId, actor, backend: "remote" }));
   const host = broker.forRun({ runId: f.runId, actor, backend: "local" });
   assert.deepEqual(host.tools.map(tool => tool.name), ["fixture.read"]);
+  assert.deepEqual(broker.describe(name => name === "fixture.read"), ["fixture.read({id: number})"]);
   assert.equal((await host.onOperation(frame(1, "shell.run", { arbitrary: "fixture" }))).ok, false);
-  assert.equal((await host.onOperation(frame(2, "fixture.read", { id: 1, extra: 2 }))).ok, false);
+  const malformed = await host.onOperation(frame(2, "fixture.read", { id: 1, extra: 2 }));
+  assert.equal(malformed.ok, false);
+  assert.match(malformed.error, /\(invalid_arguments\)$/u);
   assert.equal((await host.onOperation(frame(3, "fixture.read", { id: 1 }))).value, 1);
   assert.equal(dispatched, 1);
   assert.deepEqual(f.events(), [

@@ -246,9 +246,11 @@ test("a selected local artifact stays out of Messages context unless its exact t
     finish({summary: "Saved the selected text.", artifacts: [artifact]});`;
   let outcome;
   const home = await setup(t, async (messages, offered) => {
-    if (!offered.some(tool => tool.function.name === "run_code")) {
+    const runTool = offered.find(tool => tool.function.name === "run_code");
+    if (!runTool) {
       return toolCall("search_tools", { query: "read the local artifact" });
     }
+    assert.match(runTool.function.description, /artifact\.save_text\(\{text: string\}\)/);
     outcome = lastTool(messages);
     if (!outcome || outcome.nowOffered) return toolCall("run_code", { language: "javascript", code });
     assert.ok(!JSON.stringify(messages).includes(text));
