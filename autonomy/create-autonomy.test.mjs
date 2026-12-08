@@ -2170,7 +2170,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "goal_intake", "permission_revocation", "goal_activation", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "goal_intake", "standing_permission_limit", "permission_revocation", "goal_activation", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {

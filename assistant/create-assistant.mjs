@@ -8,6 +8,7 @@ import { createUnifiedRecallTool } from "./create-unified-recall-tool.mjs";
 import { createMeetingMemoryTools } from "./create-meeting-memory-tools.mjs";
 import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "../permission/create-go-ahead.mjs";
 import { ownerApprovalMode } from "../permission/owner-approval.mjs";
+import { standingGrantLimitSchema } from "../permission/permission-router.mjs";
 import { actionTools } from "./build-action-tools.mjs";
 import { during, periodRange, periods } from "../ledger/create-ledger.mjs";
 import { calendarRows, decodeCalendarRead } from "../autonomy/on-time.mjs";
@@ -483,8 +484,13 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     if (!runRequest && hooks?.permissionChat && hooks.readPermissionState && permissionRouter) {
       tools.set("permission_list", {
         name: "permission_list", schema: z.strictObject({}), readOnly: true,
-        description: "List this direct chat's actual pre-approved standing permissions, remaining uses, expiry, and actions that support pre-approval. Use for ordinary questions about what is or can be pre-approved. For newly requested permissions, explain owner confirmation is required.",
+        description: "List this direct chat's actual pre-approved standing permissions, remaining uses, expiry, the standing approval limit, and actions that support pre-approval. Use for ordinary questions about what is or can be pre-approved. For newly requested permissions, explain owner confirmation is required.",
         run: async () => permissionRouter.inventory(await hooks.readPermissionState(), hooks.permissionChat),
+      });
+      tools.set("permission_set_limit", {
+        name: "permission_set_limit",
+        schema: z.strictObject({ limit: standingGrantLimitSchema.describe("Maximum active standing approvals the owner explicitly requested") }),
+        description: "Set the standing approval limit when the owner explicitly asks to change it in this direct chat. Use permission_list for questions about the current limit. This setting never grants or revokes permission by itself.",
       });
       tools.set("permission_revoke", {
         name: "permission_revoke",
@@ -1201,6 +1207,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             continue;
           }
           const parsed = tool.schema ? tool.schema.parse(args) : args;
+          if (name === "permission_set_limit") {
+            const verdict = await judge?.("standing_permission_limit", JSON.stringify({ ownerText: said(), proposedLimit: parsed.limit }), { signal });
+            signal.throwIfAborted();
+            if (verdict === "set_limit") return { standingGrantLimitChange: parsed };
+            return "I need a direct request with the number you want before I change the standing approval limit.";
+          }
           if (name === "permission_revoke") {
             const inventory = await permissionRouter.inventory(await hooks.readPermissionState(), hooks.permissionChat);
             const grant = inventory.active.find(item => item.id === parsed.id);

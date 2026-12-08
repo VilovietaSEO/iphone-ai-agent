@@ -11,6 +11,8 @@ const statuses = ["pending", "claimed", "confirmed", "declined", "blocked", "unk
 const boundPayload = z.string().min(2).max(1200);
 const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 const digest = value => createHash("sha256").update(value).digest("hex");
+export const defaultStandingGrantLimit = 10;
+export const standingGrantLimitSchema = z.int().nonnegative();
 const grantScope = z.string().min(1).max(120);
 const grantLabel = z.string().min(1).max(360);
 const grantId = z.string().regex(/^[0-9a-f]{16}$/);
@@ -26,10 +28,11 @@ const requestSchema = z.strictObject({
 export const permissionRoutingSchema = z.strictObject({
   revision: z.int().nonnegative().optional(),
   requests: z.array(requestSchema).max(8),
+  standingGrantLimit: standingGrantLimitSchema.optional(),
   grants: z.array(z.strictObject({
     chatId: chat, scope: grantScope, expiresAt: time, remaining: z.int().min(1).max(5),
     id: grantId.optional(), label: grantLabel.optional(),
-  })).max(4),
+  })),
 });
 
 export const localPermissionCheck = {
@@ -154,9 +157,19 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         active: active.map(item => grantView(item, recovered.map(labels => labels.get(item.scope)).find(Boolean))),
         canBePreapproved: capabilities,
         requiresOwnerApproval: true,
+        standingGrantLimit: state.permissionRouting?.standingGrantLimit ?? defaultStandingGrantLimit,
         maxHours: 24,
         maxFutureUses: 5,
       };
+    },
+    setStandingGrantLimit(state, chatId, limit) {
+      if (!chat.safeParse(chatId).success) return "Use your direct iMessage chat to manage permissions.";
+      if (!standingGrantLimitSchema.safeParse(limit).success) return "Use a whole number of zero or more for the standing approval limit.";
+      const routing = records(state, now());
+      routing.standingGrantLimit = limit;
+      const active = routing.grants.length;
+      return `The standing approval limit is now ${limit}. ${active} active standing approvals remain.` +
+        (active > limit ? " Existing approvals stay active. You can add new ones once there is room." : "");
     },
     revokeGrant,
     revokeStanding(state) {
@@ -246,7 +259,7 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
             const grant = grantView(item);
             return `${grant.permission} · ${grant.remainingUses} uses left · expires ${grant.expiresAt} · ID ${grant.id}`;
           }),
-          `Active grants in this chat: ${liveGrants(state, chatId).length}.`].join("\n") };
+          `Active grants in this chat: ${liveGrants(state, chatId).length}. Standing approval limit: ${routing.standingGrantLimit ?? defaultStandingGrantLimit}.`].join("\n") };
       }
       const request = own.find(item => item.code === command.code);
       const adapter = request && getAdapter(request.adapter);
@@ -274,7 +287,10 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         const scope = scopeFor(adapter, payload, request.binding);
         if (!scope) return { text: "This action supports one-time approval. Reply with the one-time approval to run it." };
         const grants = routing.grants.filter(item => item.chatId !== chatId || item.scope !== scope);
-        if (grants.length >= 4) return { text: "The standing permission list is full. A one-time approval is still available." };
+        const limit = routing.standingGrantLimit ?? defaultStandingGrantLimit;
+        if (grants.length === routing.grants.length && grants.length >= limit) {
+          return { text: `The standing permission list has reached its limit of ${limit}. A one-time approval is still available.` };
+        }
         routing.grants = [...grants, {
           chatId, scope, expiresAt: at + day, remaining: 5,
           id: digest(request.code).slice(0, 16), label: request.grantLabel,

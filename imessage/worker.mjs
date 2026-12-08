@@ -786,6 +786,10 @@ ${link}`);
           Object.assign(pair, historyPair(receivedAt, pair.user, pending));
         }
       }
+      if (answer?.standingGrantLimitChange && permissionRouter) {
+        permissionChat = origin.chatId;
+        answer = permissionRouter.setStandingGrantLimit(state, origin.chatId, answer.standingGrantLimitChange.limit);
+      }
       if (answer?.permissionRevocation && permissionRouter) {
         const { id, label } = answer.permissionRevocation;
         permissionChat = origin.chatId;

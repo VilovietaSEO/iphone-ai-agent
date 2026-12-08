@@ -1,9 +1,26 @@
 import { z } from "zod";
+import { credentialNamePattern } from "./credentials.mjs";
+import { refuseServerCommand } from "./refuse-server-command.mjs";
 
-const shared = { id: z.string().min(1), name: z.string().min(1), addedAt: z.number().optional(), readOnly: z.boolean().optional() };
+export const mcpServerId = z.string().regex(/^[a-z][a-z0-9]{1,11}$/);
+export const mcpServerName = z.string().trim().min(2).max(60);
+export const mcpServerUrl = z.string().trim().min(12).max(500).url().refine(value => {
+  try {
+    const address = new URL(value);
+    return address.protocol === "https:" && !address.username && !address.password;
+  } catch { return false; }
+});
+export const mcpHeaderName = z.string().trim().regex(/^(?!mcp-|content-|accept$|host$)[A-Za-z][A-Za-z0-9-]{1,40}$/i);
+export const mcpCommand = z.string().trim().min(1).max(200).refine(command => !refuseServerCommand(command));
+export const mcpCommandArgs = z.array(z.string().max(400)).max(40);
+export const mcpEnvironment = z.record(z.string().regex(credentialNamePattern), z.string().regex(credentialNamePattern));
 
-const remoteServer = z.object({ ...shared, url: z.string(), header: z.object({ name: z.string(), value: z.string() }).optional() });
+const shared = { id: z.union([mcpServerId, z.literal("thorbitreviews")]), name: mcpServerName, addedAt: z.number().optional(), readOnly: z.boolean().optional() };
+const remote = z.strictObject({
+  ...shared,
+  url: mcpServerUrl,
+  header: z.strictObject({ name: mcpHeaderName, value: z.string().trim().min(1).max(4007).regex(/^[^\r\n\0]+$/) }).optional(),
+});
+const stdio = z.strictObject({ ...shared, command: mcpCommand, args: mcpCommandArgs, envCredentials: mcpEnvironment.optional() });
 
-const commandServer = z.object({ ...shared, command: z.string().min(1), args: z.array(z.string()), envCredentials: z.record(z.string(), z.string()).optional() });
-
-export const savedServerSchema = z.union([remoteServer, commandServer]);
+export const savedServerSchema = z.union([remote, stdio]);
