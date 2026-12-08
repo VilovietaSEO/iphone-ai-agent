@@ -360,6 +360,7 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
   let worker;
   let life;
   const remoteReady = Boolean(config.remote?.apiKey && config.remote.templateId && config.remote.buildId);
+  const scriptSetupBlocker = "Running an installed skill script requires E2B for isolated syntax validation. E2B is not configured on this Mac. You can still read the skill and its references or run standalone local code.";
   const approvedInstaller = options => ({
     root: skillRoot, ...options,
     authorize: (binding, context) => context.match(binding) ? boundWrites(context) : false,
@@ -637,7 +638,7 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
       }
       if (selected === "remote" && !remoteReady) return { error: "Remote execution needs the configured E2B key, template and build. Local runs are available." };
       const script = typeof request.code === "string" ? null : request.code;
-      if (script && !remoteReady) return { error: "This installed script requires a configured isolated E2B syntax check before it runs." };
+      if (script && !remoteReady) return { error: scriptSetupBlocker };
       const loaded = script && await readPinnedScript(script);
       const source = loaded?.source ?? request.code;
       owner = { kind: "messages", chatId: hooks.permissionChat };
@@ -719,6 +720,8 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
         remoteReady && permitted(name, scopes, "remote"));
       return (signatures.length ? "Available operation signatures (pass only the listed keys, ? means optional): " +
         signatures.join("; ") + "." : "")
+        + (!remoteReady && (scopes.includes("code") || scopes.includes("skills")) ? " " + scriptSetupBlocker +
+          " For a request to run an installed script, tell the owner about this blocker and do not run that script as inline code." : "")
         + (scopes.includes("computer") ? " To select known Mac bundles, use com.apple.MobileSMS for Messages or the Safari, Chrome, Opera and Opera GX aliases after checking current availability." : "")
         + (scopes.includes("git") ? config.checkout ? " Owner-selected checkout: " + config.repository + "." : " No owner-selected Git checkout is configured." : "");
     },

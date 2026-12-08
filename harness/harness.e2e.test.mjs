@@ -382,6 +382,26 @@ for (const [label, request, error] of [
   });
 }
 
+test("Messages exposes the precise installed-script setup blocker before attempting execution", { timeout }, async t => {
+  const attempted = [];
+  const setupNeeded = /requires E2B for isolated syntax validation.*E2B is not configured on this Mac/u;
+  const home = await setup(t, async (messages, offered) => {
+    const outcome = lastTool(messages);
+    if (outcome) return { content: outcome.error };
+    const tool = offered.find(item => item.function.name === "run_code");
+    assert.match(tool?.function.description, setupNeeded);
+    return toolCall("run_code", { language: "javascript", code: {
+      skill: "fixture", revision: "a".repeat(64), script: "demo.js",
+    } });
+  }, {
+    local: { run() { attempted.push("local"); } },
+    remoteFactory() { attempted.push("remote"); },
+  });
+  await home.receive("Run the installed fixture skill script.");
+  assert.match(home.sent.at(-1).text, setupNeeded);
+  assert.deepEqual(attempted, []);
+});
+
 for (const [title, pastDeadline] of [
   ["a held Life write confirms only after a matching owner change", false],
   ["a held Life write reports pending and leaves another chat responsive", true],
