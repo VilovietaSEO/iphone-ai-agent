@@ -118,6 +118,29 @@ function request(overrides = {}) {
   };
 }
 
+test("an optional remote skill transfers the exact package only after one bundle approval", async () => {
+  const template = Buffer.from("fixture template");
+  const source = "print('fixture')";
+  const options = request({ language: "python", source, input: { args: [] }, tools: [],
+    skill: { entry: "check.py", files: new Map([
+      ["scripts/check.py", Buffer.from(source)], ["templates/card.txt", template],
+    ]) } });
+  const denied = fixture({ policy: permit => permit.kind !== "remote.upload" });
+  await assert.rejects(denied.runtime.run(options), { code: "remote_not_approved" });
+  assert.ok(!denied.trace.some(([event]) => event === "write"));
+  const { runtime, trace } = fixture({ script: async stream => {
+    await stream.onStdout(frame(result({ summary: "fixture" })));
+    return { exitCode: 0 };
+  } });
+  assert.deepEqual(await runtime.run(options), { summary: "fixture" });
+  const uploads = trace.filter(([event, permit]) => event === "approve" && permit.kind === "remote.upload");
+  assert.equal(uploads.length, 1);
+  assert.match(uploads[0][1].digest, /^[a-f0-9]{64}$/u);
+  const write = trace.find(([event, path]) => event === "write" && path.endsWith("/templates/card.txt"));
+  assert.deepEqual(Buffer.from(write[2]), template);
+  assert.ok(trace.indexOf(uploads[0]) < trace.indexOf(write));
+});
+
 test("createRemoteRuntime approves the exact E2B target, files and every reply, and tears down", async () => {
   const { runtime, trace, inbound } = fixture();
   const calls = [];

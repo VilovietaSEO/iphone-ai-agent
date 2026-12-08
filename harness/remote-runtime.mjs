@@ -213,7 +213,7 @@ export function createRemoteRuntime({
   timeoutMs = 120_000, sessionTimeoutMs = 2_100_000, requestTimeoutMs = 15_000,
 } = {}) {
   return {
-    async run({ runId, language, source, signal, onOperation, tools = [], input = null }) {
+    async run({ runId, language, source, signal, onOperation, tools = [], input = null, skill }) {
       if (typeof apiKey !== "string" || !apiKey.trim() || !remoteTemplateId.test(templateId ?? "") ||
           !providerUuid.test(buildId ?? "") || typeof fetchProvider !== "function" ||
           typeof authorize !== "function" || typeof scrub !== "function") {
@@ -227,7 +227,7 @@ export function createRemoteRuntime({
       const runIdentity = runIdSchema.parse(runId);
       runCodeSchema.parse({ language, code: source, backend: "remote" });
       const allowed = tools.filter(tool => !isDesktop(tool.name));
-      const staged = guestProgram({ language, source, tools: allowed, input });
+      const staged = guestProgram({ language, source, tools: allowed, input, skill });
       const runAbort = new AbortController();
       const sessionTimer = setTimeout(() => runAbort.abort(wasStopped()), sessionTimeoutMs);
       let computeTimer;
@@ -264,13 +264,13 @@ export function createRemoteRuntime({
         }
       }
 
-      async function requireApproval(kind, location, data) {
+      async function requireApproval(kind, location, data, size = data === undefined ? 0 : Buffer.byteLength(data)) {
         currentSignal.throwIfAborted();
         const approval = await interruptible(authorize({
           kind,
           runId: runIdentity,
           destination: destination(location),
-          ...(data === undefined ? {} : { digest: digest(data), bytes: Buffer.byteLength(data) }),
+          ...(data === undefined ? {} : { digest: digest(data), bytes: size }),
         }, { signal: currentSignal }), currentSignal);
         currentSignal.throwIfAborted();
         if (approval !== true) throw blocked();
@@ -280,7 +280,17 @@ export function createRemoteRuntime({
         currentSignal.throwIfAborted();
         // Check decoded values as well as the exact bytes being staged.
         assertSafe(JSON.parse(staged.files["guest-input.json"]));
-        for (const bytes of Object.values(staged.files)) assertSafe(bytes);
+        for (const [file, bytes] of Object.entries(staged.files)) {
+          assertSafe(file);
+          const text = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : bytes;
+          assertSafe(text);
+          if (/\.py$/u.test(file)) {
+            assertSafe(decodeSourceEscapes(text, "python"));
+            assertSafe(decodeSourceEscapes(text, "python", 256));
+          } else if (/\.[cm]?[jt]s$/u.test(file)) {
+            assertSafe(decodeSourceEscapes(text, "javascript"));
+          }
+        }
         assertSafe(decodeSourceEscapes(source, language));
         if (language === "python" && /\\[4-7][0-7]{2}/u.test(source)) {
           // Python bytes literals retain the low eight bits of wide octal escapes.
@@ -323,11 +333,33 @@ export function createRemoteRuntime({
         const made = await interruptible(sandbox.files.makeDir(workingDirectory, filesystemRequest), currentSignal);
         if (made !== true) throw failure("remote_workspace", "The disposable remote workspace could not be created.");
 
-        for (const [file, bytes] of Object.entries(staged.files)) {
-          const path = `${workingDirectory}/${file}`;
-          await requireApproval("remote.upload", { sandboxId, path }, bytes);
-          await interruptible(sandbox.files.write(path, bytes, filesystemRequest), currentSignal);
+        const entries = Object.entries(staged.files);
+        const directories = new Set([workingDirectory]);
+        if (skill) {
+          const manifest = entries.map(([name, bytes]) => [name, Buffer.byteLength(bytes), digest(bytes)]);
+          const size = manifest.reduce((total, [, bytes]) => total + bytes, 0);
+          await requireApproval("remote.upload", { sandboxId, path: workingDirectory }, JSON.stringify(manifest), size);
         }
+        async function createDirectory(path) {
+          if (directories.has(path)) return;
+          const created = await interruptible(sandbox.files.makeDir(path, filesystemRequest), currentSignal);
+          if (created !== true) throw failure("remote_workspace", "The disposable remote workspace could not be created.");
+          directories.add(path);
+        }
+        for (const [file, bytes] of entries) {
+          const path = `${workingDirectory}/${file}`;
+          if (!skill) await requireApproval("remote.upload", { sandboxId, path }, bytes);
+          const parts = file.split("/").slice(0, -1);
+          let parent = workingDirectory;
+          for (const part of parts) {
+            parent += "/" + part;
+            await createDirectory(parent);
+          }
+          await interruptible(sandbox.files.write(path, Buffer.isBuffer(bytes) ? Uint8Array.from(bytes).buffer : bytes,
+            filesystemRequest), currentSignal);
+        }
+        const scratch = skill ? `${workingDirectory}/output` : workingDirectory;
+        await createDirectory(scratch);
 
         const commandReady = Promise.withResolvers();
         let replyBytes = 0;
@@ -367,8 +399,10 @@ export function createRemoteRuntime({
           },
         });
         startCompute();
-        const command = await interruptible(sandbox.commands.run(interpreter[language].join(" "), {
-          cwd: workingDirectory,
+        const commandLine = [...interpreter[language].slice(0, -1),
+          skill ? `${workingDirectory}/${staged.entry}` : staged.entry];
+        const command = await interruptible(sandbox.commands.run(commandLine.join(" "), {
+          cwd: scratch,
           shell: ["/bin/sh", "-c"],
           user: "user",
           stdin: true,

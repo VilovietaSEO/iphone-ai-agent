@@ -239,7 +239,7 @@ When each one is offered differs, so the last column says.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `load_skill` | Activate a skill from the available skill catalog by name. | Always, in a conversation and in every kind of background work. |
+| `load_skill` | Activate a skill by name and read its complete SKILL.md. | Always, in a conversation and in every kind of background work. |
 | `skills_list` | List every skill you have and what each one is for. | In a conversation only, never in background work. |
 | `skill_save` | Save a skill of your own: a written way of doing one kind of work that you will follow whenever that work comes up again. | In a conversation only, never in background work. |
 | `skill_remove` | Remove a skill you saved yourself. | In a conversation only, never in background work. |
@@ -709,6 +709,7 @@ Remove the leading "# " to use one.
 | Setting | What it does | In the example file |
 | --- | --- | --- |
 | `EA_CODE_HARNESS` | 1 enables run_code for local sandboxed work and configured optional remote work. Desktop operations use separate owner approval. | `0` |
+| `EA_CODE_BACKEND` | 1 enables run_code for local sandboxed work and configured optional remote work. Desktop operations use separate owner approval. Preferred sandbox for automatic requests when the remote provider is configured. | `local` |
 | `EA_CODE_HELPER` | Absolute path to the built Mac desktop helper, if configured outside the standard setup. | Empty |
 | `EA_CODE_REPO` | Absolute path for the owner-selected Git repository used by relevant requests. | Empty |
 | `EA_CODE_REPO_ID` | Exact GitHub owner/repository name for GitHub actions on the selected repository. | Empty |

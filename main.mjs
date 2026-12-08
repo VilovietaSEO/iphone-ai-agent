@@ -69,7 +69,7 @@ import { createLocalRuntime } from "./harness/local-runtime.mjs";
 import { createHarnessContinuation } from "./harness/messages-continuation.mjs";
 import { createRemoteRuntime } from "./harness/remote-runtime.mjs";
 import { artifactRefSchema, digestSchema, languageSchema, maximumOperations, maximumSourceBytes,
-  operationNameSchema, runCodeSchema, runIdSchema, runResultSchema, sourceSchema } from "./harness/run-contract.mjs";
+  normalizeSkillScriptCode, operationNameSchema, runCodeSchema, runIdSchema, runResultSchema, skillScriptName, sourceSchema } from "./harness/run-contract.mjs";
 import { createHarnessRunStore } from "./harness/run-store.mjs";
 import { createGitHubSkillArchive, createSkillInstaller, createSkillSyntaxValidator } from "./harness/skill-install.mjs";
 import { createGitOperations, createHttpOperations, createWorkspaceOperations } from "./harness/workspace-operations.mjs";
@@ -114,7 +114,7 @@ const remoteDestination = z.strictObject({
   sequence: z.int().positive().max(maximumOperations).optional(),
 });
 const remoteGateSchema = z.strictObject({
-  destination: remoteDestination, digest: digestSchema.optional(), bytes: z.int().nonnegative().max(512_000).optional(),
+  destination: remoteDestination, digest: digestSchema.optional(), bytes: z.int().nonnegative().max(65 * 1024 * 1024).optional(),
 });
 
 function harnessConfiguration(env, dataDir) {
@@ -126,8 +126,10 @@ function harnessConfiguration(env, dataDir) {
   };
   const repository = env.EA_CODE_REPO_ID?.trim() || "local/selected";
   if (!repositoryName.safeParse(repository).success) throw new SetupError("EA_CODE_REPO_ID requires an owner/repository name.");
+  const preferredBackend = env.EA_CODE_BACKEND?.trim() || "local";
+  if (!["local", "remote"].includes(preferredBackend)) throw new SetupError("EA_CODE_BACKEND must be local or remote.");
   return {
-    dataDir, repository,
+    dataDir, repository, preferredBackend,
     lifeRoot: path("EA_LIFE_ROOT", join(homedir(), "life")),
     checkout: path("EA_CODE_REPO"),
     helper: path("EA_CODE_HELPER"),
@@ -360,7 +362,6 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
   let worker;
   let life;
   const remoteReady = Boolean(config.remote?.apiKey && config.remote.templateId && config.remote.buildId);
-  const scriptSetupBlocker = "Running an installed skill script requires E2B for isolated syntax validation. E2B is not configured on this Mac. You can still read the skill and its references or run standalone local code.";
   const approvedInstaller = options => ({
     root: skillRoot, ...options,
     authorize: (binding, context) => context.match(binding) ? boundWrites(context) : false,
@@ -567,11 +568,11 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
           binding.revision === code.revision && binding.script === code.script && binding.language === language &&
           binding.sourceDigest === context.binding.sourceDigest && binding.backend === context.backend &&
           binding.argsDigest === sha256(JSON.stringify(code.args ?? [])) && JSON.stringify(binding.capabilities) === JSON.stringify(capabilities);
-        const syntax = createSkillSyntaxValidator({ backend: "remote", runtime: remoteFor(context.runId) });
-        const installer = createSkillInstaller(approvedInstaller({ checkSyntax: syntax, syntaxBackend: "remote" }));
+        const syntax = createSkillSyntaxValidator({ backend: "local", runtime: local });
+        const installer = createSkillInstaller(approvedInstaller({ checkSyntax: syntax, syntaxBackend: "local" }));
         const resolved = await installer.resolveScript(code, { ...context, context, match, language, scope: capabilities });
         if (resolved.source !== current.source || !await context.verifyAuthorization()) throw new HarnessOperationBlocked();
-        return current.execute(resolved.source, resolved.input, new Set(resolved.capabilities), context.signal);
+        return current.execute(resolved.source, resolved.input, new Set(resolved.capabilities), context.signal, resolved.skill);
       },
     },
     ...(remoteReady ? [{
@@ -632,13 +633,15 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
     let record;
     try {
       const request = runCodeSchema.parse(unparsed);
-      const selected = request.backend === "auto" ? (scopes.includes("remote") ? "remote" : "local") : request.backend;
+      request.code = normalizeSkillScriptCode(request.code);
+      const desktop = scopes.includes("computer") || scopes.includes("clipboard");
+      const selected = request.backend === "auto" ? scopes.includes("remote") ? "remote"
+        : !desktop && remoteReady && config.preferredBackend === "remote" ? "remote" : "local" : request.backend;
       if (selected === "remote" && (scopes.includes("computer") || scopes.includes("clipboard"))) {
         return { error: "Mac desktop and clipboard work requires the local backend." };
       }
       if (selected === "remote" && !remoteReady) return { error: "Remote execution needs the configured E2B key, template and build. Local runs are available." };
-      const script = typeof request.code === "string" ? null : request.code;
-      if (script && !remoteReady) return { error: scriptSetupBlocker };
+      const script = typeof request.code === "string" ? null : { ...request.code, script: skillScriptName(request.code.script) };
       const loaded = script && await readPinnedScript(script);
       const source = loaded?.source ?? request.code;
       owner = { kind: "messages", chatId: hooks.permissionChat };
@@ -661,10 +664,10 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
       }
       const allowed = bound.tools.filter(tool => permitted(tool.name, scopes, selected));
       const capabilities = loaded ? [...new Set(loaded.declared.filter(name => allowed.some(tool => tool.name === name)))].sort() : [];
-      async function execute(program, input, names, runSignal = signal) {
+      async function execute(program, input, names, runSignal = signal, skill) {
         const exposed = allowed.filter(tool => !names || names.has(tool.name));
         const allowedNames = new Set(exposed.map(tool => tool.name));
-        return service.run({ runId, language: request.language, source: program, input, tools: exposed, signal: runSignal,
+        return service.run({ runId, language: request.language, source: program, input, tools: exposed, signal: runSignal, skill,
           async onOperation(frame, { signal: stepSignal } = {}) {
             if (!allowedNames.has(frame.name)) throw new HarnessOperationBlocked();
             const result = await forward(frame.name, frame.args, stepSignal ?? runSignal);
@@ -720,8 +723,6 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
         remoteReady && permitted(name, scopes, "remote"));
       return (signatures.length ? "Available operation signatures (pass only the listed keys, ? means optional): " +
         signatures.join("; ") + "." : "")
-        + (!remoteReady && (scopes.includes("code") || scopes.includes("skills")) ? " " + scriptSetupBlocker +
-          " For a request to run an installed script, tell the owner about this blocker and do not run that script as inline code." : "")
         + (scopes.includes("computer") ? " To select known Mac bundles, use com.apple.MobileSMS for Messages or the Safari, Chrome, Opera and Opera GX aliases after checking current availability." : "")
         + (scopes.includes("git") ? config.checkout ? " Owner-selected checkout: " + config.repository + "." : " No owner-selected Git checkout is configured." : "");
     },

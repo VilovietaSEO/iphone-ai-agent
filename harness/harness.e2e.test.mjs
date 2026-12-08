@@ -6,7 +6,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Script } from "node:vm";
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { createAssistant } from "../assistant/create-assistant.mjs";
 import { createWorker } from "../imessage/worker.mjs";
@@ -288,40 +287,38 @@ async function packageZip(dataDir, filename, reference) {
   const root = await mkdtemp(join(dataDir, "package-source-"));
   await mkdir(join(root, "references"));
   await mkdir(join(root, "scripts"));
+  await mkdir(join(root, "templates"));
   await Promise.all([
     writeFile(join(root, "SKILL.md"), `---\nname: ${fixtureSkill}\ndescription: A fixture skill.\n---\n\nRead the packaged reference.\n`),
     writeFile(join(root, "references", "note.md"), reference),
-    writeFile(join(root, "scripts", "demo.js"), 'finish({summary: "Checked " + input.args[0]});'),
+    writeFile(join(root, "scripts", "demo.js"), `import { readFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { label } from "./label.mjs";
+      let readonly = false;
+      try { writeFileSync("templates/card.txt", "changed"); } catch { readonly = true; }
+      if (!readonly) throw Error("The approved package must be read-only");
+      writeFileSync(join(outputDirectory, "test.txt"), "checked");
+      console.log(label(process.argv[2], readFileSync("templates/card.txt", "utf8").trim()));`),
+    writeFile(join(root, "scripts", "label.mjs"), 'export const label = (name, template) => template.replace("{name}", name);'),
+    writeFile(join(root, "templates", "card.txt"), "Checked {name}"),
     writeFile(join(root, "skill-harness.json"), JSON.stringify({
       dependencies: ["references/note.md"], scripts: { "demo.js": { capabilities: [] } },
     })),
   ]);
   const file = join(dataDir, "skill-staging", filename);
-  execFileSync("/usr/bin/zip", ["-q", file, "SKILL.md", "references/note.md", "scripts/demo.js", "skill-harness.json"], { cwd: root });
+  execFileSync("/usr/bin/zip", ["-qr", file, "SKILL.md", "references", "scripts", "templates", "skill-harness.json"], { cwd: root });
   return { kind: "zip", file: filename, sha256: createHash("sha256").update(await readFile(file)).digest("hex") };
 }
 
-test("Messages installs and replaces an exact ZIP revision, then runs its approved named script", onMac, async t => {
+test("Messages executes a pinned skill, sibling import and template locally without E2B", onMac, async t => {
   let nextRun;
   let outcome;
-  const validation = [];
   const home = await setup(t, async (messages, offered) => {
     assert.ok(offered.some(tool => tool.function.name === "run_code"));
     outcome = lastTool(messages);
     return outcome ? { content: outcome.summary ?? outcome.error } : toolCall("run_code", nextRun);
   }, {
-    remote: { apiKey: "fixture", templateId: "fixture", buildId: randomUUID() },
-    remoteFactory() {
-      return {
-        async run({ input, tools }) {
-          assert.deepEqual(tools, []);
-          assert.equal(input.language, "javascript");
-          validation.push(input.source);
-          new Script(input.source);
-          return true;
-        },
-      };
-    },
+    remoteFactory() { assert.fail("A local skill must not require the remote runtime."); },
   });
   async function install(source, replace) {
     nextRun = { language: "javascript", code: `const stage = await callTool("skills.stage", ${JSON.stringify({
@@ -348,13 +345,16 @@ test("Messages installs and replaces an exact ZIP revision, then runs its approv
   assert.notEqual(replacement, initial);
   assert.equal((await loadSkill.run({ skill: fixtureSkill, resource: "references/note.md", revision: replacement })).guidance,
     "Updated reference.");
-  nextRun = { language: "javascript", code: { skill: fixtureSkill, revision: replacement, script: "demo.js", args: ["sample"] } };
+  assert.equal((await loadSkill.run({ skill: fixtureSkill, resource: "templates/card.txt", revision: replacement })).guidance,
+    "Checked {name}");
+  nextRun = { language: "javascript", code: JSON.stringify({
+    skill: fixtureSkill, revision: replacement, script: "scripts/demo.js", args: ["sample"],
+  }) };
   const cursor = home.sent.length;
   const running = home.receive(`Run the ${fixtureSkill} skill script.`);
   await home.decide("Approve", cursor, /messages-package-fixture using no broker capabilities/);
   await running;
   assert.equal(home.sent.at(-1).text, "Checked sample");
-  assert.equal(validation.length, 1);
   assert.deepEqual(outcome.recentOperations, [{ name: "skills.run_script", outcome: "confirmed" }]);
 });
 
@@ -382,14 +382,13 @@ for (const [label, request, error] of [
   });
 }
 
-test("Messages exposes the precise installed-script setup blocker before attempting execution", { timeout }, async t => {
+test("Messages reports an unavailable skill revision before attempting execution", { timeout }, async t => {
   const attempted = [];
-  const setupNeeded = /requires E2B for isolated syntax validation.*E2B is not configured on this Mac/u;
+  const setupNeeded = /installed skill revision changed/u;
   const home = await setup(t, async (messages, offered) => {
     const outcome = lastTool(messages);
     if (outcome) return { content: outcome.error };
-    const tool = offered.find(item => item.function.name === "run_code");
-    assert.match(tool?.function.description, setupNeeded);
+    assert.ok(offered.some(item => item.function.name === "run_code"));
     return toolCall("run_code", { language: "javascript", code: {
       skill: "fixture", revision: "a".repeat(64), script: "demo.js",
     } });

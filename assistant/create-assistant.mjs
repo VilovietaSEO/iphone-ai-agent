@@ -974,7 +974,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           "JavaScript and TypeScript: await callTool(name, args). Python: callTool(name, args). Use discoverTools() for the exact schemas, including nested arguments. invalid_arguments means fix the argument shape before retrying.",
           "End every program with finish, including a single calculation. Use finish({summary: String(total)}) in JavaScript or TypeScript and finish({'summary': str(total)}) in Python. Include artifact references from this run when needed.",
           "Console output and intermediate values stay in the guest. Report execution as completed only when the run has a confirmed result. If execution stays blocked after a safe recovery attempt, say what prevented it.",
-          "For an installed script pass {skill, revision, script, args} as code. Use the revision from load_skill. The host asks for exact approvals where needed.",
+          "For an installed script, load the skill and use code as an object, for example {skill:'example', revision:'the exact revision from load_skill', script:'check.py', args:['sample']}. Use the script basename or its scripts/ path. The host sends the actual approval request. Report an approval as pending only if the host issued it.",
           harnessOwner.describe(harnessScopes),
         ].join(" "),
         run: args => harnessOwner.run(args, { scopes: harnessScopes, hooks, signal }),

@@ -4,6 +4,7 @@ import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
+import IOKit
 import ScreenCaptureKit
 
 private typealias Record = [String: Any]
@@ -20,16 +21,33 @@ private struct Unknown: Error {
 
 private func confirmed(_ value: Any) -> Record { ["status": "confirmed", "value": value] }
 
+private func foregroundSession() -> Record? {
+    let root = IORegistryGetRootEntry(kIOMainPortDefault)
+    guard root != IO_OBJECT_NULL else { return nil }
+    defer { IOObjectRelease(root) }
+    var data: Unmanaged<CFMutableDictionary>?
+    guard IORegistryEntryCreateCFProperties(root, &data, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+          let console = data?.takeRetainedValue() as? Record,
+          console["IOConsoleLocked"] as? Bool == false,
+          let users = console["IOConsoleUsers"] as? [Record] else { return nil }
+    let active = users.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
+    return active.count == 1 ? active.first : nil
+}
+
 private func epoch() throws -> String {
-    var console = stat()
     let uid = geteuid()
-    guard uid > 0, lstat("/dev/console", &console) == 0, console.st_uid == uid,
+    // The device owner can remain stale after switching users. Match the native
+    // graphical session to a current foreground and lock snapshot instead.
+    guard uid > 0, let console = foregroundSession(),
+          console["kCGSSessionUserIDKey"] as? UInt32 == uid,
+          console["kCGSessionLoginDoneKey"] as? Bool == true,
           let session = CGSessionCopyCurrentDictionary() as? Record,
           session["kCGSSessionOnConsoleKey"] as? Bool == true,
           session["kCGSSessionUserIDKey"] as? UInt32 == uid,
           session["kCGSessionLoginDoneKey"] as? Bool == true,
           session["CGSSessionScreenIsLocked"] as? Bool != true,
-          let identity = session["CGSSessionUniqueSessionUUID"] as? String, !identity.isEmpty else {
+          let identity = session["CGSSessionUniqueSessionUUID"] as? String, !identity.isEmpty,
+          console["CGSSessionUniqueSessionUUID"] as? String == identity else {
         throw Blocked("owner_console_unavailable")
     }
     return identity

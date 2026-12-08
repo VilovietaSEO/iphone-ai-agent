@@ -369,7 +369,11 @@ async function runInWorkspace(request, runtime, parent, settings, probe = false)
     }
     const { entry, files } = guestProgram({ ...request, input });
     await Promise.all([
-      ...Object.entries(files).map(([name, data]) => writeFile(join(stage, name), data, { mode: 0o400, flag: "wx" })),
+      ...Object.entries(files).map(async ([name, data]) => {
+        const path = join(stage, name);
+        if (name.includes("/")) await mkdir(dirname(path), { mode: 0o700, recursive: true });
+        await writeFile(path, data, { mode: 0o400, flag: "wx" });
+      }),
       writeFile(policy, createLocalProfile({ ...runtime, stage, scratch }), { mode: 0o400, flag: "wx" }),
     ]);
     return await spawnIsolated({

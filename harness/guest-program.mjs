@@ -16,10 +16,17 @@ function jsonValue(_key, value) {
 const javascriptEntry = String.raw`import { readFileSync } from "node:fs";
 
 const configuration = JSON.parse(readFileSync(new URL("guest-input.json", import.meta.url), "utf8"));
-const { tools, input, program, limits } = configuration;
+const { tools, input, program, limits, packaged } = configuration;
 const allowedNames = new Set(tools.map(tool => tool.name));
 const stdout = process.stdout.write.bind(process.stdout);
-process.stdout.write = process.stderr.write.bind(process.stderr);
+const outputDirectory = process.cwd();
+let scriptOutput = "";
+process.stdout.write = packaged ? (chunk, encoding, callback) => {
+  if (scriptOutput.length < 1000) scriptOutput += Buffer.from(chunk).toString("utf8").slice(0, 1000 - scriptOutput.length);
+  const done = typeof encoding === "function" ? encoding : callback;
+  if (typeof done === "function") queueMicrotask(done);
+  return true;
+} : process.stderr.write.bind(process.stderr);
 const incoming = process.stdin[Symbol.asyncIterator]();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 let pending = Buffer.alloc(0);
@@ -108,11 +115,17 @@ Object.defineProperties(globalThis, {
   discoverTools: { value: () => structuredClone(tools) },
   callTool: { value: callTool },
   finish: { value: finish },
+  outputDirectory: { value: outputDirectory },
 });
 
 try {
-  if (program !== "program.mjs" && program !== "program.mts") throw new Error("Invalid guest entry.");
-  await import(new URL(program, import.meta.url));
+  const entry = new URL(program, import.meta.url);
+  if (packaged) {
+    process.argv = [process.execPath, decodeURIComponent(entry.pathname), ...input.args];
+    process.chdir(decodeURIComponent(new URL("skill/", import.meta.url).pathname));
+  }
+  await import(entry);
+  if (packaged && finalPacket === undefined) finish({ summary: scriptOutput.trim() || "Skill script completed." });
   if (failed || waiting || finalPacket === undefined) throw new Error("Guest did not settle.");
   await send(finalPacket);
 } catch {
@@ -124,6 +137,7 @@ try {
 `;
 
 const pythonEntry = String.raw`import copy
+import os
 import json
 import math
 import sys
@@ -138,7 +152,20 @@ limits = configuration["limits"]
 allowed_names = {tool["name"] for tool in tools}
 incoming = sys.stdin.buffer
 outgoing = sys.stdout.buffer
-sys.stdout = sys.stderr
+packaged = configuration["packaged"]
+output_directory = str(Path.cwd())
+
+class ScriptOutput:
+    def __init__(self):
+        self.text = ""
+    def write(self, value):
+        self.text += value[:max(0, 1000 - len(self.text))]
+        return len(value)
+    def flush(self):
+        pass
+
+script_output = ScriptOutput()
+sys.stdout = script_output if packaged else sys.stderr
 sequence = 0
 lock = Lock()
 failed = False
@@ -236,7 +263,11 @@ def finish(value):
         lock.release()
 
 
-program = root / "program.py"
+program = root / configuration["program"]
+if packaged:
+    sys.argv = [str(program), *configuration["input"]["args"]]
+    sys.path.insert(0, str(program.parent))
+    os.chdir(root / "skill")
 namespace = {
     "__file__": str(program),
     "__name__": "__main__",
@@ -244,10 +275,13 @@ namespace = {
     "discoverTools": lambda: copy.deepcopy(tools),
     "callTool": call_tool,
     "finish": finish,
+    "outputDirectory": output_directory,
 }
 
 try:
     exec(compile(program.read_bytes(), str(program), "exec"), namespace)
+    if packaged and final_packet is None:
+        finish({"summary": script_output.text.strip() or "Skill script completed."})
     if failed or lock.locked() or final_packet is None:
         raise ValueError("Guest did not settle.")
     send(final_packet)
@@ -294,16 +328,30 @@ function operationDescriptions(tools) {
  * their fixed interpreter, feeding newline-delimited broker replies to stdin.
  * Authentication, tool authorization, timeouts, and audit stay with the host.
  */
-export function guestProgram({ language, source, tools = [], input = null }) {
+export function guestProgram({ language, source, tools = [], input = null, skill }) {
   const target = entrypoints.get(language);
   if (!target || typeof source !== "string") {
     throw new TypeError("Expected Python, JavaScript, or TypeScript guest source.");
   }
-  const { entry, program, wrapper } = target;
+  const { entry, wrapper } = target;
+  const files = {};
+  let program = target.program;
+  if (skill) {
+    if (!(skill.files instanceof Map) || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:py|js|mjs|ts|mts)$/u.test(skill.entry) ||
+        !skill.files.has("scripts/" + skill.entry)) throw new TypeError("Expected a verified skill snapshot.");
+    program = "skill/scripts/" + skill.entry;
+    for (const [path, bytes] of skill.files) {
+      if (!path.split("/").every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u.test(part)) || !Buffer.isBuffer(bytes)) {
+        throw new TypeError("Invalid staged skill file.");
+      }
+      files["skill/" + path] = bytes;
+    }
+  } else files[program] = source;
   const configuration = JSON.stringify({
     tools: operationDescriptions(tools),
     input,
     program,
+    packaged: Boolean(skill),
     limits,
   }, jsonValue);
   if (Buffer.byteLength(configuration) > maximumFrameBytes) {
@@ -313,7 +361,7 @@ export function guestProgram({ language, source, tools = [], input = null }) {
     entry,
     files: {
       [entry]: wrapper,
-      [program]: source,
+      ...files,
       "guest-input.json": configuration + "\n",
     },
   };
