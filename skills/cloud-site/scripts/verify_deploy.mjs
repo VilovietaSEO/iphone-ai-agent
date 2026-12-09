@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 const argv = process.argv.slice(2); const opt = {}; const urls = [];
 for (let i = 0; i < argv.length; i++) { if (argv[i].startsWith('--')) opt[argv[i].slice(2)] = argv[++i]; else urls.push(argv[i]); }
 if (!urls.length) { console.error('usage: node verify_deploy.mjs --project <dir> --out <dir> <url...>'); process.exit(2); }
-const project = resolve(opt.project || process.cwd()); const out = resolve(opt.out || 'verify'); mkdirSync(out, { recursive: true });
+const project = opt.project || process.env.CLOUD_SITE_PLAYWRIGHT_PROJECT; const out = resolve(opt.out || 'verify'); mkdirSync(out, { recursive: true });
 let requireIndexFollow = false;
 if (opt.record) {
   const record = JSON.parse(readFileSync(resolve(opt.record), 'utf8'));
@@ -16,8 +16,19 @@ if (opt.record) {
   }
   requireIndexFollow = true;
 }
-let chromium; try { ({ chromium } = createRequire(resolve(project, 'package.json'))('playwright')); }
-catch { console.error(`playwright not resolvable from ${project}`); process.exit(3); }
+let chromium;
+try {
+  const load = project ? createRequire(resolve(project, "package.json")) : createRequire(import.meta.url);
+  ({ chromium } = load("playwright"));
+} catch {
+  if (!project) {
+    try { ({ chromium } = createRequire(resolve("package.json"))("playwright")); } catch {}
+  }
+  if (!chromium) {
+    console.error("Playwright is unavailable. Run the iPhone Agent dependency setup or install the locked dependencies in the selected Playwright project.");
+    process.exit(3);
+  }
+}
 const browser = await chromium.launch(); const results = [];
 for (const url of urls) {
   const slug = url.replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/gi, '-').replace(/-+$/, '').slice(0, 80);

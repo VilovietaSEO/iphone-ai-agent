@@ -6,7 +6,7 @@
 
 ### Fixed
 
-- Install missing Mac dependencies during setup and add a repair command that restores dependencies without touching account settings.
+- Install missing Mac dependencies during setup and add a repair command that restores dependencies without touching account settings. Website verification has its own Playwright Chromium installation.
 
 ## [0.34.1] - 2026-12-09
 

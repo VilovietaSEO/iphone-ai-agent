@@ -84,6 +84,22 @@ else
   (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
 fi
 
+step "Checking Playwright Chromium for website verification"
+(
+  cd "$here"
+  browser_ready() {
+    node --input-type=module -e '
+      import { chromium } from "playwright";
+      const browser = await chromium.launch();
+      await browser.close();
+    '
+  }
+  if ! browser_ready >/dev/null 2>&1; then
+    node node_modules/playwright/cli.js install chromium || fail "Playwright could not download Chromium."
+    browser_ready || fail "Playwright could not launch Chromium after setup."
+  fi
+)
+
 if [ "${1:-}" = "--dependencies-only" ]; then
   say "Local dependencies verified. Run install.sh without the flag to configure the assistant."
   exit 0

@@ -34,7 +34,7 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-The installer verifies a supported Node 24 runtime, npm, imsg, GitHub CLI for skill imports, Chrome for PDF reports, and Apple's Python 3 for local scripts. It installs missing Homebrew packages and restores the JavaScript packages from the lockfile. GitHub sign-in still happens separately when you want to import a private skill. If Apple opens its Command Line Tools installer, finish it and run the setup again. Use `./install.sh --dependencies-only` to repair dependencies before opening Messages or entering any account details.
+The installer verifies a supported Node 24 runtime, npm, imsg, GitHub CLI for skill imports, Chrome for PDF reports, and Apple's Python 3 for local scripts. It installs missing Homebrew packages and restores the JavaScript packages from the lockfile. It also downloads and launches Playwright Chromium for website verification. GitHub sign-in still happens separately when you want to import a private skill. If Apple opens its Command Line Tools installer, finish it and run the setup again. Use `./install.sh --dependencies-only` to repair dependencies before opening Messages or entering any account details.
 
 The installer asks for your mobile number, your first name, and your model provider's key. You can also supply an MCP Scraper key or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 
