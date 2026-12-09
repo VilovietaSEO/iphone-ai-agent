@@ -8,7 +8,8 @@ const key = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u).refine(key => !["constru
 const cleanLabel = value => value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 const identity = value => createHash("sha256").update(cleanLabel(value).toLowerCase()).digest("hex").slice(0, 24);
 const field = z.strictObject({ key, description: plain(120) });
-const fields = z.array(field).min(1).max(4).refine(values => new Set(values.map(value => value.key)).size === values.length);
+const fields = z.array(field).min(1).max(4).refine(values => new Set(values.map(value => value.key)).size === values.length)
+  .describe("List only the facts to find for each subject. The report includes the source URL and an exact supporting excerpt for every finding automatically. Add a URL as a field only when the URL itself is a requested fact.");
 const domain = z.string().trim().toLowerCase().max(180)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u);
 const common = { brief: plain(500), fields,

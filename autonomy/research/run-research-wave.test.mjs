@@ -173,3 +173,29 @@ test("the goal runner waits before retrying an unavailable checkpoint and starts
   assert.equal(runner.nextAt(goal), 600_100);
   assert.equal(goal.status, "active");
 });
+
+test("an entirely blocked batch queues a plain Messages result with the actual blockers", async t => {
+  const { createGoalStepRunner } = await import("../goals/run-goal-step.mjs");
+  const dataDir = await mkdtemp(join(tmpdir(), "wide-research-blocked-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const work = createGoalWorkFile({ dataDir, limits: { goalFileBytes: 200_000 } });
+  const goal = {
+    id, title: "Compare services", asked: "Do wide research on Alpha and Bravo.", status: "active",
+    steps: 0, revision: 0, failures: 0, updatedAt: 100,
+    research: normalizeResearchPlan({ ...request, items: ["Alpha", "Bravo"] }),
+  };
+  const state = { autonomy: { goals: [goal] } };
+  const runner = createGoalStepRunner({
+    store: { load: () => ({ state: structuredClone(state) }) }, work, steps: new Map(),
+    now: () => 100, zone: "UTC", settle: async (_journal, finish) => finish(state),
+    runResearchItem: ({ item }) => ({ status: "failure", reason: item.label === "Alpha" ? "unverified" : "access_denied" }),
+  });
+  await runner.runStep(id);
+  assert.equal(goal.deliveryOutcome, "pending");
+  assert.equal(goal.executionOutcome, "failed");
+  assert.equal(goal.attach, undefined);
+  assert.match(goal.text, /verified 0 of 2 items/u);
+  assert.match(goal.text, /A required field could not be verified/u);
+  assert.match(goal.text, /Source access was denied/u);
+  assert.match(await work.read(id), /## Alpha[\s\S]+## Bravo/u);
+});

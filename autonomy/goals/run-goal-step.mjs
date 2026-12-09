@@ -84,6 +84,10 @@ export function createGoalStepRunner({ store, work, steps, assistant, settle, ju
       if (!report.done) return;
       const outcome = report.complete === plan.items.length ? goalOutcome.completed
         : report.complete > 0 ? goalOutcome.exhausted : goalOutcome.failed;
+      if (outcome === goalOutcome.failed) {
+        queueGoalResult(saved, outcome, `I checked the research batch and verified 0 of ${plan.items.length} items.\n\nWhat stopped the checks:\n${report.blockers.map(reason => `• ${reason[0].toUpperCase()}${reason.slice(1)}.`).join("\n")}`);
+        return;
+      }
       queueGoalResult(saved, outcome, report.coverage, { title: saved.title, format: "pdf", startAt: `${researchResultHeading}\n\n${report.coverage}` });
     });
     retryAt.delete(id);

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-09
+
+### Fixed
+
+- Wide Research verifies the requested facts and includes a source link and exact supporting excerpt for each finding.
+- A batch with no verified findings explains what blocked the checks in a text message.
+- Finished goal results go out before the next calendar and other background checks.
+
 ## [0.34.0] - 2026-12-09
 
 ### Added

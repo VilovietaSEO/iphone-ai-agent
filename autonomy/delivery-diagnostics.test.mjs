@@ -29,6 +29,44 @@ function memory(initial, reject = () => false) {
   };
 }
 
+test("a ready commissioned result reaches Messages before waiting for calendar inventory", async () => {
+  const state = fresh();
+  state.autonomy = {
+    settings: { sweeps: false, learning: false, meetingPrep: false, meetingDebrief: false },
+    goals: [{ id: "00000000-0000-4000-8000-000000000007", title: "Fixture research", asked: "Research two subjects.",
+      objective: "Return verified details.", status: "ready", notes: "Research finished.", steps: 1, failures: 0,
+      createdAt: instant, updatedAt: instant, text: payload, executionOutcome: "completed", deliveryOutcome: "pending" }],
+  };
+  const calendarStarted = Promise.withResolvers();
+  const releaseCalendar = Promise.withResolvers();
+  const mcp = { async connections() {
+    calendarStarted.resolve();
+    await releaseCalendar.promise;
+    return [];
+  }, call: async () => assert.fail("Unexpected provider call.") };
+  const store = memory(state);
+  const sent = [];
+  const worker = createWorker({
+    store, assistant: {}, now, zone, autonomy: createAutonomy({ mcp, zone, now }),
+    async send(text) {
+      assert.equal((await store.load()).state.autonomy.goals[0].deliveryOutcome, "attempted");
+      sent.push(text);
+    },
+  });
+  await worker.tick();
+  const ongoing = worker.autonomyTick();
+  await calendarStarted.promise;
+  try {
+    assert.deepEqual(sent, [payload]);
+    assert.equal((await store.load()).state.autonomy.goals[0].deliveryOutcome, "accepted");
+  } finally {
+    releaseCalendar.resolve();
+    await ongoing;
+  }
+  await worker.autonomyTick();
+  assert.deepEqual(sent, [payload]);
+});
+
 test("unknown background sends log their route once and stay settled after restart", async t => {
   for (const route of ["Gated text", "Fallback rundown"]) {
     await t.test(route, async () => {

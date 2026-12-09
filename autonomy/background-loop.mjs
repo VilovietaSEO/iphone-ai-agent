@@ -685,10 +685,14 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       return lines.length ? `${body}\nHandled since the last rundown:\n${lines.map(line => "• " + line).join("\n")}` : body;
     },
     async tick() {
-      await onTime().catch(() => log("The reminders could not be checked."));
-      if (busy || !cached) return null;
+      if (busy) return null;
       busy = true;
       try {
+        if (!cached?.autonomy?.paused && cached?.autonomy?.goals?.some(goal => goalResults.due(goal, now()))) {
+          await goalResults.deliver().catch(() => log("A finished goal could not be delivered."));
+        }
+        await onTime().catch(() => log("The reminders could not be checked."));
+        if (!cached) return null;
         const at = now();
         const a = cached.autonomy ?? {};
         if (a.paused) return null;
@@ -708,7 +712,6 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
             log("Learning pass deferred.");
           });
         }
-        if (cached.autonomy?.goals?.some(goal => goalResults.due(goal, at))) await goalResults.deliver().catch(() => log("A finished goal could not be delivered."));
         const night = nightlyDue(cached, at);
         const due = sweepSlot(at, zone, settingsOf(cached));
         const sweepDue = due !== null && at >= due + selfLimits.upkeepDelayMs && attempted.upkeep !== due && (a.upkeep?.lastSlot ?? -1) < due;

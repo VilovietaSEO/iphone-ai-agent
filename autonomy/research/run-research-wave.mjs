@@ -49,15 +49,17 @@ function summarize(plan, entries) {
   const complete = results.filter(({ result }) => result?.status === "success").length;
   const stoppedBy = results.find(({ result }) => blocksRemaining(result?.reason))?.result.reason;
   const coverage = `Verified ${complete} of ${results.length} items.`;
+  const gap = result => gapLabels[result?.reason] ?? (stoppedBy === researchFailure.limited
+    ? "the provider paused access before this item could finish" : stoppedBy ? gapLabels[stoppedBy] : "the work was interrupted");
+  const blockers = [...new Set(results.filter(({ result }) => result?.status !== "success").map(({ result }) => gap(result)))];
   const markdown = results.flatMap(({ item, result }) => [
     `## ${line(item.label)}`,
     ...(result?.status === "success" ? plan.fields.map(({ key, description }) => {
       const { value, url, excerpt } = result.fields[key];
       return `- **${line(description)}** — ${line(value)}. Evidence: “${line(excerpt)}”. [Source](<${url.replaceAll("<", "%3C").replaceAll(">", "%3E")}>)`;
-    }) : [`Could not verify: ${gapLabels[result?.reason] ?? (stoppedBy === researchFailure.limited ? "the provider paused access before this item could finish"
-      : stoppedBy ? gapLabels[stoppedBy] : "the work was interrupted")}.`]),
+    }) : [`Could not verify: ${gap(result)}.`]),
   ]).join("\n\n");
-  return { coverage, complete, markdown: `${researchResultHeading}\n\n${coverage}\n\n${markdown}` };
+  return { coverage, complete, blockers, markdown: `${researchResultHeading}\n\n${coverage}\n\n${markdown}` };
 }
 
 async function waitForWorker(runItem, scope) {
