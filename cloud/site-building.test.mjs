@@ -128,7 +128,7 @@ test("in a goal the same deploy for a new project runs nothing and blocks the go
   ] });
   const { base, judged, worker, seen, sent, replies, settings, goal, deploys } = home;
   await worker.receive(6, "Build a one-page site for the Bakers Guild in the background and put a preview on Vercel.");
-  assert.deepEqual(sent, ["On it. I’ll text you the preview."]);
+  assert.deepEqual(sent, ["site-builder loaded", "On it. I’ll text you the preview."]);
   assert.deepEqual((await goal()).skills, ["site-builder"]);
 
   await worker.tick();

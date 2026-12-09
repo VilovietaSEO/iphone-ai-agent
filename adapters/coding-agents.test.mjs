@@ -29,7 +29,7 @@ const folder = "~/Projects/my-app";
 const brief = "Fix the failing checkout test in this repository and report what you changed in three lines.";
 const session = "0a1b2c3d-1111-4222-8333-444455556666";
 const tokenValue = "claude-token-value-that-stays-in-memory-123456";
-const everyTool = ["computer_setup_file", "computer_connect", "computer_list", "computer_remove", "agent_folder_allow", "agent_run_start", "agent_run_status", "agent_run_list", "agent_run_stop"];
+const everyTool = ["computer_setup_file", "computer_connect", "computer_list", "computer_remove", "agent_folder_allow", "agent_chat_access", "agent_chat_list", "agent_chat_read", "agent_chat_send", "agent_run_start", "agent_run_status", "agent_run_list", "agent_run_stop"];
 const backgroundTools = ["computer_list", "agent_run_start", "agent_run_status", "agent_run_list"];
 const codingSkillTools = everyTool.filter(name => name !== "computer_setup_file");
 const assistantAddress = "100.64.0.7";
@@ -214,6 +214,10 @@ test("the feature is off unless it is switched on: every tool refuses in plain w
   assert.equal(agents.enabled, false);
   assert.equal(createCodingAgents({ dataDir: data }).enabled, false, "leaving the switch out leaves it off");
   const samples = { computer_setup_file: { name: "macbook", system: "mac" }, computer_connect: macbook, computer_list: {}, computer_remove: { name: "macbook" }, agent_folder_allow: { computer: "this-mac", folder, access: "read" },
+    agent_chat_access: { computer: "macbook", agent: "codex", access: "read" },
+    agent_chat_list: { computer: "macbook", agent: "codex" },
+    agent_chat_read: { computer: "macbook", agent: "codex", ref: "example" },
+    agent_chat_send: { computer: "macbook", agent: "codex", ref: "example", message: "Hello" },
     agent_run_start: { agent: "codex", folder, brief }, agent_run_status: { run: "abcdefghij" }, agent_run_list: {}, agent_run_stop: { run: "abcdefghij" } };
   assert.deepEqual(Object.keys(samples), everyTool);
   for (const [name, args] of Object.entries(samples)) assert.match((await use(name, args)).error, off, name);
@@ -439,7 +443,7 @@ test("the assistant sends the setup file to the owner as an attachment with its 
   assert.equal(made.file, file);
   assert.equal(seen.length, 4, "sending the file ends the reply");
   assert.deepEqual(attached, [{ title: "connect-macbook.command", format: "file", path: file, caption }]);
-  assert.deepEqual(sent, [`${caption}`]);
+  assert.deepEqual(sent, ["ssh-connection loaded", caption]);
   const outbox = await realpath(await mkdtemp(join(tmpdir(), "aa-door-outbox-")));
   t.after(() => rm(outbox, { recursive: true, force: true }));
   const written = await writeMessageAttachment(outbox, attached[0]);
@@ -792,25 +796,25 @@ test("a run that finishes produces one text to the owner, written by the assista
   await credentials.save("NPM_TOKEN", "npm-token-value-abcdef0123456789");
   await worker.receive(6, "Let Codex work in ~/Projects/my-app on this Mac with edit access, and have it fix the failing checkout test.");
   assert.deepEqual(agentTools(seen[0]), [], "no agent tool is offered until the skill that names them is in use");
-  assert.deepEqual(agentTools(seen[1]), codingSkillTools, "in a conversation the skill brings all eight");
+  assert.deepEqual(agentTools(seen[1]), codingSkillTools, "in a conversation the skill brings all its public tools");
   assert.deepEqual(lastResult(seen[2]), { allowed: true, computer: "this-mac", folder, access: "edit", means: "the agent can change files inside that folder" });
   assert.equal(judged.length, 1, "allowing the folder was checked against Alex's own text");
   assert.deepEqual(await settings(), { agentFolders: [{ computer: "this-mac", folder, access: "edit" }] }, "the level is kept in the assistant's saved settings");
   const started = lastResult(seen[3]);
   assert.deepEqual(Object.keys(started), ["run", "agent", "computer", "folder", "access", "started"]);
-  assert.deepEqual(sent, ["Codex has started on the checkout test in my-app with edit access. I’ll text you when it ends."]);
+  assert.deepEqual(sent, ["coding-agents loaded", "Codex has started on the checkout test in my-app with edit access. I’ll text you when it ends."]);
 
   await worker.tick();
   time.now += 12 * minute;
   await worker.tick();
-  assert.equal(sent.length, 1, "while the run goes on, nothing more is sent");
+  assert.equal(sent.length, 2, "while the run goes on, nothing more is sent");
   assert.equal(seen.length, 4, "and no model call is made");
 
   machines.end("local", started.run, { seconds: 1380, last: "Fixed the rounding bug in checkout/total.js. All 212 tests pass. I published with npm-token-value-abcdef0123456789 and did not push." });
   replies.push({ content: "Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed." });
   time.now += 12 * minute;
   await worker.tick();
-  assert.deepEqual(sent.slice(1), ["Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed."]);
+  assert.deepEqual(sent.slice(2), ["Codex finished in my-app after 23 minutes: it fixed a rounding bug in checkout/total.js and all 212 tests pass. Nothing was pushed."]);
   const asked = seen.at(-1);
   assert.deepEqual(asked.tools, [], "the text is written with no tools on offer");
   const note = asked.messages.at(-1).content;
@@ -827,7 +831,7 @@ test("a run that finishes produces one text to the owner, written by the assista
   await worker.tick();
   time.now += 5 * minute;
   await worker.tick();
-  assert.equal(sent.length, 2, "the owner is told once");
+  assert.equal(sent.length, 3, "one skill notice, the start reply, and one completion");
   assert.equal(seen.length, 5);
 });
 
@@ -940,7 +944,7 @@ test("background work is offered the tools that start, check and list runs and n
   ] });
   const { machines, time, worker, seen, sent, replies, settings, records, judged } = home;
   await worker.receive(6, "Let Codex work in ~/Projects/my-app on this Mac with edit access, and have it fix the failing checkout test in the background.");
-  assert.deepEqual(sent, ["On it. I’ll text you when Codex is done."]);
+  assert.deepEqual(sent, ["coding-agents loaded", "On it. I’ll text you when Codex is done."]);
   await worker.tick();
   await worker.autonomyTick();
   assert.deepEqual(agentTools(seen[3]), backgroundTools, "a background goal with the skill in use is offered four of the eight");

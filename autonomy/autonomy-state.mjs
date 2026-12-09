@@ -64,6 +64,8 @@ export const settingsSchema = z.strictObject({
   siteAccounts: z.strictObject({ github: z.string().max(80).optional(), vercel: z.string().max(80).optional() }).optional(),
   agentFolders: z.array(z.strictObject({ computer: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48), folder: z.string().regex(/^(?:\/|~(?:\/|$))[^\n\r\0]*$/).max(1024),
     access: z.enum(["read", "edit", "full"]) })).max(50).optional(),
+  codingChatScopes: z.array(z.strictObject({ computer: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48),
+    agent: z.enum(["codex", "claude"]), endpoint: z.string().max(420), grant: z.string().regex(/^[0-9a-f]{32}$/) })).max(42).optional(),
 });
 
 export const defaultSettings = {

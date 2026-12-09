@@ -2894,3 +2894,49 @@ test("progress needs a fresh checked source and sees the delivered opening text"
   assert.deepEqual(sent, ["I’ll compare those records.", "I found the CRM records.", "Here are the records."]);
   assert.deepEqual(delivered.map(({ kind }) => kind), ["opening", "progress"]);
 });
+
+
+test("reports successful skill activations in a batch before asking the model to continue", async () => {
+  const seen = [];
+  const loads = [{ skill: "secure-credentials" }, { skill: "deepen-task" }, { skill: "deepen-task" },
+    { skill: "missing-for-test" }, { skill: "secure-credentials", resource: "references/absent.md" }];
+  const replies = [
+    { tool_calls: loads.flatMap((load, index) => call("load_skill", load, String(index)).tool_calls) },
+    { content: "Finished." },
+  ];
+  const assistant = createAssistant({ mcp: createNullMcpClient(), statePath: "ea/state", async complete() {
+    seen.push("model");
+    return replies.shift();
+  } });
+  const result = await assistant.reply(initialState(), "Load the guidance for this request.", {
+    async skillsLoaded(skills) { seen.push(skills); },
+  });
+  assert.equal(result, "Finished.");
+  assert.deepEqual(seen, ["model", ["secure-credentials", "deepen-task"], "model"]);
+});
+
+test("the Messages worker announces new skill revisions once per chat", async () => {
+  const sent = [];
+  const worker = createWorker({
+    store: ownerReplayStore(),
+    initialOwnerSettlement: initialState(),
+    async send(text) { sent.push(text); },
+    assistant: { async reply(_state, text, { skillsLoaded }) {
+      const revisions = new Map([["coding-agents", text === "Updated" ? "second" : "first"]]);
+      if (text === "Extra") revisions.set("deepen-task", "first");
+      await skillsLoaded([...revisions.keys()], revisions);
+      return "Done.";
+    } },
+  });
+  await worker.arrive(6, "First", { chatId: 4 });
+  await worker.arrive(7, "Same", { chatId: 4 });
+  await worker.arrive(8, "Extra", { chatId: 4 });
+  await worker.arrive(9, "Extra", { chatId: 4 });
+  await worker.arrive(10, "Updated", { chatId: 4 });
+  await worker.arrive(11, "Updated", { chatId: 4 });
+  await worker.arrive(12, "Updated", { chatId: 5 });
+  assert.deepEqual(sent, [
+    "coding-agents loaded", "Done.", "Done.", "deepen-task loaded", "Done.", "Done.",
+    "coding-agents loaded", "Done.", "Done.", "coding-agents loaded", "Done.",
+  ]);
+});
