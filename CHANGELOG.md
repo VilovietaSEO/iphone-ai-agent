@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-09
+
+### Added
+
+- Ask in Messages to turn Tapbacks off or back on. You can check the saved preference through the same settings tool.
+- Ask in Messages for Link wallet setup or checkout help. For eligible Stripe checkouts, iPhone Agent guides you to Familiar’s protected autofill. Review and confirm each payment yourself. See [Link checkout](docs/settings.md#link-checkout).
+
+### Security
+
+- Keep detected card numbers and security codes out of the assistant’s credential store, model requests, and working history.
+
 ## [0.32.0] - 2026-12-08
 
 ### Added

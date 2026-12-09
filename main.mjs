@@ -1038,9 +1038,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       return reply;
     };
     const choiceJudge = config.judgeEnabled ? createChoiceJudge({ complete: (...args) => during("decisions", () => answer(...args)), log }) : undefined;
-    const judge = !config.judgeEnabled ? undefined : descriptor.decisionsEndpoint && keys.openrouter
+    const jev = config.judgeEnabled && keys.openrouter
       ? createJudge({ key: keys.openrouter, log, onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) })
-      : choiceJudge;
+      : undefined;
+    const judge = descriptor.decisionsEndpoint && jev ? jev : choiceJudge;
     const limit = config.transcriptEnabled ? await readCompactionLimit({
       limit: config.compactAt, model, catalog: configuredModels.catalogs[descriptor.id], log,
     }) : config.compactAt;
@@ -1094,7 +1095,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
+    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
@@ -1110,7 +1111,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents, permissionRouter,
       harnessContinuation: harness?.continuation,
-      initialOwnerSettlement: { cursor: state.cursor, settledOwnerRows: state.settledOwnerRows },
+      initialOwnerSettlement: state,
       react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,

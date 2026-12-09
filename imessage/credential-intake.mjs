@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { containsCardDetails, linkWalletUrl } from "../permission/link-wallet-help.mjs";
 
 const helper = fileURLToPath(new URL("../bin/owner-credentials.py", import.meta.url));
 const candidate = /\b(?:save|store|remember|set|replace|update|add|send|forward|share|email|post)\b[^\r\n]{0,100}\b(?:credentials?|api[ -]?keys?|tokens?|passwords?|secrets?)\b/i;
@@ -9,6 +10,7 @@ const entry = /^(?:please )?(save|store|replace|update) (?:my )?(?:credential|ap
 export function credentialEntry(text) {
   if (typeof text !== "string") return null;
   const body = text.trim();
+  if (containsCardDetails(body)) return { paymentDetails: true };
   const match = entry.exec(body);
   if (match && !match[3].includes("://")) {
     return { name: match[2].toUpperCase(), value: match[3], replace: /^(?:replace|update)$/i.test(match[1]) };
@@ -35,6 +37,7 @@ export function writeIncomingCredential({ name, value, replace }, path) {
 
 export function createCredentialIntake({ path, saved, write = writeIncomingCredential }) {
   return async command => {
+    if (command.paymentDetails) return `I kept the card details out of my working history. You can add or update your card directly in Link.\n\n${linkWalletUrl}`;
     if (command.rejected) return "I kept this credential request out of my history. To save locally, text “Save credential NAME” on one line and the value on the next. Send only those two lines. I decline requests that mix saving a credential with another action.";
     try {
       if (await write(command, path)) {

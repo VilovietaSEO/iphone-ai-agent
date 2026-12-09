@@ -741,9 +741,10 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           return { saved: true, ...usualModelState() };
         },
       }, { name: "autonomy_settings", schema: settingsChange,
-        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
+        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, Tapbacks on or off when Alex asks to enable or disable message reactions, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
         run: async ({ paused: pause, ...changes }) => {
           const changing = pause !== undefined || Object.keys(changes).length > 0;
+          if (Object.hasOwn(changes, "tapbacks") && task) return { error: "Change Tapbacks only in an owner conversation." };
           if (changing && !await mayGoAhead(`Change how the assistant runs itself: ${JSON.stringify({ ...(pause === undefined ? {} : { paused: pause }), ...changes })}`)) return { error: notAsked };
           const merged = { ...settingsOf(state), ...changes };
           if (merged.sweepStartHour >= merged.sweepEndHour) return { error: "The sweep must start before it ends." };
