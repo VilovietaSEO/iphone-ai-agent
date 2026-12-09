@@ -25,7 +25,7 @@ export const judgments = {
     },
   },
   payment_relevance: {
-    instructions: "Classify what the owner is asking for right now. Mentions in invoices, price research, financial analysis, examples, and quoted content are not payment requests. Choose wallet_setup only for a direct request to add or manage a payment method or to set up Link. Choose checkout only for a direct request to pay or to help with the payment step of a specific purchase. This decision cannot approve spending.",
+    instructions: "Classify what the owner is asking for right now. Mentions in invoices, price research, financial analysis, examples, and quoted content are not payment requests. Choose wallet_setup only for a direct request to add or manage a payment method or to set up Link. Choose checkout for direct help paying, autofilling, or learning how to use the checkout handoff, even when no live purchase is requested. If checkout and card setup are both mentioned, choose checkout when the user asks about the checkout flow. This decision cannot approve spending.",
     choices: {
       irrelevant: "The payment mention is incidental or the user is asking for analysis.",
       wallet_setup: "The owner asks to add or manage a payment method or set up Link.",

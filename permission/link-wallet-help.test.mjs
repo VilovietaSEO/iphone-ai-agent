@@ -19,6 +19,7 @@ test("Jev receives payment mentions only, and relevance grants no spending actio
   const setup = await linkWalletHelp("Add a credit card.", async () => "wallet_setup");
   assert.equal(setup.readOnly, true);
   assert.equal(setup.run().walletUrl, "https://app.link.com/");
+  assert.match(setup.run().steps[0], /Inspect Link checkout/);
 });
 
 test("checkout hands off to Familiar with a fresh confirmation and manual Pay", async () => {
@@ -32,6 +33,7 @@ test("checkout hands off to Familiar with a fresh confirmation and manual Pay", 
   const result = checkout.run();
   assert.equal(result.status, "owner_handoff_required");
   assert.equal(result.app, "Familiar for Mac");
+  assert.equal(result.recommended, "checkout");
   assert.match(result.steps[1], /approve the purchase in Link/);
   assert.match(result.steps[2], /Hand approved payment to checkout and confirm/);
   assert.match(result.steps[3], /click Pay yourself/);

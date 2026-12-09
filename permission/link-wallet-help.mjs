@@ -15,6 +15,8 @@ const familiarCheckout = {
   ],
   confirmation: "Every payment requires the owner to confirm in Familiar and then submit Pay. A text reply or saved permission never authorizes payment.",
 };
+export const familiarCheckoutControls = familiarCheckout.steps.join(" ");
+
 const paymentMention = /\b(?:(?:credit|debit|payment|virtual|saved) cards?|(?:card|payment) details|payment methods?|payments?|(?:add|save|use|manage) (?:a |my |the )?cards?|(?:connect|set up) (?:my )?link|pay|checkout|check out|link wallet|stripe link|buy|purchase|charge|cvc|cvv)\b/iu;
 const cardDetails = /\b(?:(?:cvc|cvv|cid|card security code)\s*(?:is\s+|[:=]\s*)?\d{3,4}|(?:credit |debit |payment )?card number\s*(?:is\s+|[:=]\s*)?(?:\d[ -]?){12,}\d)\b/iu;
 
@@ -45,8 +47,7 @@ export async function linkWalletHelp(ownerText, judge) {
     readOnly: true,
     schema: z.strictObject({}),
     description: "Read the official Link Wallet setup link or the owner steps to hand a compatible checkout to Familiar. Use before answering direct card setup or checkout requests. This only provides instructions. It does not open checkout, access cards, create approvals, fill forms or submit payments.",
-    run: () => relevance === "wallet_setup"
-      ? { walletUrl: linkWalletUrl, action: "Open Link yourself to add or manage payment methods." }
-      : familiarCheckout,
+    run: () => ({ recommended: relevance, ...familiarCheckout, walletUrl: linkWalletUrl,
+      walletSetup: "Open Link yourself to add or manage payment methods." }),
   };
 }

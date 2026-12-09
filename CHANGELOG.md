@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-09
+
+### Fixed
+
+- Show the exact Familiar controls for a Link checkout, including inspecting the checkout before approval and confirming autofill before you click Pay.
+
 ## [0.33.0] - 2026-12-09
 
 ### Added
