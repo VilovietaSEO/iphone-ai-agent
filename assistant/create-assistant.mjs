@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
@@ -225,7 +226,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, readApprovalMode, permissionRouter, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, continuationNow = () => performance.now() }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -490,6 +491,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       description: "Read the owner's approval preference and the Messages commands for changing it.",
       run: async () => ({ mode: readApprovalMode ? await readApprovalMode() : approvalMode,
         changeInMessages: ["Approvals: proceed", "Approvals: ask"] }) });
+    if (!runRequest && hooks?.permissionChat) {
+      const walletHelp = await linkWalletHelp(withoutSavedValues(text), paymentJudge);
+      hooks.signal?.throwIfAborted();
+      if (walletHelp) tools.set(walletHelp.name, walletHelp);
+    }
     if (!runRequest && hooks?.permissionChat && hooks.readPermissionState && permissionRouter) {
       tools.set("permission_list", {
         name: "permission_list", schema: z.strictObject({}), readOnly: true,

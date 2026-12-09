@@ -2940,3 +2940,47 @@ test("the Messages worker announces new skill revisions once per chat", async ()
     "coding-agents loaded", "Done.", "Done.", "coding-agents loaded", "Done.",
   ]);
 });
+
+test("a saved Tapback preference also suppresses the opening reaction", async () => {
+  const sent = [];
+  const calls = [];
+  const state = initialState();
+  state.autonomy = { settings: { tapbacks: false } };
+  const worker = createWorker({
+    store: ownerReplayStore(state),
+    initialOwnerSettlement: state,
+    writeCheckIn: async ({ canReact }) => {
+      assert.equal(canReact, false);
+      return { reaction: "like", text: "I’ll check." };
+    },
+    react: async (...args) => { calls.push(args); return true; },
+    assistant: { async reply(_state, _text, hooks) {
+      assert.equal(hooks.react, undefined);
+      await setImmediate();
+      return "Done.";
+    } },
+    send: async text => { sent.push(text); },
+  });
+  await worker.arrive(6, "Compare the sources.", { chatId: 14 });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(sent, ["I’ll check.", "Done."]);
+});
+
+test("a relevant payment request exposes only a read-only Link handoff", async () => {
+  const calls = [];
+  const assistant = createAssistant({
+    mcp: createNullMcpClient(),
+    statePath: "ea/state",
+    paymentJudge: async (...args) => { calls.push(args); return "wallet_setup"; },
+    async complete(messages, tools) {
+      assert.ok(tools.some(tool => tool.function.name === "link_wallet_help"));
+      const result = messages.find(message => message.tool_call_id === "wallet");
+      if (!result) return call("link_wallet_help", {}, "wallet");
+      assert.match(result.content, /https:\/\/app\.link\.com\//);
+      return { content: "Open Link to add your card." };
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "Help me add a credit card.", { permissionChat: 14 }), "Open Link to add your card.");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ["payment_relevance", "Help me add a credit card.", { timeoutMs: 3000 }]);
+});

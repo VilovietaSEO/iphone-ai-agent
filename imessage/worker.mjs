@@ -134,6 +134,8 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let compacting;
   let retryCompactionAt = 0;
   let tapbackFailures = 0;
+  let tapbackPreference = true;
+  let tapbacksOffUntil = 0;
   let presenceCleanup;
   let condensing;
   let running;
@@ -184,7 +186,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return shutdownPromise;
   }
 
-  function rememberOwnerSettlement({ cursor, settledOwnerRows }) {
+  function rememberOwnerSettlement({ cursor, settledOwnerRows, autonomy }) {
+    tapbackPreference = autonomy?.settings?.tapbacks !== false;
+    tapbacksOffUntil = autonomy?.tapbackOffUntil ?? 0;
     highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
     ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
   }
@@ -618,12 +622,12 @@ ${link}`);
     let reactionDispatched = false;
     const noticed = noticePresence(rowid);
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
-    const tap = react && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
+    const tap = react && workerState.autonomy?.settings?.tapbacks !== false && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
         await noticed;
-        if (answered || checkIns.acknowledged || closing || presenceCleanup || rowid < highestOfferedOwnerRow) return false;
+        if (answered || checkIns.acknowledged || closing || presenceCleanup || !tapbackPreference || rowid < highestOfferedOwnerRow) return false;
         checkIns.suppressOpening();
         // imsg reacts to the latest or selected message. Text delivery waits once this starts.
         reactionDispatched = true;
@@ -986,8 +990,9 @@ ${link}`);
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     const checkIns = startTurnCheckIns({ asked: text, write: approval || permission ? undefined : writeCheckIn,
-      react: react && !exclusive && Number.isSafeInteger(origin.chatId) ? async reaction => {
-        if (!current() || tapbackFailures) return false;
+      react: react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
+          !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
+        if (!current() || !tapbackPreference || tapbacksOffUntil > now() || tapbackFailures) return false;
         try {
           return await react(origin.chatId, reaction, rowid);
         } catch {

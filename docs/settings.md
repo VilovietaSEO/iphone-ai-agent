@@ -85,7 +85,7 @@ The complete list, with every default, is in the [reference](reference.md#settin
 
 | Setting | Value | What you get |
 | --- | --- | --- |
-| `EA_TAPBACK` | `1` | The assistant can choose a standard tapback when a reaction fits your message. |
+| `EA_TAPBACK` | `1` | Enables native Tapbacks on the Mac. Text “Turn off Tapbacks” or “Turn Tapbacks back on” to change the saved preference for openings and replies. |
 | `EA_PRESENCE` | `1` | It opens your conversation in Messages when you text it, which marks your text as read and lets a tapback land, and it shows the typing dots while it works. |
 | `EA_PRESENCE` | `read` | The same without the typing dots. |
 
@@ -187,3 +187,16 @@ Set `EA_CODE_HARNESS=0` and restart to disable these tools. This keeps the insta
 - **Is the line switched on?** A line that starts with `#` is ignored.
 - **Read the log.** `~/Library/Logs/aa-personal-assistant.log` names a setting it could not accept and stops with the reason.
 - **Did a permission reset?** After a macOS, Terminal or Homebrew update, switch Full Disk Access for Terminal off and on again. See [permissions](getting-started.md#permissions-macos-will-ask-for).
+
+
+## Payment methods
+
+Add or manage cards in your [Link Wallet](https://app.link.com/). Keep card numbers and security codes out of Messages. When you ask for payment help, the assistant can point you to Link. Where the seller offers Link, review the merchant and amount and confirm the purchase yourself at checkout.
+
+## Link checkout
+
+Ask iPhone Agent for help with a payment or with adding a card to Link. Add and manage cards in [Link Wallet](https://app.link.com/). Keep card numbers and security codes out of Messages.
+
+For checkout, open a supported Stripe-hosted page in Familiar for Mac with Link Wallet connected. In Familiar’s Browser, choose **Take over**, then **Inspect Link checkout**. Ask Familiar to prepare a one-time Link payment for the inspected merchant and total. Review and approve the amount in Link. Back in Familiar, use **Hand approved payment to checkout** and confirm the handoff. Once the payment method appears, check the total and click **Pay** yourself. Repeat the review and confirmation for every payment.
+
+iPhone Agent guides you to the checkout handoff. Familiar is required for autofill.

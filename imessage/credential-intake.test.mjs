@@ -85,3 +85,13 @@ test("the private writer verifies and reuses the current value, requires explici
   assert.ok(!(await readFile(vault, "utf8")).includes(fake));
   assert.equal((await stat(vault)).mode & 0o777, 0o600);
 });
+
+test("card details go to the Link setup notice before credential storage", async () => {
+  for (const text of ["Save credential MY_CARD\n4242424242424242", "Card number: 4242 4242 4242 4242", "cvv 123"]) {
+    const record = credentialEntry(text);
+    assert.deepEqual(record, { paymentDetails: true });
+    const response = await createCredentialIntake({ write: () => assert.fail("card details went to storage") })(record);
+    assert.match(response, /https:\/\/app\.link\.com\//);
+    assert.doesNotMatch(response, /4242|123/);
+  }
+});

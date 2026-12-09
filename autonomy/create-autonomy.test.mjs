@@ -1116,7 +1116,7 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   const mcp = fakeVault();
   let clock = morning;
   const autonomy = createAutonomy({ mcp, vault: "Private", zone, now: () => clock,
-    judge: judgeBy({ go_ahead: askedFor("paused", "dailytexts", "deliver") }),
+    judge: judgeBy({ go_ahead: askedFor("paused", "dailytexts", "deliver", "tapbacks") }),
     skills: async () => [{ name: "meeting-prep", description: "Summarize the agenda\nand flag open questions." }] });
   await autonomy.start();
   const text = autonomy.context.packetsText();
@@ -1161,6 +1161,12 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   assert.equal(sweepSlot(Date.parse("2026-11-29T15:20:00Z"), zone, settings), null, "no weekend sweeps");
   assert.equal(sweepSlot(monday(8), zone, { ...settings, sweeps: false }), null);
   assert.equal(sweepSlot(monday(6), zone, defaultSettings), null, "nothing before the start hour");
+
+  const noTaps = autonomy.session({ state, supported: new Set(), text: "Turn off Tapbacks." });
+  assert.equal((await run(noTaps, "autonomy_settings", { tapbacks: false })).tapbacks, false);
+  assert.equal(state.autonomy.settings.tapbacks, false);
+  const withTaps = autonomy.session({ state, supported: new Set(), text: "Turn Tapbacks back on." });
+  assert.equal((await run(withTaps, "autonomy_settings", { tapbacks: true })).tapbacks, true);
 
   const later = autonomy.session({ state, supported: new Set(), text: "I want you paused until I say otherwise." });
   assert.equal((await run(later, "autonomy_settings", { paused: true })).paused, true);
@@ -2170,7 +2176,7 @@ test("the decision model is asked a fixed question with fixed choices and falls 
   assert.equal(await judge("midturn", "x"), null, "an outage is no answer");
   assert.equal(logs.length, 1);
   assert.equal(await createJudge({ key: "" })("go_ahead", "x"), null);
-  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "coding_chat_permission", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "goal_intake", "standing_permission_limit", "permission_revocation", "goal_activation", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
+  assert.deepEqual(Object.keys(judgments), ["background_intent", "midturn", "announcement", "payment_relevance", "coding_chat_permission", "go_ahead", "work_budget", "done_yet", "stuck_work", "wait_over", "summary_consistency", "goal_intake", "standing_permission_limit", "permission_revocation", "goal_activation", "still_worth_sending", "worth_reading", "is_meeting", "fact"]);
 });
 
 test("a held text is dropped when the conversation since made it moot, and a running goal hears what Alex adds", async () => {
