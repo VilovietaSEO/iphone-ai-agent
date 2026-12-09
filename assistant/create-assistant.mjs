@@ -226,7 +226,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, continuationNow = () => performance.now() }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -487,6 +487,13 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const todoRead = todos.find(tool => tool.name === "todo_list");
     const tools = new Map([...(deferred ? [] : scopedReads(artifacts, resumedContinuation)), ...authoring, ...todos,
       ...(runRequest ? [] : scheduleTools(state, now)), ...(runRequest ? [] : extras)].map(tool => [tool.name, tool]));
+    if (pilotMail && ((!runRequest && hooks?.permissionChat) || ownersTask || ownerGoal)) {
+      tools.set(pilotMail.replies.name, pilotMail.replies);
+      if (!runRequest) tools.set(pilotMail.inbox.name, pilotMail.inbox);
+      if (!runRequest && pilotMail.send && permissionRouter?.supports(pilotMail.send.name)) {
+        tools.set(pilotMail.send.name, pilotMail.send);
+      }
+    }
     if (!runRequest) tools.set("approval_status", { name: "approval_status", schema: z.strictObject({}), readOnly: true,
       description: "Read the owner's approval preference and the Messages commands for changing it.",
       run: async () => ({ mode: readApprovalMode ? await readApprovalMode() : approvalMode,
@@ -1312,6 +1319,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
               }
             } else if (effect(name) && made.has(`${name}\n${given[position]}`)) {
               result = { error: "You already made this exact change in this turn." };
+            } else if (name === pilotMail?.send?.name && hooks?.permissionChat && !runRequest) {
+              const proposal = await permissionRouter.prepare(name, parsed, { signal });
+              if (proposal) return { permissionReview: proposal };
+              result = { error: "I couldn’t verify the pilot inbox. I didn’t send anything." };
             } else if (!runRequest && acting.has(name) && hooks?.permissionChat && permissionRouter?.supports(name)) {
               const proposal = await permissionRouter.prepare(name, parsed, { signal });
               if (proposal) {

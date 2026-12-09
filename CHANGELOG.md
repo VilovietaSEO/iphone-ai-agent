@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-09
+
+### Added
+
+- Give iPhone Agent its own pilot email address. Read incoming mail from Messages, approve each outgoing email, and look up booking replies by their reference. See the [pilot email setup guide](docs/pilot-mail.md).
+
 ## [0.33.1] - 2026-12-09
 
 ### Fixed

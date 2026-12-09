@@ -723,6 +723,15 @@ Remove the leading "# " to use one.
 | `EA_E2B_BUILD_ID` | The verified build ID for the approved E2B template. | Empty |
 | `E2B_API_KEY` | Load the E2B key on the host from your credential store. The key is never sent to guest code. | Empty |
 
+### Pilot assistant mail settings
+
+| Setting | What it does | In the example file |
+| --- | --- | --- |
+| `EA_PILOT_MAIL_ALIAS` | The agent’s address on its own Mailgun mail domain. | Empty |
+| `EA_PILOT_MAILGUN_REGION` | Region of the pilot Mailgun domain (us or eu). Defaults to us. | Empty |
+| `EA_PILOT_MAILGUN_READ_KEY` | Restricted read API key for a dedicated pilot Mailgun account. | Empty |
+| `EA_PILOT_MAILGUN_SEND_KEY` | Optional domain sending key. Leave empty for a read-only pilot inbox. | Empty |
+
 ## Where things are kept
 
 The assistant keeps its working files in one data folder on the Mac, `~/Library/Application Support/Executive Text Data` unless `EA_DATA_DIR` names another. Three things live elsewhere.

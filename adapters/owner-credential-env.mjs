@@ -2,7 +2,8 @@ import { constants, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-export const configuredCredentialNames = ["IMESSAGE_OPENROUTER_KEY", "OPENROUTER_API_KEY", "VENICE_API_KEY", "XFIELD_API_KEY", "MCP_SCRAPER_API_KEY", "FAL_KEY"];
+export const configuredCredentialNames = ["IMESSAGE_OPENROUTER_KEY", "OPENROUTER_API_KEY", "VENICE_API_KEY", "XFIELD_API_KEY", "MCP_SCRAPER_API_KEY", "FAL_KEY",
+  "EA_PILOT_MAILGUN_READ_KEY", "EA_PILOT_MAILGUN_SEND_KEY"];
 const limit = 1024 * 1024;
 
 export function ownerCredentialPath(env) {

@@ -1,3 +1,4 @@
+import { createPilotMail, pilotMailConfig } from "./adapters/pilot-mail.mjs";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -819,8 +820,17 @@ function readRuntimeConfig(env, argv) {
   if (!modelPattern.test(chosenVoiceModel)) {
     throw new SetupError("EA_VOICE_MODEL must be an OpenRouter transcription model name such as provider/model.");
   }
+  let pilotMail;
+  if (env.EA_PILOT_MAIL_ALIAS || env.EA_PILOT_MAILGUN_REGION || env.EA_PILOT_MAILGUN_READ_KEY || env.EA_PILOT_MAILGUN_SEND_KEY) {
+    try {
+      pilotMail = pilotMailConfig({ alias: env.EA_PILOT_MAIL_ALIAS, region: env.EA_PILOT_MAILGUN_REGION,
+        readKey: env.EA_PILOT_MAILGUN_READ_KEY, sendKey: env.EA_PILOT_MAILGUN_SEND_KEY });
+    } catch {
+      throw new SetupError("Pilot mail needs its own address and Mailgun read key. The separate Mailgun sending key is optional.");
+    }
+  }
   return {
-    ...state, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    ...state, pilotMail, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     harness: mode === "run" ? harnessConfiguration(env, state.dataDir) : undefined,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
@@ -1070,7 +1080,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     if (config.harness) {
       const input = config.harness;
       const operations = [];
-      const selectedSecrets = [...Object.values(keys), input.remote.apiKey, scraperKey, config.falKey]
+      const selectedSecrets = [...Object.values(keys), input.remote.apiKey, scraperKey, config.falKey, config.pilotMail?.readKey, config.pilotMail?.sendKey]
         .filter(value => typeof value === "string" && value.length >= 6);
       const scrub = value => selectedSecrets.reduce((safe, secret) => safe.split(secret).join("[protected]"), credentials.scrub(value));
       if (input.packageManifest) {
@@ -1093,9 +1103,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       }
       harness = await createProductionHarness({ config: input, ownerStore: store, mcp, zone, scrub, log, registeredOperations: operations });
     }
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck,
+    const pilotMail = createPilotMail({ config: config.pilotMail });
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
+    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
