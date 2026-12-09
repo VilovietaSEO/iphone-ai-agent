@@ -124,6 +124,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let serialRunning = false;
   let scheduledRun;
   const ownerTurns = new Map();
+  const skillNotices = new Map();
   const work = new Set();
   const deadline = new AbortController();
   const captureShutdown = new AbortController();
@@ -694,6 +695,14 @@ ${link}`);
     try {
       answer = await assistant.reply(proposedWorkerState, text, { onProgress,
         deliveredMessages: checkIns.delivered,
+        skillsLoaded: (names, revisions) => {
+          let announced = skillNotices.get(originChat);
+          if (!announced) {
+            announced = new Map();
+            skillNotices.set(originChat, announced);
+          }
+          return checkIns.skillsLoaded(names, revisions, announced);
+        },
         onChecked: names => { turn.checkedSteps.push(...names); checkIns.onChecked(names); },
         activeRequests: () => [...ownerTurns.values()].filter(other => other !== turn && !other.controller.signal.aborted &&
           sharesActiveTurn(other, originChat))

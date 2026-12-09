@@ -1007,7 +1007,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir, dirname(credentialFile)] }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});
-    const agents = createCodingAgents({ dataDir, credentials, enabled: config.agentsEnabled, tailscale });
+    const agents = createCodingAgents({ dataDir, credentials, readOwnerState: async () => (await store.load()).state, enabled: config.agentsEnabled, tailscale });
     void servers.ready().catch(() => log("The added MCP servers could not be loaded."));
     const hub = withServers(mcp, servers);
     const tried = [];
@@ -1037,9 +1037,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       for (const call of reply?.tool_calls ?? []) tried.push(call.function?.name);
       return reply;
     };
+    const choiceJudge = config.judgeEnabled ? createChoiceJudge({ complete: (...args) => during("decisions", () => answer(...args)), log }) : undefined;
     const judge = !config.judgeEnabled ? undefined : descriptor.decisionsEndpoint && keys.openrouter
       ? createJudge({ key: keys.openrouter, log, onUsage: usage => ledger.record({ kind: "decisions", model: "jev", usage }) })
-      : createChoiceJudge({ complete: (...args) => during("decisions", () => answer(...args)), log });
+      : choiceJudge;
     const limit = config.transcriptEnabled ? await readCompactionLimit({
       limit: config.compactAt, model, catalog: configuredModels.catalogs[descriptor.id], log,
     }) : config.compactAt;
@@ -1093,7 +1094,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
+    const assistant = createAssistant({ permissionRouter, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-08
+
+### Added
+
+- Browse and read approved existing Codex and Claude Code chats. Send exact approved wording to the original session from Messages while it retains its own tool permissions. Codex requires native queue support, and Claude Code requires its channel enabled for the selected session. See the [coding chat setup guide](docs/coding-chats.md).
+
+### Fixed
+
+- Batch newly loaded skills into one Messages notice. An unchanged skill stays quiet when it loads again in the same worker session.
+
 ## [0.31.0] - 2026-12-08
 
 ### Added

@@ -1,5 +1,7 @@
+import { codingChatCommand, codingChatResult, codingChatTools } from "./coding-chats.mjs";
+import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -616,7 +618,7 @@ function folderOf(given) {
   return { folder: `${underHome ? "~" : ""}${parts.length ? "/" + parts.join("/") : ""}` };
 }
 
-export function createCodingAgents({ dataDir, credentials, execute = runProcess(false), start = runProcess(true), now = Date.now, home = homedir(), env = process.env, enabled = false, makeId = newId,
+export function createCodingAgents({ dataDir, credentials, readOwnerState, execute = runProcess(false), start = runProcess(true), now = Date.now, home = homedir(), env = process.env, enabled = false, makeId = newId,
   tailscale = createTailscale({ execute, home, env }) } = {}) {
   const computersDir = () => join(dataDir, "computers");
   const setupFiles = name => ({ mac: join(computersDir(), `connect-${name}.command`), linux: join(computersDir(), `connect-${name}.sh`) });
@@ -628,6 +630,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
   const childEnv = { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...Object.fromEntries(carried.map(name => [name, env[name]])) };
   const scrub = text => (credentials ? credentials.scrub(text) : String(text ?? ""));
   const messages = new Map();
+  const chatReferences = new Map();
   let queue = Promise.resolve();
   let checkedAt = -Infinity;
   let checking = false;
@@ -693,12 +696,12 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
     held[name] = { ...(held[name] ?? {}), lastReached: at, ...(agents ? { agents } : {}) };
   });
 
-  const sshArguments = computer => ["-i", keyFile(computer.name), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=accept-new",
+  const sshArguments = (computer, pinned) => ["-i", keyFile(computer.name), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", pinned ? "StrictHostKeyChecking=yes" : "StrictHostKeyChecking=accept-new",
     "-o", `UserKnownHostsFile=${knownHosts()}`, "-o", "ConnectTimeout=10", "-p", String(computer.port ?? 22), "-l", computer.user, "--", computer.address, remoteCommand];
-  const call = (computer, text, { launch = false, timeout = 60_000 } = {}) => {
+  const call = (computer, text, { launch = false, timeout = 60_000, pinned = false } = {}) => {
     const runner = launch ? start : execute;
     return computer.name === thisMac ? runner("/bin/sh", ["-s"], { input: text, env: childEnv, timeout })
-      : runner("/usr/bin/ssh", sshArguments(computer), { input: text, env: childEnv, timeout });
+      : runner("/usr/bin/ssh", sshArguments(computer, pinned), { input: text, env: childEnv, timeout });
   };
 
   async function probe(computer) {
@@ -833,7 +836,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
 
   return {
     enabled, check, finished, claimNotice, settleNotice, sendSetupFile,
-    tools({ state, run, ask, mayProceed, mutate = change => change(state) }) {
+    tools({ state, run, ask, askChat = ask, chatOrigin, mayProceed, mutate = change => change(state) }) {
       const talking = run === "conversation";
       const allowed = () => [...(state.autonomy?.settings?.agentFolders ?? [])];
       const keep = folders => mutate(target => {
@@ -882,6 +885,99 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
           return { connected: true, computer: name, address, user, agents: found.agents,
             ...(Object.keys(found.agents).length ? {} : { note: "Neither Codex nor Claude Code was found there. Alex installs one on that computer, then you connect it again to see it." }) };
         }) };
+
+      const currentState = () => readOwnerState ? readOwnerState() : state;
+      const sameEndpoint = (current, expected) => current?.name === expected.name &&
+        current.address === expected.address && current.user === expected.user && current.port === expected.port;
+      const chatScopes = current => current.autonomy?.settings?.codingChatScopes ?? [];
+      const changedChatAccess = new Map();
+      const authorizedChat = async action => {
+        try { return await askChat?.(action) === true; } catch { return false; }
+      };
+      const chatAccess = { name: "agent_chat_access",
+        schema: z.strictObject({ computer, agent: z.enum(["codex", "claude"]), access: z.enum(["read", "none"]) }),
+        description: "Record or revoke permission to browse and read one coding app's chats on one computer. Use only when the owner explicitly asks to allow or revoke that chat access. Sending still needs exact approval.",
+        run: safely(async ({ computer: name, agent, access }) => {
+          const target = await computerNamed(name);
+          if (!target) return { error: noComputer };
+          const action = access === "read" ? "Allow browsing and reading" : "Revoke browsing and reading";
+          if (!await authorizedChat({ type: access === "read" ? "allow_browse" : "revoke_browse", computer: name, app: agentTitles[agent], action })) {
+            return { error: "The chat permission was not recorded. Ask the owner once for explicit approval of this app and computer. Do not retry in this turn." };
+          }
+          const endpoint = JSON.stringify([target.address, target.user, target.port]);
+          mutate(current => {
+            const autonomy = autonomyOf(current);
+            const entries = chatScopes(current).filter(item => item.computer !== name || item.agent !== agent);
+            if (access === "read") entries.push({ computer: name, agent, endpoint, grant: randomBytes(16).toString("hex") });
+            autonomy.settings = { ...autonomy.settings, codingChatScopes: entries };
+          });
+          changedChatAccess.set(JSON.stringify([name, agent]), access);
+          return { computer: name, agent, access, ...(readOwnerState ? { effectiveAfterReply: true } : {}) };
+        }) };
+
+      const chatTools = codingChatTools({ computer, safely, perform: async (operation, args) => {
+        const { computer: name, agent, ref, cursor, project, query, archived, message } = args;
+        const target = await computerNamed(name);
+        if (!target) return { error: noComputer };
+        const endpoint = JSON.stringify([target.address, target.user, target.port]);
+        const pending = changedChatAccess.get(JSON.stringify([name, agent]));
+        if (pending && readOwnerState) return { error: pending === "read"
+          ? "The chat permission was recorded for this reply and takes effect once it is delivered. Finish the reply before looking up the chats."
+          : "The owner just revoked chat access. Do not read or send to that app." };
+        const findGrant = current => chatScopes(current).find(item => item.computer === name && item.agent === agent && item.endpoint === endpoint)?.grant;
+        const grant = findGrant(await currentState());
+        const allowedNow = async () => grant && sameEndpoint(await computerNamed(name), target) && findGrant(await currentState()) === grant;
+        if (!await allowedNow()) return { error: `Browsing ${agentTitles[agent]} chats on ${name} needs your permission first.` };
+        if (agent === "claude" && archived) return { error: "This Claude Code interface does not expose a separate archive." };
+        const matches = held => held?.expires > now() && held.name === name && held.agent === agent && held.endpoint === endpoint && held.grant === grant;
+        const resolved = ref ? chatReferences.get(ref) : null;
+        if (operation !== "list" && (!matches(resolved) || resolved.kind !== "chat")) {
+          return { error: "That chat reference expired or belongs to another computer or app. Find the chat again." };
+        }
+        const scope = JSON.stringify([operation, ref, project, query, archived]);
+        const previous = cursor ? chatReferences.get(cursor) : null;
+        if (cursor && (!matches(previous) || previous.kind !== "page" || previous.scope !== scope)) {
+          return { error: "That page belongs to a different listing or chat. Start the lookup again." };
+        }
+        if (operation === "send" && (!Number.isSafeInteger(chatOrigin?.sourceRow) || chatOrigin.sourceRow < 1 ||
+            !Number.isSafeInteger(chatOrigin?.chatId) || chatOrigin.chatId < 1)) {
+          return { error: "Sending to a coding app requires a verified direct owner message." };
+        }
+        if (operation === "send" && (!durableTextIsSafe(message) || scrub(message) !== message)) {
+          return { error: "The message contains protected information. Nothing was sent." };
+        }
+        if (operation === "send" && !await authorizedChat({ type: "send", computer: name, app: agentTitles[agent],
+          chat: resolved.title, project: resolved.project, message })) {
+          return { error: "This exact chat and message were not approved. Ask the owner to confirm and do not retry in this turn." };
+        }
+        const messageId = operation === "send" ? createHash("sha256").update(JSON.stringify([
+          chatOrigin.chatId, chatOrigin.sourceRow, endpoint, agent, resolved.id, message,
+        ])).digest("hex").slice(0, 32).replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5") : undefined;
+        const command = await codingChatCommand({ operation, agent, project, query, archived, message, messageId, id: resolved?.id, cursor: previous?.cursor });
+        if (!await allowedNow()) return { error: "The computer or chat permission changed before dispatch." };
+        if (operation === "send") {
+          if (resolved.sent?.has(messageId)) return { error: "This message was already submitted or its outcome was uncertain. Read the chat first." };
+          resolved.sent ??= new Set();
+          resolved.sent.add(messageId);
+        }
+        const raw = await call(target, command, { pinned: true, timeout: 27_000 });
+        const result = codingChatResult(raw?.stdout, operation);
+        if (!result) return { error: operation === "send"
+          ? "No delivery receipt came back. Check the original chat before sending again."
+          : raw?.code === 255 ? whyNot(raw.stderr) : "The app did not return a usable response on that computer." };
+        if (!await allowedNow()) return { error: "Chat access changed while the request was running." };
+        const remember = values => {
+          while (chatReferences.size >= 240) chatReferences.delete(chatReferences.keys().next().value);
+          const key = randomBytes(16).toString("hex");
+          chatReferences.set(key, { name, agent, endpoint, grant, expires: now() + 30 * minute, ...values });
+          return key;
+        };
+        if (result.chats) result.chats = result.chats.map(({ id, title, ...row }) =>
+          ({ ...row, title: scrub(title), project: scrub(row.project), ref: remember({ kind: "chat", id, title: scrub(title), project: scrub(row.project) }) }));
+        if (result.messages) result.messages = result.messages.map(item => ({ ...item, text: scrub(item.text) }));
+        if (result.next) result.next = remember({ kind: "page", scope, cursor: result.next });
+        return { computer: name, agent, ...result };
+      } });
 
       const setup = { name: "computer_setup_file",
         schema: z.strictObject({ name: computer.describe("The short name computer_connect will use for that computer: lower-case words joined by hyphens, such as macbook or studio-mini."),
@@ -950,6 +1046,10 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
           await rm(`${file}.pub`, { force: true });
           for (const made of Object.values(setupFiles(name))) await rm(made, { force: true });
           await changeComputers(all => { delete all[name]; });
+          mutate(current => {
+            const autonomy = autonomyOf(current);
+            autonomy.settings = { ...autonomy.settings, codingChatScopes: chatScopes(current).filter(entry => entry.computer !== name) };
+          });
           if (allowed().some(entry => entry.computer === name)) keep(allowed().filter(entry => entry.computer !== name));
           return { removed: name, keyPairDeleted: true,
             note: "What was set up on that computer is Alex's to remove. Tell him so: if he used the setup file, running his copy of it there with the word remove after it closes the door and takes the key line out; otherwise he deletes the line for this key from ~/.ssh/authorized_keys. With the key pair deleted here, that line no longer lets anything in." };
@@ -1082,7 +1182,7 @@ export function createCodingAgents({ dataDir, credentials, execute = runProcess(
           return { run: id, state: "stopped", ranFor: span(at - record.started), note: "Whatever it had already changed in the folder is still there." };
         }) };
 
-      return [...(talking ? [setup, connect] : []), list, ...(talking ? [remove, allow] : []), begin, status, history, ...(talking ? [stop] : [])];
+      return [...(talking ? [setup, connect] : []), list, ...(talking ? [remove, allow, chatAccess, ...chatTools] : []), begin, status, history, ...(talking ? [stop] : [])];
     },
   };
 }

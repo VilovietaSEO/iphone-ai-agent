@@ -1,6 +1,6 @@
 import { pageCheckRule } from "../preview/page-check-rule.mjs";
 
-export const skillFolderRule = "A skill can include scripts, references, templates, examples, and assets. Open its SKILL.md with load_skill, then open the supporting files that the task needs. When a skill calls for a bundled script, use its exact installed revision through run_code when offered. That script can read its own skill folder and use outputDirectory for temporary files. Save or deliver requested files through the tool that owns the destination, and verify the result before calling it saved.";
+export const skillFolderRule = "A skill can include scripts, references, templates, examples, and assets. Open its SKILL.md with load_skill, then open the supporting files that the task needs. Messages sends skill activation notices automatically. Keep your own texts focused on the task. When a skill calls for a bundled script, use its exact installed revision through run_code when offered. That script can read its own skill folder and use outputDirectory for temporary files. Save or deliver requested files through the tool that owns the destination, and verify the result before calling it saved.";
 
 const h1 = "# ";
 const h2 = "## ";

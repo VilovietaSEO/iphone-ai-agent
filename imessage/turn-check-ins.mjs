@@ -79,6 +79,14 @@ export function startTurnCheckIns({ asked, write, send, react, track, current, p
     suppressOpening: () => { openingSuppressed = true; },
     acceptedReaction: reaction => acceptedOpening(undefined, reaction),
     delivered: () => delivered.slice(),
+    async skillsLoaded(names, revisions, announced) {
+      if (controller.signal.aborted || !names.length) return;
+      const fresh = names.filter(name => !announced.has(name) || announced.get(name) !== revisions?.get(name));
+      if (!fresh.length) return;
+      for (const name of fresh) announced.set(name, revisions?.get(name));
+      const text = `${fresh.join(", ")} loaded`;
+      await send(text, "skills");
+    },
     onProgress(names) {
       started.push(...names);
       scheduleProgress();
