@@ -2984,3 +2984,31 @@ test("a relevant payment request exposes only a read-only Link handoff", async (
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], ["payment_relevance", "Help me add a credit card.", { timeoutMs: 3000 }]);
 });
+
+test("pilot mail drafts require the verified conversation and pass through the permission router", async () => {
+  const approved = [];
+  const send = { name: "pilot_mail_send", write: true, description: "Fixture send",
+    schema: z.strictObject({ to: z.email(), subject: z.string(), text: z.string() }) };
+  const read = name => ({ name, readOnly: true, description: "Fixture read", schema: z.strictObject({}) });
+  const assistant = createAssistant({
+    mcp: createNullMcpClient(), statePath: "ea/state",
+    pilotMail: { send, inbox: read("pilot_mail_inbox"), replies: read("pilot_mail_replies") },
+    permissionRouter: {
+      supports: name => name === send.name,
+      prepare: async (name, fields) => {
+        approved.push({ name, fields });
+        return { adapter: name, payload: JSON.stringify(fields), details: "Preview" };
+      },
+    },
+    async complete(_messages, tools) {
+      return tools.some(tool => tool.function.name === send.name)
+        ? call(send.name, { to: "desk@example.test", subject: "Booking", text: "Can you confirm?" })
+        : { content: "No pilot send available in this conversation." };
+    },
+  });
+  assert.match(await assistant.reply(initialState(), "Send from the pilot inbox."), /No pilot send/);
+  const result = await assistant.reply(initialState(), "Send from the pilot inbox.", { permissionChat: 14 });
+  assert.equal(result.permissionReview.adapter, send.name);
+  assert.deepEqual(approved, [{ name: send.name,
+    fields: { to: "desk@example.test", subject: "Booking", text: "Can you confirm?" } }]);
+});
