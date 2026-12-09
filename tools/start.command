@@ -1,11 +1,14 @@
 #!/bin/bash
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/runtime-path.sh"
 config_dir="${AA_CONFIG_DIR:-$HOME/.config/aa-personal-assistant}"
 env_file="$config_dir/env"
 lock="$config_dir/running"
 log_file="$HOME/Library/Logs/aa-personal-assistant.log"
 
 [ -f "$env_file" ] || { echo "No settings found at $env_file. Run install.sh first."; exit 1; }
+if brew_bin=$(find_homebrew 2>/dev/null); then add_homebrew_runtime "$brew_bin"; fi
+node_runtime_ready || { echo "A supported Node 24 runtime is missing. Run install.sh --dependencies-only to restore local dependencies."; exit 1; }
 mkdir -p "$(dirname "$log_file")"
 
 if ! mkdir "$lock" 2>/dev/null; then

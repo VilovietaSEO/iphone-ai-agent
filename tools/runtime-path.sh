@@ -1,0 +1,26 @@
+# Shared by the installer and the login launcher, which may start with a short PATH.
+find_homebrew() {
+  command -v brew || {
+    if [ -x /opt/homebrew/bin/brew ]; then printf '%s\n' /opt/homebrew/bin/brew
+    elif [ -x /usr/local/bin/brew ]; then printf '%s\n' /usr/local/bin/brew
+    else return 1
+    fi
+  }
+}
+
+node_runtime_ready() {
+  command -v node >/dev/null 2>&1 &&
+    node -e 'const path = require("node:fs").realpathSync(process.execPath); const supported = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@24)?\/[^/]+\/bin\/node$/.test(path) || path === "/usr/local/bin/node"; process.exit(process.versions.node.startsWith("24.") && supported ? 0 : 1)' >/dev/null 2>&1
+}
+
+add_homebrew_runtime() {
+  local brew_path=$1
+  local prefix
+  prefix=$("$brew_path" --prefix) || return
+  export PATH="$PATH:$prefix/bin"
+  if ! node_runtime_ready; then
+    local node_prefix
+    node_prefix=$("$brew_path" --prefix node@24) || return
+    export PATH="$node_prefix/bin:$PATH"
+  fi
+}

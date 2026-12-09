@@ -10,8 +10,7 @@ Once it is running, [the reference](reference.md) lists everything you can ask i
 
 - **A Mac that stays on**, running macOS 14 or newer. The assistant texts through the Messages app, so it cannot run on Windows, Linux or a server.
 - **Messages signed in on that Mac with an Apple Account that is not the one on your phone.** You text the assistant the way you would text a person, so it needs its own iMessage address. A second Apple Account with its own email address works.
-- **Node 24 or newer.** `brew install node` installs it.
-- **Google Chrome**, if you want the assistant to send PDF files. Everything else works without it.
+- **Homebrew**, when this Mac needs Node, imsg, GitHub CLI, or Chrome installed. The installer reuses working copies you already have.
 - **An account and key for your model provider.** OpenRouter is the default. Venice and xfield are also available. Your provider bills for model calls.
 - **An MCP Scraper account and key (recommended, not required).** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and it holds a background copy of the assistant's notes. Without it the assistant still runs, keeps its notes on the Mac, and works with the other tools you connect. Create a key at https://mcpscraper.dev
 
@@ -35,7 +34,9 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-The installer checks the Mac, installs `imsg` (the small program that talks to Messages) if you let it, and asks for your mobile number, your first name and your model provider's key. You can also supply an MCP Scraper key and vault name or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
+The installer verifies a supported Node 24 runtime, npm, imsg, GitHub CLI for skill imports, Chrome for PDF reports, and Apple's Python 3 for local scripts. It installs missing Homebrew packages and restores the JavaScript packages from the lockfile. It also downloads and launches Playwright Chromium for website verification. GitHub sign-in still happens separately when you want to import a private skill. If Apple opens its Command Line Tools installer, finish it and run the setup again. Use `./install.sh --dependencies-only` to repair dependencies before opening Messages or entering any account details.
+
+The installer asks for your mobile number, your first name, and your model provider's key. You can also supply an MCP Scraper key or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 
 Running it again is safe. It keeps the settings you already have.
 

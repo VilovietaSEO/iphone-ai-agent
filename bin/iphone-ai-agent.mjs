@@ -13,7 +13,7 @@ const help = `iPhone AI Agent ${version}
 
 Usage: iphone-ai-agent <command>
 
-  install   Set up this Mac: checks it, asks for your keys, and installs the background service
+  install [--dependencies-only]  Install prerequisites, then configure the assistant unless only dependencies were requested
   start     Run the assistant in this terminal
   credentials  Manage saved credentials in a private terminal
   version   Print the version
@@ -22,7 +22,7 @@ Guide: https://github.com/VilovietaSEO/iphone-ai-agent/blob/main/docs/getting-st
 `;
 
 const commands = {
-  install: () => spawnSync("bash", [join(root, "install.sh")], { stdio: "inherit" }).status ?? 1,
+  install: () => spawnSync("bash", [join(root, "install.sh"), ...process.argv.slice(3)], { stdio: "inherit" }).status ?? 1,
   start: () => {
     if (!existsSync(settings)) {
       console.error("No settings found. Run iphone-ai-agent install first.");

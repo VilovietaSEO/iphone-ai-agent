@@ -80,8 +80,8 @@ next property on the next host.
 - Run from any folder. The working folder is `./cloud-sites/<slug>/` under the current directory with
   `research/`, `facts.json`, `plan/`, `site/`, `captures/` and `site-record.json`; `./cloud-sites/
   network.json` holds every page deployed from that folder. Scripts that need Playwright resolve it
-  from `CLOUD_SITE_PLAYWRIGHT_PROJECT`, else the current directory if it has `node_modules/
-  playwright`, else `~/Desktop/bn-designer`; record which one was used. MCP Scraper calls cost credits
+  from the iPhone Agent installation by default. To use a different project, point
+  `CLOUD_SITE_PLAYWRIGHT_PROJECT` at the checkout that declares Playwright. Record which one was used. MCP Scraper calls cost credits
   and browser runs take minutes; batch what can be batched and never repeat a paid call whose artifact
   is already on disk. Scripts move bytes and count; the operator decides. Which questions the page answers, which proof
   is strong enough, what the brand's accent is when the site's CSS is ambiguous, whether a page passes
@@ -511,7 +511,7 @@ affected schema/canonical checks against the final local pages and sibling set. 
 AUDIT when a changed page region or interaction invalidates its prior evidence; record which checks
 were rerun or remain valid by dependency.
 
-14.2 Run [scripts/verify_deploy.mjs](scripts/verify_deploy.mjs) as `node ${CODEX_HOME:-$HOME/.codex}/skills/cloud-site/scripts/verify_deploy.mjs --project <playwright project> --out captures/verify --record site-record.json <url...>` over every deployed URL. It renders each at 1440 and 390, records status, title, failed or
+14.2 Run [scripts/verify_deploy.mjs](scripts/verify_deploy.mjs) as `node ${CODEX_HOME:-$HOME/.codex}/skills/cloud-site/scripts/verify_deploy.mjs --out captures/verify --record site-record.json <url...>` over every deployed URL. It renders each at 1440 and 390, records status, title, failed or
 4xx/5xx requests, horizontal overflow, robots meta, `X-Robots-Tag`, self-canonical, and a screenshot.
 It writes `captures/verify/verify.json` and exits non-zero when any URL is not clean or its directives
 do not permit `index_follow`. Inspect the host-root `/robots.txt` response once per host and record
