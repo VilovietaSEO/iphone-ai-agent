@@ -16,7 +16,7 @@ const { items: [item], ...scope } = normalizeResearchPlan(request);
 const excerpt = "The HTTP 429 Too Many Requests response signals rate limiting.";
 const response = (alter = {}) => ({ fields: [{ key: "reason", source: 1, value: "Too Many Requests", excerpt, ...alter }] });
 
-function fixture({ proposed = response(), patch, brokenHash, replayed = false, modelError } = {}) {
+function fixture({ proposed = response(), patch, brokenHash, replayed = false, modelError, modelProvider = "venice" } = {}) {
   const seen = [];
   const body = JSON.stringify({ url: sourceUrl, bodyMarkdown: `Reference\n${excerpt}` });
   const cut = 40;
@@ -38,17 +38,19 @@ function fixture({ proposed = response(), patch, brokenHash, replayed = false, m
       totalBytes: Buffer.byteLength(body), text: parts[args.offset ? 1 : 0], nextOffset: args.offset ? null : cut };
     assert.fail(`Unexpected provider call ${name}`);
   } };
-  const complete = async (messages, tools, { signal, provider }) => {
+  const complete = async (messages, tools, { signal, provider, toolChoice }) => {
     assert.ok(signal instanceof AbortSignal);
-    assert.equal(provider, "venice");
+    assert.equal(provider, modelProvider);
     assert.deepEqual(tools.map(tool => tool.function.name), ["record_research_fields"]);
+    assert.deepEqual(toolChoice, modelProvider === "venice"
+      ? { type: "function", function: { name: "record_research_fields" } } : undefined);
     assert.deepEqual(JSON.parse(messages[1].content).pages, [{ url: sourceUrl, text: `Reference\n${excerpt}` }]);
     if (modelError) throw modelError;
     return { tool_calls: [{ function: { name: "record_research_fields", arguments: JSON.stringify(proposed) } }] };
   };
   const run = createPublicResearchWorker({ mcp, complete, wait: () => {} });
   return { seen, run: () => run({ ...scope, item, goalId: "goal-fixture", revision: 1,
-    signal: new AbortController().signal, model: { provider: "venice" } }) };
+    signal: new AbortController().signal, model: { provider: modelProvider } }) };
 }
 
 test("a worker follows the extraction receipt and verifies exact source and quote", async () => {
@@ -67,6 +69,11 @@ test("a worker rejects an unsupported value, an invented excerpt, and a corrupte
   assert.deepEqual(await fixture({ proposed: response({ excerpt: "The server said Too Many Requests but meant nothing." }) }).run(),
     { status: "failure", reason: "unverified" });
   assert.deepEqual(await fixture({ brokenHash: true }).run(), { status: "failure", reason: "unavailable" });
+});
+
+test("an OpenRouter worker can choose the research tool without a forced request parameter", async () => {
+  const { run } = fixture({ modelProvider: "openrouter" });
+  assert.deepEqual(await run(), { status: "success", fields: { reason: { url: sourceUrl, excerpt, value: "Too Many Requests" } } });
 });
 
 test("model authorization failure remains distinct from source access", async () => {

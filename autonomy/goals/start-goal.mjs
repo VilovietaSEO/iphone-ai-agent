@@ -17,7 +17,7 @@ export const goalStartSchema = z.strictObject({
   notes: z.string().trim().min(1).max(3000).describe("Exactly where the work stands now: what is finished, what is left, and anything needed to pick it up."),
   startAfterMinutes: z.number().int().min(1).max(10_080).optional().describe("Wait this long before the first step. Use it to check back on something slow you just started, such as a job that takes twenty minutes."),
   waitFor: goalWaitRequestSchema.optional(),
-  research: researchRequestSchema.optional().describe("For an explicit request for wide or parallel public research only. List the independent public subjects Alex named, one shared brief that includes source requirements, and the same fields for every subject. Do not use for private or connected-account information."),
+  research: researchRequestSchema.optional().describe("For an explicit request for wide or parallel public research only. List the independent public subjects Andrew named, one shared brief with source requirements, and the facts to find for every subject. Each finding already includes its exact supporting excerpt and source link. Use for public information."),
   text: z.string().trim().min(1).max(300).describe("What to tell Alex right now, in one short text. Do not ask whether to continue."),
 }).refine(value => value.kind !== goalKind.loop || value.everyMinutes, "A loop needs everyMinutes.")
   .refine(value => value.mode !== "save" || (!value.waitFor && !value.startAfterMinutes), "A saved goal cannot have a timer or wait.")
