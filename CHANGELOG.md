@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-09
+
+### Fixed
+
+- Install missing Mac dependencies during setup and add a repair command that restores dependencies without touching account settings.
+
 ## [0.34.1] - 2026-12-09
 
 ### Fixed

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/runtime-path.sh"
 config_dir="${AA_CONFIG_DIR:-$HOME/.config/aa-personal-assistant}"
 env_file="$config_dir/env"
 agent_label="com.aa-personal-assistant"
@@ -31,29 +32,61 @@ step "Checking this Mac"
 [ "$(uname)" = "Darwin" ] || fail "The assistant texts through the Messages app, so it needs a Mac."
 macos=$(sw_vers -productVersion | cut -d. -f1)
 [ "$macos" -ge 14 ] || fail "macOS 14 or newer is needed. This Mac has $(sw_vers -productVersion)."
-command -v node >/dev/null 2>&1 || fail "Node is not installed. Install Node 24 or newer (for example: brew install node), then run this again."
-node_major=$(node -p 'process.versions.node.split(".")[0]')
-[ "$node_major" -ge 24 ] || fail "Node 24 or newer is needed. This Mac has $(node -v)."
+step "Checking Python for local scripts and credentials"
+if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+  /usr/bin/xcode-select --install || true
+  fail "Finish Apple's Command Line Tools installation, then run this again."
+fi
+apple_python=$(/usr/bin/xcrun --find python3 2>/dev/null) || fail "Update Apple's Command Line Tools to install Python 3."
+"$apple_python" -c 'import sys; sys.exit(sys.version_info.major != 3)' || fail "Apple's Python 3 could not be verified."
+
+brew_bin=$(find_homebrew || true)
+require_brew() {
+  [ -n "$brew_bin" ] || fail "Install Homebrew from https://brew.sh and run this again to install the missing Mac dependencies."
+}
+if [ -n "$brew_bin" ]; then add_homebrew_runtime "$brew_bin"; fi
+if ! node_runtime_ready || ! command -v npm >/dev/null 2>&1; then
+  require_brew
+  "$brew_bin" install node@24 || fail "Homebrew could not install Node 24 and npm."
+  node_prefix=$("$brew_bin" --prefix node@24)
+  export PATH="$node_prefix/bin:$PATH"
+fi
+node_runtime_ready && command -v npm >/dev/null 2>&1 || fail "A supported Node 24 runtime and npm could not be verified."
 say "macOS $(sw_vers -productVersion) and Node $(node -v) are fine."
 
 step "Checking imsg, the program that talks to Messages"
-imsg_bin=$(command -v imsg || true)
-[ -n "$imsg_bin" ] || { [ -x /opt/homebrew/bin/imsg ] && imsg_bin=/opt/homebrew/bin/imsg; } || true
-if [ -z "$imsg_bin" ]; then
-  if command -v brew >/dev/null 2>&1 && yes_to "imsg is not installed. Install it now with Homebrew?"; then
-    brew install steipete/tap/imsg
-    imsg_bin=$(command -v imsg)
-  else
-    fail "Install imsg first (brew install steipete/tap/imsg), then run this again."
-  fi
+if ! command -v imsg >/dev/null 2>&1; then
+  require_brew
+  "$brew_bin" install steipete/tap/imsg || fail "Homebrew could not install imsg."
 fi
+imsg_bin=$(command -v imsg) || fail "imsg could not be found after installation."
 say "imsg is at $imsg_bin."
+
+step "Checking GitHub CLI for skill imports"
+if ! command -v gh >/dev/null 2>&1; then
+  require_brew
+  "$brew_bin" install gh || fail "Homebrew could not install GitHub CLI for skill imports."
+fi
+gh --version >/dev/null || fail "GitHub CLI could not be verified."
+
+step "Checking Chrome for PDF reports"
+chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+if [ ! -x "$chrome" ]; then
+  require_brew
+  "$brew_bin" install --cask google-chrome || fail "Homebrew could not install Chrome for PDF reports."
+fi
+[ -x "$chrome" ] || fail "Chrome was not found in /Applications after installation."
 
 step "Installing the assistant's packages"
 if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
   (cd "$here" && npm ci --no-audit --no-fund)
 else
   (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
+fi
+
+if [ "${1:-}" = "--dependencies-only" ]; then
+  say "Local dependencies verified. Run install.sh without the flag to configure the assistant."
+  exit 0
 fi
 
 step "Your settings"
