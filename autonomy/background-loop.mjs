@@ -33,6 +33,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let cached;
   let busy = false;
   let reviewWork;
+  let reviewRetryAt = 0;
   let learnRetryAt = 0;
   let recentMemoryWork;
   let recentMemoryRetryAt = 0;
@@ -665,8 +666,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const { state, revision } = await store.load();
       const a = autonomyOf(state);
       const reviews = a.discretionaryReviews ?? [];
-      if (reviewSignal?.aborted || now() >= expiresAt || a.paused ||
-          (reviews.at(-1)?.slot ?? -1) >= slot) return;
+      if ((reviews.at(-1)?.slot ?? -1) >= slot) {
+        cached = structuredClone(state);
+        return;
+      }
+      if (reviewSignal?.aborted || now() >= expiresAt || a.paused) return;
       a.discretionaryReviews = [...reviews.map(item => item.outcome === "started"
         ? { ...item, outcome: "interrupted", finishedAt: now() } : item), { slot, outcome: "started" }].slice(-12);
       return saveCached(state, revision);
@@ -711,11 +715,13 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   }
 
   function startReview(at) {
-    if (!discretionaryReviews || reviewWork || reviewSignal?.aborted) return;
+    if (!discretionaryReviews || reviewWork || reviewSignal?.aborted || at < reviewRetryAt) return;
     const slot = discretionaryReviewSlot(at, zone);
-    if (slot === null || (cached.autonomy?.discretionaryReviews?.at(-1)?.slot ?? -1) >= slot || attempted.review === slot) return;
-    attempted.review = slot;
+    if (slot === null || (cached.autonomy?.discretionaryReviews?.at(-1)?.slot ?? -1) >= slot) return;
     reviewWork = trackBackground(runReview(slot).catch(() => {
+      // A rejected storage call may have committed. The next attempt checks
+      // the durable claim before it runs the model.
+      reviewRetryAt = now() + minute;
       recordDiagnostic("autonomy_pass_failed");
       log("Discretionary review did not finish.");
     }).finally(() => { reviewWork = undefined; }));
