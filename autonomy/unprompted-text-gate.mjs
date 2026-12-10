@@ -1,8 +1,9 @@
 import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { offersFor } from "./offers/proactive-offers.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { autonomyOf, calendarCoverageMs, settingsOf } from "./autonomy-state.mjs";
+import { autonomyOf, calendarCoverageMs, canReviewInterest, settingsOf } from "./autonomy-state.mjs";
 import { wallTime } from "./schedules.mjs";
+import { goalNeedsReview } from "./goals/goal.mjs";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -64,11 +65,17 @@ export function projectGateMeetings(state, now) {
   return meetings;
 }
 
+function deliveryClock(gate, now, zone) {
+  const dayAt = localDay(now, zone);
+  return {
+    ...(gate.day === dayAt ? {} : { day: dayAt, sent: 0, prepared: 0 }),
+    keys: (gate.keys ?? []).filter(item => item.at >= now - 7 * day),
+  };
+}
+
 function gateOf(state, now, zone) {
   const g = autonomyOf(state).gate;
-  const today = localDay(now, zone);
-  if (g.day !== today) Object.assign(g, { day: today, sent: 0, prepared: 0 });
-  g.keys = (g.keys ?? []).filter(item => item.at >= now - 7 * day);
+  Object.assign(g, deliveryClock(g, now, zone));
   g.outbox ??= [];
   g.rollup ??= [];
   g.log ??= [];
@@ -120,10 +127,11 @@ export function settleOffers(state, ids, status, reason) {
   for (const offer of offersFor(state, ids)) Object.assign(offer, { status, ...(reason ? { reason } : {}) });
 }
 
-export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, interestGoalId, scheduleRun, reviewSlot }, { now, zone }) {
+export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, interestGoalId, interestId, scheduleRun, reviewSlot }, { now, zone }) {
   const g = gateOf(state, now, zone);
   if (g.keys.some(told => told.key === key)) return false;
   const item = { id: randomUUID(), key, kind, message: message.trim().slice(0, 1200), urgent, createdAt: now,
+    ...(interestId ? { interestId } : {}),
     ...(expiresAt ? { expiresAt } : {}), ...(interestGoalId ? { interestGoalId } : {}), ...(scheduleRun ? { scheduleRun } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}), ...(reviewSlot === undefined ? {} : { reviewSlot }) };
   const rest = g.outbox.filter(held => held.key !== key);
   while (document && rest.filter(held => held.document).length >= 3) {
@@ -151,6 +159,40 @@ export function rollUp(state, lines, { now, zone }) {
 export const noticeUnderCleanup = (state, item) => workUnderCleanup(state, "notice", item.id)
   || item.offerIds?.some(id => workUnderCleanup(state, "offer", id))
   || workUnderCleanup(state, "goal", item.interestGoalId) || workUnderCleanup(state, "schedule", item.scheduleRun?.id);
+
+export function staleReviewSubject(state, goalId, interestId, at) {
+  if (interestId && !canReviewInterest(state, interestId, at)) return "interest_inactive";
+  if (goalId && (workUnderCleanup(state, "goal", goalId) ||
+      !state.autonomy?.goals?.some(goal => goal.id === goalId && goalNeedsReview(goal)))) return "already_handled";
+  return null;
+}
+
+export function staleReviewNotice(state, item, { now, observedOwnerAt = 0, pendingOwnerMessages = false }) {
+  const lastOwnerAt = Math.max(state.autonomy?.gate?.lastOwnerAt ?? 0, observedOwnerAt, state.history?.at(-1)?.at ?? 0);
+  return item.expiresAt <= now ? "window_expired"
+    : pendingOwnerMessages || lastOwnerAt > item.createdAt ? "new_owner_activity"
+    : staleReviewSubject(state, item.interestGoalId, item.interestId, now);
+}
+
+// A read-only explanation for the current queue. It must never admit a text
+// or promote a historical review to a delivery receipt.
+export function queuedReviewDelivery(state, review, { now, zone }) {
+  if (review.outcome !== "queued" || review.delivery) return undefined;
+  const gate = state.autonomy?.gate;
+  const item = gate?.outbox?.find(notice => notice.reviewSlot === review.slot);
+  if (!item) return { status: "missing_queue_record" };
+  if (state.autonomy.paused) return { status: "held", reason: "reviews paused" };
+  if (noticeUnderCleanup(state, item)) return { status: "held", reason: "review cleanup pending" };
+  const stale = staleReviewNotice(state, item, { now });
+  if (stale) return { status: "awaiting_queue_cleanup", reason: stale };
+  const decision = judge(item, { ...gate, ...deliveryClock(gate, now, zone) }, {
+    now, zone, window: deliveryWindow(settingsOf(state)), limits: limitsOf(state),
+    meetings: availabilityMeetings(state, now),
+  });
+  if (decision.action === "hold") return { status: "held", reason: decision.reason };
+  if (decision.action === "drop") return { status: "awaiting_queue_cleanup", reason: decision.reason };
+  return { status: "queued" };
+}
 
 export function release(state, { now, zone, window, canReleaseOffer = () => false }) {
   const g = gateOf(state, now, zone);

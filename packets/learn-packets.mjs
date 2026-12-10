@@ -1,3 +1,4 @@
+import { oneTimeLocationUse } from "../privacy/location-use.mjs";
 import { z } from "zod";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
 import { keepSupportedItems } from "./keep-supported-items.mjs";
@@ -5,7 +6,7 @@ import { learnedItemsSchema } from "./learned-items-schema.mjs";
 import { loadPacketSkill } from "./load-packet-skill.mjs";
 import { contextPacketSpecs, packetNames } from "./packet-registry.mjs";
 
-export const learningInstructions = "You maintain one context packet about Alex. Read the completed exchanges and call save_learned. Each item needs quote: Alex's exact words from one of his messages that support it. Write each line as one plain sentence with names and dates. Prefer action replace, with match set to the existing line, over adding a competing line. Skip one-off tasks, transient questions, anything only the assistant said, quoted third parties, pasted documents, hypotheticals, credentials and inferred traits.";
+export const learningInstructions = `You maintain one context packet about Alex. Read the completed exchanges and call save_learned. Each item needs quote: Alex's exact words from one of his messages that support it. Write each line as one plain sentence with names and dates. Prefer action replace, with match set to the existing line, over adding a competing line. Skip one-off tasks, transient questions, anything only the assistant said, quoted third parties, pasted documents, hypotheticals, credentials and inferred traits. ${oneTimeLocationUse}`;
 
 const maxItems = 8;
 const timeoutMs = 40_000;

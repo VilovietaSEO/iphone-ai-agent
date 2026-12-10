@@ -1,0 +1,1 @@
+export const oneTimeLocationUse = "Keep a location shared for one request within that request. Do not carry the place, coordinates, or an inference about the owner’s whereabouts into standing memory, learned interests, background reviews, or unrelated work. Retain a lasting place preference only when the owner explicitly states it as lasting.";

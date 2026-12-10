@@ -5333,9 +5333,139 @@ test("daytime review status reports its next local slot and respects pause witho
   assert.equal(paused.recent[0].outcome, "quiet");
 });
 
+test("daytime review status explains a live hold and distinguishes it from a saved delivery", async () => {
+  const initial = fresh();
+  const slot = Date.parse("2026-12-10T16:00:00Z");
+  const at = slot + 25 * minute;
+  const autonomy = autonomyOf(initial);
+  autonomy.discretionaryReviews = [
+    { slot: slot - 120 * minute, outcome: "queued", reason: "useful_finding" },
+    { slot, outcome: "queued", reason: "useful_finding" },
+    { slot: slot - 240 * minute, outcome: "queued", reason: "useful_finding", delivery: "accepted", deliveryAt: slot - 235 * minute },
+  ].sort((left, right) => left.slot - right.slot);
+  autonomy.gate.lastOwnerAt = at - 2 * minute;
+  submit(initial, { kind: "look", message: "Private fixture draft", key: eventKey("fixture-queued"),
+    reviewSlot: slot, expiresAt: slot + 60 * minute }, { now: at - minute, zone });
+
+  const fixture = lifecycleFixture({ initial, at, mail: false, discretionaryReviews: true });
+  await fixture.restart();
+  const current = async () => (await fixture.status("reviews")).recent;
+  const [accepted, legacy, queued] = await current();
+  assert.equal(accepted.delivery, "accepted");
+  assert.equal(accepted.queue, undefined);
+  assert.deepEqual(legacy.queue, { status: "missing_queue_record" });
+  assert.equal(queued.reason, "useful_finding");
+  assert.deepEqual(queued.queue, { status: "held", reason: "just talked" });
+  assert.doesNotMatch(JSON.stringify(queued), /Private fixture draft/u);
+  assert.deepEqual(fixture.deliveries, []);
+  assert.equal(fixture.saves.length, 0);
+
+  let saved = await fixture.read();
+  saved.state.autonomy.gate.lastOwnerAt = at;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "awaiting_queue_cleanup", reason: "new_owner_activity" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastOwnerAt = undefined;
+  saved.state.autonomy.gate.sent = 3;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "daily budget" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.day = "2026-12-09";
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "queued" });
+  assert.equal((await fixture.read()).state.autonomy.gate.day, "2026-12-09");
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastSentAt = at - 9 * minute;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "spacing" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastSentAt = undefined;
+  saved.state.autonomy.gate.meetings = [{ start: at - minute, end: at + 10 * minute }];
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "in a meeting" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.settings = { deliverFrom: "10:00" };
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "outside hours" });
+
+  fixture.at = slot + 60 * minute;
+  assert.deepEqual((await current()).at(-1).queue, { status: "awaiting_queue_cleanup", reason: "window_expired" });
+  assert.equal((await fixture.read()).state.autonomy.gate.outbox.length, 1);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
+test("daytime review retries an unsaved claim once it can read current state again", async () => {
+  const slot = Date.parse("2026-12-09T16:00:00Z");
+  const fixture = lifecycleFixture({ at: slot, mail: false, discretionaryReviews: true });
+  let failClaim = true;
+  fixture.beforeSave = state => {
+    if (failClaim && state.autonomy?.discretionaryReviews?.at(-1)?.outcome === "started") {
+      failClaim = false;
+      throw new Error("Fixture could not save the review claim");
+    }
+  };
+  fixture.script.push(call("report_discretionary_review", { disposition: "quiet", reason: "already_handled" }));
+  const loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  assert.equal((await fixture.read()).state.autonomy.discretionaryReviews, undefined);
+  assert.equal(fixture.saves.length, 1);
+  await loop.tick();
+  assert.equal(fixture.saves.length, 1, "retry waits for the backoff");
+  fixture.at += minute;
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.deepEqual((await fixture.read()).state.autonomy.discretionaryReviews, [
+    { slot, outcome: "quiet", reason: "already_handled", sources: [], finishedAt: fixture.at },
+  ]);
+  assert.equal(fixture.script.length, 0);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
+test("daytime review never repeats a claim after an ambiguous save already committed", async () => {
+  const slot = Date.parse("2026-12-09T16:00:00Z");
+  const fixture = lifecycleFixture({ at: slot, mail: false, discretionaryReviews: true });
+  fixture.afterSave = state => {
+    if (state.autonomy?.discretionaryReviews?.at(-1)?.outcome === "started") {
+      throw new Error("Fixture lost the save acknowledgment");
+    }
+  };
+  let runs = 0;
+  fixture.beforeRun = () => { runs++; };
+  const loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  fixture.at += minute;
+  await loop.tick();
+  await fixture.background;
+  assert.deepEqual((await fixture.read()).state.autonomy.discretionaryReviews, [{ slot, outcome: "started" }]);
+  assert.equal(fixture.saves.length, 1);
+  assert.equal(runs, 0);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
+test("daytime review sees the most recent dropped interests when context is full", () => {
+  const state = fresh();
+  state.autonomy = { interests: Array.from({ length: 9 }, (_, index) => ({
+    id: gateFixtureId(index + 1), title: `Dropped fixture ${index}`, quote: "Drop this one.",
+    at: morning - (10 - index) * minute, status: "dismissed",
+  })) };
+  const tail = buildTail({ state, now: morning, zone, task: { discretionaryReview: true } });
+  assert.match(tail, /Dropped interests to leave alone\n- "Dropped fixture 8"/);
+  assert.doesNotMatch(tail, /Dropped fixture 0/);
+});
+
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };
+  const goalId = gateFixtureId(89);
+  const interestId = gateFixtureId(90);
   const finding = { disposition: "look", evidenceId: "source", eventKey: "fixture changed",
     message: "The benchmark now includes the long-input case.",
     nextStep: "I can run our sample against that baseline." };
@@ -5346,8 +5476,37 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
   const retained = { status: "done", result: { url: benchmark, artifact: { artifactId: artifact, mimeType: "application/json" } } };
   const failed = { status: "failed", error: "Fixture unavailable" };
   const options = [
+    { name: "an active saved interest without a goal can receive a useful text",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "an interest dismissed during the source check is skipped before queueing",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissDuringRead: true, outcome: "skipped", reason: "interest_inactive" },
+    { name: "a saved queued finding drops after restart when the interest is dismissed",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissAfterQueue: true, outcome: "skipped", reason: "interest_inactive" },
+    { name: "dismissing an interest at the delivery claim returns the text's budget",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissAtClaim: true, outcome: "skipped", reason: "interest_inactive" },
     { name: "quiet after successful read", source: extracted, decision: quiet, outcome: "quiet", reason: "no_material_change" },
     { name: "unavailable source", source: failed, decision: quiet, outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a marked source error cannot substantiate a text even when a body is returned",
+      source: { ...extracted, isError: true }, decision: finding, finishUnavailable: true,
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "quiet after a marked source error is recorded as incomplete",
+      source: { ...extracted, isError: true }, decision: quiet,
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "quiet after a partial source read is recorded as incomplete",
+      source: { ...extracted, partial: true }, decision: quiet,
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "an exact alternate source can settle a failed check quietly",
+      source: extracted, first: failed, decision: { ...quiet, evidenceId: "source" },
+      outcome: "quiet", reason: "no_material_change" },
+    { name: "a quiet result without evidence leaves a failed check incomplete",
+      source: extracted, first: failed, decision: quiet,
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a quiet result cannot use a failed read as recovery evidence",
+      source: extracted, first: failed, decision: { ...quiet, evidenceId: "failed-source" },
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a read before a later failure does not prove recovery",
+      source: extracted, last: failed, decision: { ...quiet, evidenceId: "source" },
+      outcome: "incomplete", reason: "source_unavailable" },
     { name: "empty extraction cannot substantiate a finding", source: { status: "done", result: { url: benchmark, bodyMarkdown: " " } },
       decision: finding, finishUnavailable: true, outcome: "incomplete", reason: "source_unavailable" },
     { name: "a different exact source can substantiate the finding after a failed read", source: extracted, first: failed,
@@ -5374,6 +5533,14 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     { name: "new owner text after the delivery claim withdraws it before dispatch",
       source: extracted,
       decision: finding, ownerTextAtClaim: true, outcome: "skipped", reason: "new_owner_activity" },
+    { name: "an open linked goal can receive a useful text",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "a goal closed during the review is skipped before queueing",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeDuringRead: true, outcome: "skipped", reason: "already_handled" },
+    { name: "a queued finding is skipped when its goal closes without owner text",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeAfterQueue: true, outcome: "skipped", reason: "already_handled" },
+    { name: "closing a linked goal during the delivery claim returns the text's budget",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeAtClaim: true, outcome: "skipped", reason: "already_handled" },
   ];
   for (const example of options) await t.test(example.name, async () => {
     const mcp = fakeVault();
@@ -5387,7 +5554,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     const priorCall = mcp.call;
     mcp.call = async (name, args) => {
       if (name === "extract_url") {
-        if (args.url === upstream) return example.first;
+        if (args.url === upstream) return example.first ?? example.last;
         return example.job ? { status: "queued", jobId: "fixture-extract" } : example.source;
       }
       if (name === "extract_url_status" && args.jobId === "fixture-extract") return example.source;
@@ -5398,9 +5565,50 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
     const reviewTime = Date.parse("2026-12-09T16:00:00Z");
     const priorSend = reviewTime - 50 * minute;
-    if (example.ownerTextAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
+    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
       keys: [{ key: eventKey("previously sent"), at: priorSend }] } };
+    if (example.linkedGoal) {
+      initial.autonomy ??= {};
+      initial.autonomy.goals = [{ id: goalId, title: "Check the benchmark", asked: "Compare the long-input case",
+        objective: "Evaluate the current benchmark", status: "saved", notes: "", steps: 0, failures: 0,
+        createdAt: priorSend, updatedAt: priorSend }];
+    }
+    if (example.linkedInterest) {
+      initial.autonomy ??= {};
+      initial.autonomy.interests = [{ id: interestId, title: "Long-input benchmarks",
+        quote: "I'd like to see how it handles longer input.", status: "inferred", at: priorSend }];
+    }
     const fixture = lifecycleFixture({ initial, at: reviewTime, mail: false, mcp, discretionaryReviews: true });
+    async function closeGoal() {
+      const { state, revision } = await fixture.read();
+      state.autonomy.goals[0].status = "done";
+      await fixture.save(state, revision);
+    }
+    async function dismissInterest() {
+      const { state, revision } = await fixture.read();
+      state.autonomy.interests[0].status = "dismissed";
+      await fixture.save(state, revision);
+    }
+    if (example.dismissDuringRead) {
+      const fetch = mcp.call;
+      mcp.call = async (name, args) => {
+        if (name === "extract_url") await dismissInterest();
+        return fetch(name, args);
+      };
+    }
+    if (example.dismissAtClaim) fixture.beforeSave = state => {
+      if (state.autonomy?.discretionaryReviews?.[0]?.delivery === "attempted") state.autonomy.interests[0].status = "dismissed";
+    };
+    if (example.closeDuringRead) {
+      const fetch = mcp.call;
+      mcp.call = async (name, args) => {
+        if (name === "extract_url") await closeGoal();
+        return fetch(name, args);
+      };
+    }
+    if (example.closeAtClaim) fixture.beforeSave = state => {
+      if (state.autonomy?.discretionaryReviews?.[0]?.delivery === "attempted") state.autonomy.goals[0].status = "done";
+    };
     if (example.delivery === "unknown") fixture.deliver = async () => "unknown";
     if (example.ownerArrivalDuringRead) {
       const fetch = mcp.call;
@@ -5421,6 +5629,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.job) fixture.script.push(call("extract_url", { url: benchmark }, "start"),
       call("extract_url_status", { jobId: "fixture-extract" }, "source"));
     else fixture.script.push(call("extract_url", { url: benchmark }, example.artifactText ? "stored" : "source"));
+    if (example.last) fixture.script.push(call("extract_url", { url: upstream }, "failed-source"));
     if (example.artifactText) fixture.script.push(messages => {
       const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "stored").content);
       assert.equal(handled.data.result.artifact.artifactId, artifact);
@@ -5431,11 +5640,32 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       assert.equal(handled.evidenceId, example.finishUnavailable ? undefined : "source");
       return report(example.decision);
     });
+    else if (example.linkedGoal) fixture.script.push(messages => {
+      assert.ok(messages.some(message => message.content?.includes(JSON.stringify({
+        id: goalId, title: "Check the benchmark", status: "saved",
+      }))), "the review sees the goal ID it is expected to cite");
+      return report(example.decision);
+    });
+    else if (example.linkedInterest) fixture.script.push(messages => {
+      assert.ok(messages.some(message => message.content?.includes(`interestId ${interestId}`)));
+      return report(example.decision);
+    });
     else fixture.script.push(report(example.decision));
     if (example.finishUnavailable) fixture.script.push(report({ disposition: "unavailable" }));
-    const loop = await fixture.restart();
+    let loop = await fixture.restart();
     await loop.tick();
     await fixture.background;
+    if (example.dismissAfterQueue) {
+      const { state } = await fixture.read();
+      assert.equal(state.autonomy.gate.outbox[0].interestId, interestId);
+      assert.equal(state.autonomy.discretionaryReviews[0].outcome, "queued");
+      await dismissInterest();
+      loop = await fixture.restart();
+    }
+    if (example.closeAfterQueue) {
+      assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
+      await closeGoal();
+    }
     if (example.newerText) {
       assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
       fixture.at += 1000;
@@ -5462,7 +5692,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       const nextMorning = structuredClone((await fixture.read()).state);
       assert.deepEqual(takeRollup(nextMorning, { now: fixture.at + 24 * 60 * minute, zone }), []);
     }
-    if (example.ownerTextAtClaim) {
+    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) {
       const { state } = await fixture.read();
       const gate = state.autonomy.gate;
       assert.equal(gate.sent, 1, "the pre-dispatch cancellation returns only the canceled text's budget");

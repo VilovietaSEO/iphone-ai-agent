@@ -103,7 +103,7 @@ test("a slow flush is cancelled and does not prevent archive commit", async t =>
   t.after(() => rm(dir, { recursive: true, force: true }));
   let observedSignal;
   const transcript = createTranscript({
-    dir, keep: 20, archiveTimeoutMs: 5,
+    dir, keep: 20, archiveFlushTimeoutMs: 5,
     beforeArchive: async (_, signal) => {
       observedSignal = signal;
       await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));

@@ -40,5 +40,22 @@ export function reviewWorkerContext(state, rewrite, stamp) {
     patches.push({ target: { category, id, version: stamp([id, changes]), action: "rewrite" },
       write: () => { owner[property] = after; } });
   }
+  const routing = state.permissionRouting;
+  const shareRequests = (routing?.requests ?? []).filter(({ adapter, payload }) =>
+    adapter === "share_expense_file" && typeof payload === "string" && rewrite(payload) !== payload);
+  if (shareRequests.length) {
+    const id = stamp(["forget worker context", "pending expense shares"]);
+    const codes = new Set(shareRequests.map(request => request.code));
+    patches.push({
+      target: { category: "context", id, version: stamp([id, shareRequests]), action: "rewrite" },
+      write: () => {
+        routing.requests = routing.requests.map(request => {
+          if (!codes.has(request.code)) return request;
+          const { payload, grantLabel, ...cleared } = request;
+          return { ...cleared, status: "blocked", settledAt: cleared.settledAt ?? cleared.requestedAt };
+        });
+      },
+    });
+  }
   return patches;
 }

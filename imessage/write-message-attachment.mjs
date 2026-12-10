@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { chartHtml, chartSchema } from "../charts/chart.mjs";
+import { expenseSplitterHtml } from "./expense-splitter.mjs";
 import MarkdownIt from "markdown-it";
 import {
   Document, ExternalHyperlink, HeadingLevel, LevelFormat, Packer, Paragraph,
@@ -204,7 +205,11 @@ export async function writeMessageAttachment(directory, attachment, { rendererEx
     return path;
   }
   if (format === "html") {
-    await writeFile(path, chartHtml(chartSchema.parse(attachment.chart)), { mode: 0o600 });
+    if (attachment.expenseSplitter && attachment.chart) throw new Error("Choose one interactive file.");
+    const html = attachment.expenseSplitter
+      ? expenseSplitterHtml(attachment.expenseSplitter)
+      : chartHtml(chartSchema.parse(attachment.chart));
+    await writeFile(path, html, { mode: 0o600 });
     return path;
   }
   const body = attachment.markdown.replace(/^#\s+([^\n]+)\n+/, (heading, text) =>

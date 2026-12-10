@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { ownerNamer } from "../assistant/owner-name.mjs";
 import { ensureOwnerContext, ownerContextPath } from "../adapters/memory-store.mjs";
 import { loadSkill, skillCatalog, useOwnerName } from "../skill-system/skills.mjs";
 import { fillSettings, launchAgent } from "./write-settings.mjs";
+import { configuredImsg } from "../imessage/imsg-binary.mjs";
 
 test("the owner's name is a setting: instructions and tools use it, and nothing he was sent is rewritten", async () => {
   let seen;
@@ -91,7 +92,7 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   const brew = join(root, "brew");
   const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
   function run(functionName, path, env = process.env) {
-    return execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, functionName, path], { env, encoding: "utf8" });
+    return execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3" "$4"', "dependency test", runtime, functionName, path, imsg], { env, encoding: "utf8" });
   }
   await writeFile(imsg, '#!/bin/sh\n[ "$*" = "send --help" ] || exit 9\nprintf "  --json\\n"\n', { mode: 0o700 });
   assert.throws(() => run("imsg_runtime_ready", imsg), { status: 1 });
@@ -99,7 +100,72 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   assert.doesNotThrow(() => run("imsg_runtime_ready", imsg));
   await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(), "upgrade steipete/tap/imsg");
+  await writeFile(imsg, '#!/bin/sh\nexit 1\n');
+  assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(),
+    "upgrade steipete/tap/imsg\nreinstall steipete/tap/imsg");
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
+});
+
+test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-gh-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gh = join(root, "gh");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, action, brew], {
+    env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
+  });
+  assert.throws(() => run("github_cli_ready"), { status: 127 });
+  await writeFile(gh, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("github_cli_ready"), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_gh").trim(), "reinstall gh");
+  assert.equal(run("repair_homebrew_gh", { FORMULA_STATUS: "1" }).trim(), "install gh");
+  await writeFile(gh, '#!/bin/sh\n[ "$1" = --version ]\n');
+  assert.doesNotThrow(() => run("github_cli_ready"));
+});
+
+test("a broken npm triggers toolchain recovery even when Node works", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-node-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const npm = join(root, "npm");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", `
+    . "$1"
+    node_runtime_ready() { return 0; }
+    "$2" "$3"
+  `, "dependency test", runtime, action, brew], {
+    env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
+  });
+
+  assert.throws(() => run("node_toolchain_ready"), { status: 127 });
+  await writeFile(npm, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("node_toolchain_ready"), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_node").trim(), "reinstall node@24");
+  assert.equal(run("repair_homebrew_node", { FORMULA_STATUS: "1" }).trim(), "install node@24");
+  await writeFile(npm, '#!/bin/sh\n[ "$1" = --version ]\n');
+  assert.doesNotThrow(() => run("node_toolchain_ready"));
+});
+
+test("the installer and worker use the same native Messages binary and honor an override", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-imsg-choice-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const settings = join(root, "settings.env");
+  const entry = fileURLToPath(new URL("../imessage/imsg-binary.mjs", import.meta.url));
+  const run = (value, file = settings, script = entry) => execFileSync(process.execPath, [script, file], {
+    env: { ...process.env, IMSG_BIN: value }, encoding: "utf8",
+  });
+  assert.equal(configuredImsg({}, "arm64"), "/opt/homebrew/bin/imsg");
+  assert.equal(configuredImsg({}, "x64"), "/usr/local/bin/imsg");
+  assert.equal(run(""), configuredImsg({}));
+  await writeFile(settings, 'IMSG_BIN="/custom tools/imsg"\n');
+  assert.equal(run(""), "/custom tools/imsg");
+  assert.equal(run("/env/imsg"), configuredImsg({ IMSG_BIN: "/env/imsg" }));
+  const linkedEntry = join(root, "imsg-binary.mjs");
+  await symlink(entry, linkedEntry);
+  assert.equal(run("", settings, linkedEntry), "/custom tools/imsg");
 });
 
 test("launch repairs once with the existing installer and starts only after dependencies pass", async t => {
@@ -107,7 +173,7 @@ test("launch repairs once with the existing installer and starts only after depe
   t.after(() => rm(root, { recursive: true, force: true }));
   const prepare = fileURLToPath(new URL("./prepare-launch.sh", import.meta.url));
   await writeFile(join(root, "install.sh"), `
-    printf '%s %s\n' "$1" "$AA_CONFIG_DIR" >> "$(dirname "$0")/repairs"
+    printf '%s %s\n' "$1" "$AA_DEPENDENCY_SETTINGS_FILE" >> "$(dirname "$0")/repairs"
     [ "$REPAIR_MODE" != fail ] || exit 9
     if [ "$REPAIR_MODE" != incomplete ]; then touch "$(dirname "$0")/ready"; fi
   `);
@@ -115,14 +181,14 @@ test("launch repairs once with the existing installer and starts only after depe
     . "$1"
     find_homebrew() { return 1; }
     launch_dependencies_ready() { [ -f "$1/ready" ]; }
-    prepare_launch "$2" "$2/settings/env"
+    prepare_launch "$2" "$2/settings/custom.env"
   `, "launcher test", prepare, root], { env: { ...process.env, REPAIR_MODE: mode } });
   assert.throws(() => run("fail"), { status: 9 });
   assert.throws(() => run("incomplete"), { status: 1 });
   run();
   run();
   assert.deepEqual((await readFile(join(root, "repairs"), "utf8")).trimEnd().split("\n"),
-    Array(3).fill(`--dependencies-only ${root}/settings`));
+    Array(3).fill(`--dependencies-only ${root}/settings/custom.env`));
 });
 
 test("the readiness check rejects a stale transitive package even if the direct dependency is current", async t => {
@@ -135,10 +201,75 @@ test("the readiness check rejects a stale transitive package even if the direct 
     "node_modules/direct": { version: "1.0.0", integrity: "direct" },
     "node_modules/nested": { version: "2.0.0", integrity: "nested" },
   };
-  await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages }));
-  await writeFile(installed, JSON.stringify({ packages: { ...packages, "node_modules/nested": { version: "1.9.0" } } }));
+  await writeFile(join(root, "npm-shrinkwrap.json"), JSON.stringify({ packages }));
+  for (const [path, entry] of Object.entries(packages)) {
+    await mkdir(join(root, path));
+    await writeFile(join(root, path, "package.json"), JSON.stringify({ version: entry.version }));
+  }
   const run = () => execFileSync(process.execPath, [check], { cwd: root, stdio: "pipe" });
+  run(); // npm need not produce a hidden lockfile in a dependency install.
+  const nested = join(root, "node_modules", "nested", "package.json");
+  await writeFile(nested, JSON.stringify({ version: "1.9.0" }));
+  assert.throws(run, { status: 1 });
+  await writeFile(nested, JSON.stringify({ version: "2.0.0" }));
+  await writeFile(installed, JSON.stringify({ packages: { ...packages, "node_modules/nested": { version: "1.9.0" } } }));
   assert.throws(run, { status: 1 });
   await writeFile(installed, JSON.stringify({ packages }));
   run();
+});
+
+test("Chrome setup detects a broken executable and repairs the Homebrew cask", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-chrome-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const chrome = join(root, "Google Chrome");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, path, installed = "0") => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"',
+    "dependency test", runtime, action, path], {
+    encoding: "utf8", env: { ...process.env, CASK_STATUS: installed },
+  });
+
+  assert.throws(() => run("chrome_runtime_ready", chrome), { status: 1 });
+  await writeFile(chrome, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("chrome_runtime_ready", chrome), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "$CASK_STATUS"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_chrome", brew).trim(), "reinstall --cask google-chrome");
+  assert.equal(run("repair_homebrew_chrome", brew, "1").trim(), "install --cask google-chrome");
+  await writeFile(chrome, '#!/bin/sh\n[ "$1" = --version ] || exit 9\nprintf "Google Chrome 158.0.1\\n"\n');
+  assert.doesNotThrow(() => run("chrome_runtime_ready", chrome));
+});
+
+test("Chromium repair replaces cached files using the installed Playwright CLI", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-playwright-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const playwright = join(root, "node_modules", "playwright");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  await mkdir(playwright, { recursive: true });
+  await writeFile(join(playwright, "package.json"), JSON.stringify({
+    name: "playwright", exports: { "./package.json": "./package.json" },
+  }));
+  await writeFile(join(playwright, "cli.js"), `
+    if (JSON.stringify(process.argv.slice(2)) !== '["install","--force","chromium"]') process.exit(9);
+    console.log("replacement requested");
+  `);
+  assert.equal(execFileSync("/bin/bash", ["-c", '. "$1"; repair_playwright_chromium', "browser repair", runtime], {
+    cwd: root, encoding: "utf8",
+  }).trim(), "replacement requested");
+});
+
+test("package readiness checks every dependency declared by an installed package", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-package-readiness-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packaged = join(root, "node_modules", "iphone-ai-agent");
+  const dependency = join(root, "node_modules", "declared-runtime");
+  await mkdir(join(packaged, "tools"), { recursive: true });
+  await mkdir(dependency);
+  await writeFile(join(packaged, "package.json"), JSON.stringify({ dependencies: { "declared-runtime": "1.0.0" } }));
+  const check = join(packaged, "tools", "check-runtime-packages.mjs");
+  await writeFile(check, await readFile(new URL("./check-runtime-packages.mjs", import.meta.url)));
+  await writeFile(join(dependency, "package.json"), JSON.stringify({ name: "declared-runtime", version: "1.0.0", main: "index.js" }));
+  const run = () => execFileSync(process.execPath, [check], { stdio: "pipe" });
+  assert.throws(run, /Cannot load the declared runtime package declared-runtime/);
+  await writeFile(join(dependency, "index.js"), "module.exports = 1;");
+  assert.doesNotThrow(run);
 });

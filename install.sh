@@ -1,10 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd -P)
 . "$here/tools/runtime-path.sh"
 config_dir="${AA_CONFIG_DIR:-$HOME/.config/aa-personal-assistant}"
 env_file="$config_dir/env"
+if [ "${1:-}" = "--dependencies-only" ]; then
+  env_file="${AA_DEPENDENCY_SETTINGS_FILE:-$env_file}"
+fi
 agent_label="com.aa-personal-assistant"
 agent_file="$HOME/Library/LaunchAgents/$agent_label.plist"
 
@@ -37,9 +40,8 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
   /usr/bin/xcode-select --install || true
   fail "Finish Apple's Command Line Tools installation, then run this again."
 fi
-/usr/bin/git --version >/dev/null || fail "Git could not run. Repair Apple's Command Line Tools."
-apple_python=$(/usr/bin/xcrun --find python3 2>/dev/null) || fail "Update Apple's Command Line Tools to install Python 3."
-"$apple_python" -c 'import sys; sys.exit(sys.version_info.major != 3)' || fail "Apple's Python 3 could not be verified."
+apple_git_ready || fail "Git could not run. Repair Apple's Command Line Tools."
+apple_python_ready || fail "Update Apple's Command Line Tools to install a working Python 3."
 
 brew_bin=$(find_homebrew || true)
 require_brew() {
@@ -58,68 +60,57 @@ require_brew() {
   add_homebrew_runtime "$brew_bin"
 }
 if [ -n "$brew_bin" ]; then add_homebrew_runtime "$brew_bin"; fi
-if ! node_runtime_ready || ! command -v npm >/dev/null 2>&1; then
+if ! node_toolchain_ready; then
   require_brew
-  "$brew_bin" install node@24 || fail "Homebrew could not install Node 24 and npm."
-  node_prefix=$("$brew_bin" --prefix node@24)
-  export PATH="$node_prefix/bin:$PATH"
+  if ! node_toolchain_ready; then
+    repair_homebrew_node "$brew_bin" || fail "Homebrew could not install or repair Node 24 and npm."
+    add_homebrew_node "$brew_bin" || fail "Could not find Homebrew's Node 24 installation."
+  fi
 fi
-node_runtime_ready && command -v npm >/dev/null 2>&1 || fail "A supported Node 24 runtime and npm could not be verified."
+node_toolchain_ready || fail "A working supported Node 24 runtime and npm could not be verified."
 say "macOS $(sw_vers -productVersion) and Node $(node -v) are fine."
 
 step "Checking imsg, the program that talks to Messages"
-imsg_bin="${IMSG_BIN:-}"
-if [ -f "$env_file" ]; then
-  imsg_bin=$(node --input-type=module -e '
-    import { readFileSync } from "node:fs";
-    import { parseEnv } from "node:util";
-    process.stdout.write(process.env.IMSG_BIN ?? parseEnv(readFileSync(process.argv[1], "utf8")).IMSG_BIN ?? "");
-  ' "$env_file") || fail "Could not read the configured Messages tool."
-fi
-configured_imsg="$imsg_bin"
-if [ -z "$imsg_bin" ]; then
-  if [ -f "$env_file" ]; then imsg_bin=/opt/homebrew/bin/imsg
-  else imsg_bin=$(command -v imsg || true)
-  fi
-fi
+imsg_bin=$(node "$here/imessage/imsg-binary.mjs" "$env_file") || fail "Could not read the configured Messages tool."
 if ! imsg_runtime_ready "$imsg_bin"; then
-  if [ -n "$configured_imsg" ]; then
-    case "$configured_imsg" in
-      /opt/homebrew/bin/imsg|/usr/local/bin/imsg) ;;
-      *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
-    esac
-  fi
+  case "$imsg_bin" in
+    /opt/homebrew/bin/imsg|/usr/local/bin/imsg) ;;
+    *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
+  esac
   require_brew
-  repair_homebrew_imsg "$brew_bin" || fail "Homebrew could not install or update imsg."
-  if [ ! -f "$env_file" ] && [ -z "$configured_imsg" ]; then
-    imsg_bin="$("$brew_bin" --prefix)/bin/imsg"
-  fi
+  repair_homebrew_imsg "$brew_bin" "$imsg_bin" || fail "Homebrew could not install or update imsg."
   imsg_runtime_ready "$imsg_bin" || fail "The selected imsg still lacks --no-sms-fallback. Check the path in your settings."
 fi
 say "imsg is at $imsg_bin."
 
 step "Checking GitHub CLI for skill imports"
-if ! command -v gh >/dev/null 2>&1; then
+if ! github_cli_ready; then
   require_brew
-  "$brew_bin" install gh || fail "Homebrew could not install GitHub CLI for skill imports."
+  repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
+  hash -r
 fi
-gh --version >/dev/null || fail "GitHub CLI could not be verified."
+github_cli_ready || fail "GitHub CLI could not run after repair. Check whether another gh on PATH is shadowing it."
 
 step "Checking Chrome for PDF reports"
-chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-if [ ! -x "$chrome" ]; then
+if ! chrome_runtime_ready "$mac_chrome"; then
   require_brew
-  "$brew_bin" install --cask google-chrome || fail "Homebrew could not install Chrome for PDF reports."
+  repair_homebrew_chrome "$brew_bin" || fail "Homebrew could not install or repair Chrome for PDF reports."
+  chrome_runtime_ready "$mac_chrome" || fail "Chrome in /Applications could not run after setup."
 fi
-[ -x "$chrome" ] || fail "Chrome was not found in /Applications after installation."
 
-step "Installing the assistant's packages"
-if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
-  (cd "$here" && npm ci --ignore-scripts --no-audit --no-fund) ||
+step "Checking the assistant's packages"
+(
+  cd "$here"
+  if node_packages_ready >/dev/null 2>&1; then exit 0; fi
+  if [ ! -f package-lock.json ] && [ ! -f npm-shrinkwrap.json ]; then
+    version=$(node -p 'require("./package.json").version')
+    archive="https://github.com/VilovietaSEO/iphone-ai-agent/archive/refs/tags/v$version.tar.gz"
+    fail "The npm-managed installation is incomplete. For a public release, run npm install -g --ignore-scripts $archive. For a custom build, reinstall the original package."
+  fi
+  npm ci --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
-else
-  (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
-fi
+  node_packages_ready || fail "The assistant's packages could not be verified after installation."
+)
 
 step "Checking Playwright Chromium for website verification"
 (
@@ -128,12 +119,7 @@ step "Checking Playwright Chromium for website verification"
     node "$here/tools/check-playwright.mjs"
   }
   if ! browser_ready >/dev/null 2>&1; then
-    playwright_cli=$(node --input-type=module -e '
-      import { fileURLToPath } from "node:url";
-      const manifest = import.meta.resolve("playwright/package.json");
-      process.stdout.write(fileURLToPath(new URL("./cli.js", manifest)));
-    ') || fail "Playwright is missing from the installed npm packages."
-    node "$playwright_cli" install chromium || fail "Playwright could not download Chromium."
+    repair_playwright_chromium || fail "Playwright could not download or replace Chromium."
     browser_ready || fail "Playwright could not launch Chromium after setup."
   fi
 )
