@@ -534,7 +534,7 @@ test("a scope-specific build grant works in background and keeps provider tokens
   await call("site_file_write", { project: acme.name, path: "npm-shrinkwrap.json", content: "{}" });
   assert.equal((await call("site_project_task", { project: acme.name, task: "install" }, "goal")).exitCode, 0);
   assert.equal((await call("site_project_task", { project: acme.name, task: "build" }, "goal")).exitCode, 0);
-  const install = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"];
+  const install = ["ci", "--include=dev", "--include=optional", "--ignore-scripts", "--no-audit", "--no-fund"];
   assert.deepEqual(ran.map(item => item.args), [install, install, ["run", "build"]]);
   assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
 });
@@ -573,7 +573,7 @@ test("an approved Next.js preview restores missing locked dependencies before st
   assert.match((await run()).error, /preview could not run/);
   assert.match((await run()).error, /preview could not run/);
   assert.equal(await readFile(launches, "utf8"), "preview\npreview\n");
-  assert.deepEqual(ran.map(item => item.args), Array.from({ length: 2 }, () => ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]));
+  assert.deepEqual(ran.map(item => item.args), Array.from({ length: 2 }, () => ["ci", "--include=dev", "--include=optional", "--ignore-scripts", "--no-audit", "--no-fund"]));
   assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
 });
 

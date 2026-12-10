@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Project setup and Next.js preview recovery install locked development and optional dependencies so local build and test tools are available even when npm defaults to a production-only install.
+
 ## [0.40.4] - 2026-12-10
 
 ### Fixed
