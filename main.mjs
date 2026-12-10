@@ -1017,15 +1017,15 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   }
   const knownPaths = listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath });
   const pendingStandingCleanup = await createPacketCleanupFence(dataDir).read();
-  const { memoryPort, replicated, database: notesDatabase, noteExports, conflictCopies } = chooseMemoryBackend({
+  const { memoryPort, replicated, database: notesDatabase, noteExports, conflictCopies, localState } = chooseMemoryBackend({
     backend, mcp, vault, dataDir, log,
-    paths: knownPaths, heldPaths: pendingStandingCleanup.map(({ name }) => packetCleanupPath(name)),
+    paths: knownPaths, statePath: path, heldPaths: pendingStandingCleanup.map(({ name }) => packetCleanupPath(name)),
   });
   if (connectionFailed && vault && backend === memoryBackend.auto && !(await hasSavedNotes(memoryPort, knownPaths))) {
     throw new SetupError(restoreFailedMessage);
   }
   await replicated?.start().catch(error => { throw error.message === restoreFailedMessage ? new SetupError(error.message) : error; });
-  const store = memoryStore(memoryPort, { vault, path, owner, zone });
+  const store = memoryStore(memoryPort, { vault, path, owner, zone, localState });
   const abort = new AbortController();
   let stopService;
   const stop = () => {

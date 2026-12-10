@@ -6,12 +6,12 @@ import { stepFailureSchema } from "./step-failure.mjs";
 const at = z.number().int().nonnegative();
 const text = max => z.string().max(max);
 
-export const maxGoals = 8;
 export const goalStatus = Object.freeze({ saved: "saved", active: "active", blocked: "blocked", ready: "ready", done: "done", cancelled: "cancelled" });
 export const goalOutcome = Object.freeze({ completed: "completed", needsInput: "needs_input", exhausted: "exhausted", failed: "failed" });
 export const goalDelivery = Object.freeze({ pending: "pending", attempted: "attempted", accepted: "accepted", unknown: "unknown", notRequired: "not_required" });
 export const goalOrigin = Object.freeze({ inferred: "inferred" });
 export const goalKind = Object.freeze({ goal: "goal", loop: "loop" });
+export const goalIntakeChoiceLimit = 8;
 export const goalBudgets = Object.freeze([24, 48, 64, 88, 112, 136]);
 export const wrapUpKind = Object.freeze({ sendWhatExists: "send_what_exists", askHim: "ask_him" });
 
@@ -78,10 +78,3 @@ export const goalRevision = goal => goal.revision ?? 0;
 export const goalNeedsReview = goal => [goalStatus.saved, goalStatus.active, goalStatus.blocked].includes(goal?.status);
 export const goalCompletedForReview = goal => goal?.status === goalStatus.done && goal.executionOutcome === goalOutcome.completed;
 export const runningGoals = state => (state.autonomy?.goals ?? []).filter(goal => goal.status === goalStatus.active);
-
-export function addGoal(goals, goal) {
-  if (goals.length < maxGoals) return [...goals, goal];
-  const index = goals.findIndex(item => (item.status === goalStatus.done || item.status === goalStatus.cancelled) &&
-    item.deliveryOutcome !== goalDelivery.pending);
-  return index < 0 ? null : [...goals.slice(0, index), ...goals.slice(index + 1), goal];
-}

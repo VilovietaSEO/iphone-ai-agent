@@ -6,14 +6,15 @@ import { hasSavedNotes, restoreFailedMessage } from "./saved-notes.mjs";
 
 const shutdownWaitMs = 5000;
 
-export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, heldPaths = [], log = () => {}, flushDelayMs = 2000, retryMs = 60000, maxWaitMs = 10000, now = Date.now }) {
+export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, heldPaths = [], localOnlyPaths = [], log = () => {}, flushDelayMs = 2000, retryMs = 60000, maxWaitMs = 10000, now = Date.now }) {
   let timer;
   let maxTimer;
   let running;
   let stopped = false;
   const reconciled = new Set();
   const held = new Set(heldPaths);
-  const allowed = path => !held.has(path);
+  const localOnly = new Set(localOnlyPaths);
+  const allowed = path => !held.has(path) && !localOnly.has(path);
   const nextTry = new Map();
 
   const clearTimer = () => {
@@ -77,6 +78,7 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     const result = await localMemory.call(name, args);
     if (name === memoryTool.put && result.ok === true) {
       const path = result.note.path.replace(/\.md$/, "");
+      if (localOnly.has(path)) return result;
       ledger.enqueue(path, result.note.revision);
       if (allowed(path)) {
         schedule(flushDelayMs, { replace: true });

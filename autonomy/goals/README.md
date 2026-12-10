@@ -4,11 +4,13 @@ Work the assistant carries on by itself after a reply, one step at a time, until
 
 A **goal** works toward a finished result. A **loop** repeats the same pass on a clock until an end the owner named. Both are saved in the same shape and run the same way.
 
+The default local worker stores each goal as a separate record in SQLite. Its first state save after an upgrade moves existing goals into those records in the same transaction as the worker state. Each goal keeps its own progress and next eligible time.
+
 ## How one goal runs
 
 1. The assistant starts it with `goal_start`, giving what finished looks like (or, for a loop, when it should end). If the owner has not said and it is not plain from the request, the assistant asks that one thing first.
 2. The decision model sizes it: 24, 48, 64, 88, 112 or 136 steps. With no answer it gets 24.
-3. The background loop runs one step at a time. A step is one working session of the assistant, of up to 60 model calls.
+3. The background loop picks the oldest ready goal for each step. Waiting goals keep their places and wake times while ready goals advance. A step is one working session of the assistant, of up to 60 model calls.
 4. Every 24 steps the step has to hand back an update written for the owner. It is texted while the next step starts.
 5. When the steps are used, the decision model is asked whether what finished looks like has been met. If it has, the work ends with the last update. If not, it is given a new size and carries on.
 
@@ -62,7 +64,6 @@ A goal recovers at most three times. With no answer from the decision model it s
 | --- | --- | --- |
 | Steps between updates | 24 | The owner, by text, for one goal or all of them |
 | Steps of background work a day | 144 | The owner, by text |
-| Goals running at once | 3 | Fixed |
 | Failed steps in a row before the stuck decision | 12 | Fixed |
 | Checks of one wait before the stuck decision | 72 | Fixed |
 | Recoveries for one goal | 3 | Fixed |

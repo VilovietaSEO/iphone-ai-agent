@@ -83,7 +83,7 @@ export function isWorkerStateUnavailable(error) {
   return error instanceof WorkerStateError && (error.code === "state-unavailable" || error.code === "state-invalid");
 }
 
-export function memoryStore(mcp, { vault, path, owner, zone }) {
+export function memoryStore(mcp, { vault, path, owner, zone, localState }) {
   const address = { vault, path };
   const normalizedPath = value => typeof value === "string" && value.replace(/\.md$/, "") === path.replace(/\.md$/, "");
   const hasNoteProof = ({ conflict, note }) => (conflict === undefined || conflict === false) &&
@@ -99,6 +99,12 @@ export function memoryStore(mcp, { vault, path, owner, zone }) {
     let raw;
     try {
       raw = JSON.parse(note.content);
+      if (result.goals?.length) {
+        if (!raw?.autonomy || !Array.isArray(raw.autonomy.goals) || raw.autonomy.goals.length) {
+          throw new Error("Conflicting worker goal snapshots.");
+        }
+        raw.autonomy.goals = result.goals;
+      }
     } catch {
       throw new WorkerStateError("state-invalid");
     }
@@ -111,6 +117,21 @@ export function memoryStore(mcp, { vault, path, owner, zone }) {
 
   async function lookup() {
     try {
+      if (localState) {
+        const local = localState.get();
+        if (local.ok || local.error !== "note not found" || !localState.readLegacy) return local;
+        const legacy = await localState.readLegacy(address);
+        if (legacy?.ok !== true) return legacy;
+        const latest = localState.get();
+        if (latest.ok) return latest;
+        const { state } = decode(legacy);
+        try {
+          await save(state);
+        } catch (error) {
+          if (!localState.get().ok) throw error;
+        }
+        return localState.get();
+      }
       return mcp.callWhole ? await mcp.callWhole("memory_get", address) : await mcp.call("memory_get", address);
     } catch {
       throw new WorkerStateError("state-unavailable");
@@ -123,6 +144,8 @@ export function memoryStore(mcp, { vault, path, owner, zone }) {
 
   async function save(state, revision) {
     const snapshot = structuredClone(stateSchema.parse(state));
+    const goals = localState ? snapshot.autonomy?.goals : undefined;
+    if (goals) snapshot.autonomy.goals = [];
     const fits = () => Buffer.byteLength(JSON.stringify(snapshot)) <= 85_000;
     for (const receipts of [snapshot.emailHeartbeat?.seen, snapshot.activity, snapshot.autonomy?.lookups,
       snapshot.autonomy?.changes]) {
@@ -158,7 +181,9 @@ export function memoryStore(mcp, { vault, path, owner, zone }) {
     const content = JSON.stringify(snapshot);
     let result;
     try {
-      result = await mcp.call("memory_put", { ...address, content,
+      result = localState
+        ? localState.put({ content, baseRevision: revision ?? 0, goals: goals ?? [] })
+        : await mcp.call("memory_put", { ...address, content,
         ...(revision === undefined ? { title: "iPhone AI Agent worker state", props: { embed: false } } : { baseRevision: revision }),
       });
     } catch {
@@ -170,6 +195,7 @@ export function memoryStore(mcp, { vault, path, owner, zone }) {
     if (!isRecord(result) || result.ok !== true || !hasNoteProof(result)) {
       throw new WorkerStateError("state-write-unconfirmed");
     }
+    if (goals) snapshot.autonomy.goals = goals;
     const acknowledgedRevision = result.note.revision;
     if (revision === undefined || acknowledgedRevision > revision) return { state: snapshot, revision: acknowledgedRevision };
     // Secure vaults can acknowledge a replacement without returning a higher

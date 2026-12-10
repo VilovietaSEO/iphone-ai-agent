@@ -31,7 +31,7 @@ export function createSqliteMemory({ database, now = Date.now, log = () => {}, a
     return { ok: true, note: { path: `${key}.md`, content: parsed.data.content, revision: parsed.data.revision } };
   }
 
-  function put(args) {
+  function put(args, writeRelated) {
     const checked = validateMemoryPath(args?.path);
     if (!checked.ok) return { ok: false, error: checked.error };
     if (typeof args.content !== "string") return { ok: false, error: "content must be text" };
@@ -47,6 +47,7 @@ export function createSqliteMemory({ database, now = Date.now, log = () => {}, a
       }
       revision = current + 1;
       upsert.run(key, args.content, revision, now());
+      writeRelated?.(key);
       database.exec("COMMIT");
     } catch (error) {
       if (database.isTransaction) database.exec("ROLLBACK");
@@ -67,5 +68,24 @@ export function createSqliteMemory({ database, now = Date.now, log = () => {}, a
     return name === memoryTool.get ? get(args) : put(args);
   };
 
-  return { call, callWhole: call, has: name => toolNames.has(name) };
+  return {
+    call, callWhole: call, has: name => toolNames.has(name),
+    workerState(path, goals) {
+      const address = { path };
+      return {
+        get() {
+          database.exec("BEGIN");
+          try {
+            const result = get(address);
+            return result.ok ? { ...result, goals: goals.read(keyOf(path)) } : result;
+          } finally {
+            database.exec("ROLLBACK");
+          }
+        },
+        put({ content, baseRevision, goals: records }) {
+          return put({ ...address, content, baseRevision }, key => goals.replace(key, records));
+        },
+      };
+    },
+  };
 }

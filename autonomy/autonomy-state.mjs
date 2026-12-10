@@ -106,7 +106,7 @@ export function draftRecord(a) {
 
 export const autonomySchema = z.strictObject({
   paused: z.boolean().optional(),
-  goals: z.array(goalSchema).max(8).optional(),
+  goals: z.array(goalSchema).optional(),
   interests: z.array(interestSchema).max(24).optional(),
   offers: z.array(offerRecordSchema).max(12).optional(),
   calendar: calendarSchema.optional(),

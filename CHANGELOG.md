@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.40.9] - 2026-12-10
+
+### Fixed
+
+- Start another background goal while existing goals wait for input or a timer. Ready goals advance through the existing background scheduler.
+- Store each goal separately in local SQLite. Existing goals keep their progress and wake times when the agent saves its state after updating.
+
 ## [0.40.8] - 2026-12-10
 
 ### Fixed

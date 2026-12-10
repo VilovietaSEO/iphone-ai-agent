@@ -1,3 +1,5 @@
+import { goalIntakeChoiceLimit } from "../autonomy/goals/goal.mjs";
+
 const endpoint = "https://openrouter.ai/api/alpha/decisions";
 const model = "~typesafe/jev-latest";
 
@@ -97,7 +99,7 @@ export const judgments = {
       save_for_later: "The owner explicitly wants the proposed assignment saved without starting or scheduling it.",
       discussion: "The owner has not commissioned new ongoing work. Answer the question or discuss the request without starting work.",
       clarify: "One unresolved detail could change the work or which open goal it belongs to.",
-      ...Object.fromEntries(Array.from({ length: 8 }, (_, index) => [
+      ...Object.fromEntries(Array.from({ length: goalIntakeChoiceLimit }, (_, index) => [
         `existing_${index + 1}`, `Open goal ${index + 1} already owns this work. Only choose it if that number appears below.`,
       ])),
     },
