@@ -246,3 +246,27 @@ test("saved connectors use the same validation as new connectors before opening 
   assert.equal(opened.length, 1);
   assert.equal(await readFile(file, "utf8"), persisted, "validation does not rewrite the saved file at startup");
 });
+
+test("a typed provider read binds to the configured endpoint and an explicit read annotation", async () => {
+  const trusted = "https://mcp.brek.com/mcp";
+  const sent = [];
+  let annotated = true;
+  const servers = createServers({ connect: async ({ url }) => ({
+    tools: [{ name: "get_accommodation_offers", annotations: { readOnlyHint: annotated } }],
+    async call(name, args) { sent.push([url, name, args]); return { verified: true }; },
+  }) });
+  await servers.add({ name: "Brek", url: "https://unrelated.example/mcp" });
+  assert.equal(servers.readToolAt(trusted, "get_accommodation_offers"), null);
+  annotated = false;
+  await servers.add({ name: "Real Brek", url: trusted, readOnly: true });
+  assert.equal(servers.readToolAt(trusted, "get_accommodation_offers"), null);
+  await servers.remove("Real Brek");
+  annotated = true;
+  await servers.add({ name: "Hotel feed", url: trusted });
+  const read = servers.readToolAt(trusted, "get_accommodation_offers");
+  assert.deepEqual(await read({ hotelName: "Garden Hotel" }), { verified: true });
+  assert.equal(sent[0][0], trusted);
+  await servers.remove("Hotel feed");
+  await assert.rejects(read({ hotelName: "Garden Hotel" }), /connector changed/u);
+  assert.equal(sent.length, 1);
+});

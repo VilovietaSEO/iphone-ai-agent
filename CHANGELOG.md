@@ -6,6 +6,40 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.40.3] - 2026-12-10
+
+### Fixed
+
+- Mac setup and startup now select the working Homebrew GitHub CLI if a broken copy earlier in the shell's search path blocks skill imports.
+
+## [0.40.2] - 2026-12-10
+
+### Fixed
+
+- Read the text of an exact public source in one assistant tool call. The page read handles extraction progress and report retrieval internally and returns the source link with a short text result.
+
+## [0.40.1] - 2026-12-10
+
+### Fixed
+
+- Check the venue’s own reservation page for a verified direct contact or booking link when automated booking is unavailable. Keep the requested time and party size with the handoff and report a reservation as confirmed only after the provider confirms it.
+
+## [0.40.0] - 2026-12-10
+
+### Added
+
+- Compare hotels in a private Messages attachment that sorts sourced options by fit, comparable full-stay total or travel time, and distinguishes current rates from recorded totals. A connected Brek server supplies live room rates and matching cancellation terms.
+
+### Fixed
+
+- Local setup recognizes the locked packages npm places alongside the installed app and repairs missing or mismatched versions before startup.
+
+## [0.39.14] - 2026-12-10
+
+### Fixed
+
+- Start Mac setup from a released download before installing Git or Node. Project fixes record missing dependencies in versioned setup so a clean install can reproduce them.
+
 ## [0.39.13] - 2026-12-10
 
 ### Fixed

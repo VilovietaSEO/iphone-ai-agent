@@ -20,12 +20,18 @@ launch_dependencies_ready() (
 
 prepare_launch() {
   local root=$1 settings=$2 brew_bin
-  if brew_bin=$(find_homebrew 2>/dev/null); then add_homebrew_runtime "$brew_bin"; fi
+  if brew_bin=$(find_homebrew 2>/dev/null); then
+    add_homebrew_runtime "$brew_bin"
+    select_working_github_cli "$brew_bin" || true
+  fi
   if launch_dependencies_ready "$root" "$settings" >/dev/null 2>&1; then return 0; fi
 
   echo "Repairing missing or outdated local dependencies before starting iPhone Agent."
   AA_DEPENDENCY_SETTINGS_FILE="$settings" /bin/bash "$root/install.sh" --dependencies-only || return
-  if brew_bin=$(find_homebrew 2>/dev/null); then add_homebrew_runtime "$brew_bin"; fi
+  if brew_bin=$(find_homebrew 2>/dev/null); then
+    add_homebrew_runtime "$brew_bin"
+    select_working_github_cli "$brew_bin" || true
+  fi
   launch_dependencies_ready "$root" "$settings" || {
     echo "Local dependencies still could not be verified after setup." >&2
     return 1

@@ -10,7 +10,6 @@ Once it is running, [the reference](reference.md) lists everything you can ask i
 
 - **A Mac that stays on**, running macOS 14 or newer. The assistant texts through the Messages app, so it cannot run on Windows, Linux or a server.
 - **Messages signed in on that Mac with an Apple Account that is not the one on your phone.** You text the assistant the way you would text a person, so it needs its own iMessage address. A second Apple Account with its own email address works.
-- **Homebrew**, when this Mac needs Node, imsg, GitHub CLI, or Chrome installed. The installer reuses working copies you already have.
 - **An account and key for your model provider.** OpenRouter is the default. Venice and xfield are also available. Your provider bills for model calls.
 - **An MCP Scraper account and key (recommended, not required).** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and it holds a background copy of the assistant's notes. Without it the assistant still runs, keeps its notes on the Mac, and works with the other tools you connect. Create a key at https://mcpscraper.dev
 
@@ -28,6 +27,10 @@ If an existing install was configured to store its notes in a vault, copy and ve
 
 ## Install
 
+On a fresh Mac, open the [latest release](https://github.com/VilovietaSEO/iphone-ai-agent/releases/latest), download **Source code (tar.gz)** under Assets, and extract it. Open Terminal, type `cd ` with a space after it, drag the extracted folder into Terminal, and press Return. Run `/bin/bash ./install.sh`. When macOS prompts you to install Apple’s Command Line Tools, finish that installation and run the same command again.
+
+If Git already works on your Mac, you can also install from a checkout.
+
 ```sh
 git clone https://github.com/VilovietaSEO/iphone-ai-agent.git
 cd iphone-ai-agent
@@ -38,7 +41,7 @@ Setup installs missing local dependencies, including Node 24 with npm, imsg, Git
 
 Setup runs Node and Python inside the local sandbox and prepares and launches the packaged desktop helper without touching the browser. If the Mac's Swift compiler and SDK cannot build it, use a compatible Apple toolchain or set `EA_CODE_HELPER` to a verified compatible binary. A Mac that uses messaging only can finish setup and repair the desktop dependency before enabling the local harness. Startup checks the enabled harness through the same probe. The terminal launcher, `iphone-ai-agent start`, and `npm start` all run dependency repair when needed.
 
-Run `./install.sh --dependencies-only` from a checkout, or `iphone-ai-agent install --dependencies-only` after npm installation, to repair dependencies without changing account settings. Setup verifies that Chrome runs and that every declared npm package loads. Source and npm installs carry the same lockfile, so setup can restore missing or broken versions and reuse a healthy dependency tree. If an older install has no bundled lockfile, setup prints the matching GitHub release archive when a reinstall is needed. Setup checks that the Messages tool supports iMessage-only sending and updates the Homebrew copy for Apple silicon or Intel when that support is missing. If you configured a custom executable, setup reports what that copy needs. Account sign-in and macOS privacy permissions are handled separately.
+Run `./install.sh --dependencies-only` from a checkout, or `iphone-ai-agent install --dependencies-only` after npm installation, to repair dependencies without changing account settings. Setup verifies that Chrome runs and that every declared npm package loads. Source and npm installs carry the same lockfile, so setup can restore missing or broken versions and reuse a healthy dependency tree. Setup recognizes dependencies npm placed alongside the installed app and reuses them when their versions match the lockfile. If an older install has no bundled lockfile, setup prints the matching GitHub release archive when a reinstall is needed. Setup checks that the Messages tool supports iMessage-only sending and updates the Homebrew copy for Apple silicon or Intel when that support is missing. If you configured a custom executable, setup reports what that copy needs. Account sign-in and macOS privacy permissions are handled separately.
 
 The installer asks for your mobile number, your first name, and your model provider's key. You can also supply an MCP Scraper key or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 
@@ -331,6 +334,20 @@ tailscale funnel status
 ```
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
+
+## Compare hotels for a trip
+
+Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. The guide labels current room rates, current starting totals, and recorded prices separately. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.
+
+To use live room offers, ask iPhone Agent to connect the read-only Brek MCP server at `https://mcp.brek.com/mcp` through its custom connector tool. Then give it the dates, room assignments and destination. The guide uses full-stay Brek rates with their matching room and cancellation information.
+
+A guide is a snapshot. Choose an option in Messages so the assistant can recheck the exact room, current price and terms before any commitment. The guide cannot reserve or pay for a room.
+
+## Get help with a restaurant reservation
+
+Give iPhone Agent the venue or area, date, time and party size. For an existing booking, the original confirmation helps identify the exact reservation. The assistant can look for the venue’s own booking options and check any deposit or cancellation terms it can verify. A direct page read can bring back the source text in one step for a simple contact or policy check.
+
+OpenTable requires provider-approved access for AI automation. If that access is unavailable, iPhone Agent can check the venue’s own reservation or contact page. It can give you the venue’s published contact details or its official booking link along with the date, time, and party size you requested. If an OpenTable reservation already exists, use the management option in your confirmation or account. [OpenTable guest help](https://help.opentable.com/s/article/What-can-a-restaurant-help-me-with?language=en_US) · [OpenTable use restrictions](https://www.opentable.com/c/legal/terms-and-conditions/)
 
 ## Stopping, updating and removing it
 

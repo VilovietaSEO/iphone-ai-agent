@@ -112,7 +112,8 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   const gh = join(root, "gh");
   const brew = join(root, "brew");
   const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
-  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, action, brew], {
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; shift; "$@"', "dependency test", runtime,
+    action, ...(action === "repair_homebrew_gh" ? [brew] : [])], {
     env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
   });
   assert.throws(() => run("github_cli_ready"), { status: 127 });
@@ -123,6 +124,31 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   assert.equal(run("repair_homebrew_gh", { FORMULA_STATUS: "1" }).trim(), "install gh");
   await writeFile(gh, '#!/bin/sh\n[ "$1" = --version ]\n');
   assert.doesNotThrow(() => run("github_cli_ready"));
+});
+
+test("startup selects the working Homebrew GitHub CLI when a stale copy shadows it", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-gh-shadow-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stale = join(root, "gh");
+  const formulaBin = join(root, "formula", "bin");
+  const brew = join(root, "brew");
+  const prepare = fileURLToPath(new URL("./prepare-launch.sh", import.meta.url));
+  await mkdir(formulaBin, { recursive: true });
+  await writeFile(stale, "#!/bin/sh\nexit 7\n", { mode: 0o700 });
+  await writeFile(join(formulaBin, "gh"), '#!/bin/sh\n[ "$1" = --version ]\n', { mode: 0o700 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1 $2" = "--prefix gh" ] && printf "%s\\n" "$GH_FORMULA_PREFIX"\n', { mode: 0o700 });
+  const launch = () => execFileSync("/bin/bash", ["-c", `
+    . "$1"
+    add_homebrew_runtime() { return 0; }
+    launch_dependencies_ready() { github_cli_ready; }
+    prepare_launch "$2" "$2/env" || exit
+    command -v gh
+  `, "dependency test", prepare, root], {
+    env: { PATH: `${root}:/usr/bin:/bin`, GH_FORMULA_PREFIX: join(root, "formula") }, encoding: "utf8",
+  }).trim();
+  assert.equal(launch(), join(formulaBin, "gh"), "startup uses the verified formula without reinstalling");
+  await writeFile(stale, "#!/bin/sh\nexit 0\n");
+  assert.equal(launch(), stale, "startup keeps a healthy GitHub CLI selected by the shell");
 });
 
 test("a broken npm triggers toolchain recovery even when Node works", async t => {
@@ -298,4 +324,29 @@ test("package readiness checks every dependency declared by an installed package
   assert.throws(run, /Cannot load the declared runtime package declared-runtime/);
   await writeFile(join(dependency, "index.js"), "module.exports = 1;");
   assert.doesNotThrow(run);
+});
+
+test("installed release accepts matching npm siblings and detects a stale transitive sibling", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-hoisted-release-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const modules = join(root, "node_modules");
+  const app = join(modules, "iphone-ai-agent");
+  const direct = join(modules, "direct");
+  const nested = join(direct, "node_modules", "nested");
+  await mkdir(app, { recursive: true });
+  await mkdir(nested, { recursive: true });
+  const packages = {
+    "node_modules/direct": { version: "1.0.0", integrity: "direct" },
+    "node_modules/direct/node_modules/nested": { version: "2.0.0", integrity: "nested" },
+  };
+  await writeFile(join(app, "npm-shrinkwrap.json"), JSON.stringify({ packages }));
+  await writeFile(join(modules, ".package-lock.json"), JSON.stringify({ packages }));
+  await writeFile(join(direct, "package.json"), JSON.stringify({ name: "direct", version: "1.0.0" }));
+  const manifest = join(nested, "package.json");
+  await writeFile(manifest, JSON.stringify({ name: "nested", version: "2.0.0" }));
+  const check = fileURLToPath(new URL("./check-locked-packages.mjs", import.meta.url));
+  const run = () => execFileSync(process.execPath, [check], { cwd: app, stdio: "pipe" });
+  assert.doesNotThrow(run);
+  await writeFile(manifest, JSON.stringify({ name: "nested", version: "1.9.0" }));
+  assert.throws(run, error => /Installed dependency does not match npm-shrinkwrap.json.*nested/.test(String(error.stderr)));
 });

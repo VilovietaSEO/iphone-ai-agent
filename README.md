@@ -81,19 +81,13 @@ These are illustrative conversations. [Try the interactive iMessage demo](https:
 
 ## Quick start
 
-Use a spare Mac as the host. It needs macOS 14 or newer, Node.js 24 or newer, and Messages signed in with a separate Apple Account. Any iPhone that can send and receive iMessages from your configured mobile number can control the agent. Have an API key for your [model provider](docs/getting-started.md#model-providers) ready. An MCP Scraper key and a private MCP Scraper Memory vault are recommended, not required.
+Use a spare Mac as the host. It needs macOS 14 or newer and Messages signed in with a separate Apple Account. Any iPhone that can send and receive iMessages from your configured mobile number can control the agent. Have an API key for your [model provider](docs/getting-started.md#model-providers) ready. An MCP Scraper key and a private MCP Scraper Memory vault are recommended, not required.
 
 - [Set up a spare Mac](docs/spare-mac.md) to run the agent, then [give it an iMessage address](docs/spare-mac.md#give-the-agent-its-own-imessage-address). An Apple Account email works without a second phone line.
 - For a dedicated phone number, [find a used iPhone](docs/t-mobile-prepaid.md#find-an-iphone-around-100), [activate the T-Mobile prepaid plan](docs/t-mobile-prepaid.md#activate-the-15-connect-plan), and [add the number to Messages on the Mac](docs/t-mobile-prepaid.md#make-the-number-work-on-the-mac).
 
 1. Follow [Getting started](docs/getting-started.md) to prepare the vault and any accounts you want the assistant to read.
-2. Clone the project and run the installer.
-
-   ```sh
-   git clone https://github.com/VilovietaSEO/iphone-ai-agent.git
-   cd iphone-ai-agent
-   ./install.sh
-   ```
+2. [Download and run the installer](docs/getting-started.md#install). Setup installs Node 24, the required packages, and the Playwright browser.
 
 3. Follow the guide to grant the Mac's Messages permissions. Start the worker, then text the assistant's iMessage address from your configured iPhone.
 
