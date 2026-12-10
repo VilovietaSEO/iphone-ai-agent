@@ -692,6 +692,7 @@ Remove the leading "# " to use one.
 | `EA_MODEL` | The usual tool-capable model. Use a bare name with EA_PROVIDER or provider:model to choose a provider. | Empty |
 | `EA_COMPACT_AT_TOKENS` | Maximum prompt size before background compaction. A smaller model window lowers this limit. | `170000` |
 | `EA_TRANSCRIPT` | 0 turns the full transcript off and keeps a short rolling history. | `0` |
+| `EA_INSPECT_REPLY_CONTEXT` | Save only metadata for the most recent model-backed reply on this Mac. | `1` |
 | `EA_JUDGE` | 0 turns off the small decision model and uses cautious defaults. | `0` |
 | `EA_LOG_USAGE` | 1 logs token counts for every model call. | `1` |
 | `EA_START_ROWID` | Start from a known row of this Mac's Messages database. Leave these out and the assistant starts with the next text you send. | Empty |
