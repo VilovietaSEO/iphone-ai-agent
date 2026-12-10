@@ -136,6 +136,7 @@ export const autonomySchema = z.strictObject({
     finishedAt: at.optional(),
     sources: z.array(text(60)).max(8).optional(),
     reason: reviewReason.optional(),
+    completedGoal: z.strictObject({ id: z.uuid(), updatedAt: at }).optional(),
     delivery: z.enum(["attempted", "accepted", "unknown", "batched"]).optional(),
     deliveryAt: at.optional(),
   })).max(12).optional(),

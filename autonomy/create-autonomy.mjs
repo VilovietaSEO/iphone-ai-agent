@@ -1,7 +1,7 @@
 import { createReviewedPacketCleanup, packetCleanupResultVersion } from "../packets/reviewed-packet-cleanup.mjs";
 import { createPacketCleanupFence, ownerContextSource, packetCleanupPath, taskListSource } from "../packets/packet-cleanup-fence.mjs";
 import { packetSnapshotCount, packetSnapshotName } from "../packets/packet-snapshots.mjs";
-import { createReviewedWorkCleanup } from "../privacy/reviewed-work-cleanup.mjs";
+import { createReviewedWorkCleanup, workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { createTaskListWriteFence } from "./task-list-write-fence.mjs";
 import { goalProgress } from "../ongoing/describe-ongoing-work.mjs";
 import { offerProposalSchema } from "./offers/proactive-offers.mjs";
@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { writeFileAtomically } from "../memory/write-file-atomically.mjs";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./background-loop.mjs";
-import { goalReady, goalRevision, goalStatus, openGoals } from "./goals/goal.mjs";
+import { goalCompletedForReview, goalReady, goalRevision, goalStatus, openGoals } from "./goals/goal.mjs";
 import { stepLimits } from "./goals/goal-pace.mjs";
 import { assignGoalBudget } from "./goals/assign-goal-budget.mjs";
 import { stepReportSchema } from "./goals/goal-step-report.mjs";
@@ -410,6 +410,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     };
     function reviewStatus() {
       const recent = a.discretionaryReviews ?? [];
+      const visibleGoals = workVisibleDuringCleanup(state).autonomy?.goals;
       const latest = recent.at(-1);
       const due = discretionaryReviewSlot(at, zone);
       const enabled = discretionaryReviews && !a.paused;
@@ -419,9 +420,12 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         due: enabled && due !== null && (latest?.slot ?? -1) < due ? when(due) : null,
         recent: recent.slice(-6).map(item => {
           const queue = queuedReviewDelivery(state, item, { now: at, zone });
+          const goal = item.completedGoal && visibleGoals?.find(goal => goal.id === item.completedGoal.id &&
+            goal.updatedAt === item.completedGoal.updatedAt && goalCompletedForReview(goal));
           return {
             slot: when(item.slot), outcome: item.outcome, finished: when(item.finishedAt), sources: item.sources ?? [],
             ...(item.reason ? { reason: item.reason } : {}),
+            ...(goal ? { completedGoal: goal.title } : {}),
             ...(item.delivery ? { delivery: item.delivery, deliveryAt: when(item.deliveryAt) } : {}),
             ...(queue ? { queue } : {}),
           };

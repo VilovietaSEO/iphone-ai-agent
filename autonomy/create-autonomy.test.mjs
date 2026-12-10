@@ -5409,7 +5409,7 @@ test("daytime review retries an unsaved claim once it can read current state aga
       throw new Error("Fixture could not save the review claim");
     }
   };
-  fixture.script.push(call("report_discretionary_review", { disposition: "quiet", reason: "already_handled" }));
+  fixture.script.push(call("report_discretionary_review", { disposition: "quiet", reason: "no_open_question" }));
   const loop = await fixture.restart();
   await loop.tick();
   await fixture.background;
@@ -5422,7 +5422,7 @@ test("daytime review retries an unsaved claim once it can read current state aga
   await fixture.background;
   await loop.tick();
   assert.deepEqual((await fixture.read()).state.autonomy.discretionaryReviews, [
-    { slot, outcome: "quiet", reason: "already_handled", sources: [], finishedAt: fixture.at },
+    { slot, outcome: "quiet", reason: "no_open_question", sources: [], finishedAt: fixture.at },
   ]);
   assert.equal(fixture.script.length, 0);
   assert.deepEqual(fixture.deliveries, []);
@@ -5459,6 +5459,52 @@ test("daytime review sees the most recent dropped interests when context is full
   const tail = buildTail({ state, now: morning, zone, task: { discretionaryReview: true } });
   assert.match(tail, /Dropped interests to leave alone\n- "Dropped fixture 8"/);
   assert.doesNotMatch(tail, /Dropped fixture 0/);
+});
+
+test("a daytime review binds already-handled status to completed work", async t => {
+  const slot = Date.parse("2026-12-09T16:00:00Z");
+  const goal = { id: gateFixtureId(96), title: "Compare the replacement fixtures", asked: "Compare the options",
+    objective: "Choose the replacement fixture", status: "done", executionOutcome: "completed",
+    notes: "The owner selected a fixture.", steps: 1, failures: 0, createdAt: slot - minute, updatedAt: slot - 500 };
+  for (const scenario of ["valid", "unproven", "changed"]) await t.test(scenario, async () => {
+    const initial = fresh();
+    initial.autonomy = { goals: [goal] };
+    const fixture = lifecycleFixture({ initial, at: slot, mail: false, discretionaryReviews: true });
+    if (scenario === "changed") fixture.beforeRun = async () => {
+      const { state, revision } = await fixture.read();
+      state.autonomy.goals[0].updatedAt = slot;
+      state.autonomy.goals[0].status = "active";
+      await fixture.save(state, revision);
+    };
+    fixture.script.push(messages => {
+      assert.match(messages.map(message => message.content).join("\n"), /Recently completed goals available as local evidence:[\s\S]*Compare the replacement fixtures/);
+      return call("report_discretionary_review", { disposition: "quiet", reason: "already_handled",
+        completedGoalId: scenario === "unproven" ? gateFixtureId(97) : goal.id });
+    });
+    if (scenario === "unproven") fixture.script.push(messages => {
+      assert.match(messages.findLast(message => message.role === "tool").content, /cite the exact completedGoalId/);
+      return call("report_discretionary_review", { disposition: "quiet", reason: "no_open_question" });
+    });
+    const loop = await fixture.restart();
+    await loop.tick();
+    await fixture.background;
+    const [receipt] = (await fixture.read()).state.autonomy.discretionaryReviews;
+    const [shown] = (await fixture.status("reviews")).recent;
+    assert.deepEqual(fixture.deliveries, []);
+    if (scenario === "valid") {
+      assert.deepEqual(receipt.completedGoal, { id: goal.id, updatedAt: goal.updatedAt });
+      assert.equal(receipt.reason, "already_handled");
+      assert.equal(shown.completedGoal, goal.title);
+      const { state, revision } = await fixture.read();
+      state.autonomy.goals = [];
+      await fixture.save(state, revision);
+      assert.equal((await fixture.status("reviews")).recent[0].completedGoal, undefined);
+    } else {
+      assert.equal(receipt.completedGoal, undefined);
+      assert.equal(shown.completedGoal, undefined);
+      assert.equal(receipt.reason, scenario === "changed" ? "evidence_missing" : "no_open_question");
+    }
+  });
 });
 
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
