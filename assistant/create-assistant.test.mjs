@@ -3294,3 +3294,28 @@ test("a verified URL-free hotel request starts its own goal while unrelated work
   assert.deepEqual(state.autonomy.goals[1].handoff, { sourceRow: 6, browser: { chatId: 1 } });
   assert.deepEqual(sent, ["I’ll check available rooms and compare prices."]);
 });
+
+test("a resumed hotel search returns a verified partial result after its search budget", async () => {
+  const goal = { id: "5856ca20-a6b0-4cb0-9a0d-b0003ee68943", title: "Dallas hotels",
+    asked: "Get me a hotel in Dallas January 5–10", objective: "Find a Dallas hotel for January 5–10.",
+    status: "active", steps: 4, failures: 0, createdAt: instant, updatedAt: instant,
+    notes: "Booking failed. Expedia shows a dated rate.", handoff: { sourceRow: 6, browser: { chatId: 1, tried: ["booking", "expedia"] } } };
+  let finished = false;
+  const { assistant, store } = await continuationFixture({
+    familiarChrome: {},
+    state: { ...initialState(), autonomy: { goals: [goal] } },
+    async complete(messages, tools) {
+      assert.ok(tools.some(tool => tool.function.name === "goal_progress"));
+      if (!finished) {
+        finished = true;
+        return call("goal_progress", { status: "continue", notes: goal.notes, resumeAfterMinutes: 2 });
+      }
+      assert.match(messages.findLast(message => message.role === "tool").content, /Finish this hotel search now/);
+      return call("goal_progress", { status: "done", notes: goal.notes, text: "I found one dated Expedia rate." });
+    },
+  });
+  const result = await assistant.run((await store.load()).state, { category: "goal", title: goal.title, instruction: goal.objective,
+    goal, plan: { step: 5, end: 24 }, workFile: { characters: 0, tail: "" }, nextAt: instant, journal: [] });
+  assert.equal(result.status, "done");
+  assert.equal(result.text, "I found one dated Expedia rate.");
+});
