@@ -17,7 +17,7 @@ import { createImageTools } from "./adapters/fal-images.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
 import { createCredentials } from "./adapters/credentials.mjs";
 import { configuredCredentialNames, credentialRuntimeEnv, ownerCredentialPath, readOwnerCredentials } from "./adapters/owner-credential-env.mjs";
-import { createCredentialIntake } from "./imessage/credential-intake.mjs";
+import { createCredentialIntake, credentialEntry } from "./imessage/credential-intake.mjs";
 import { createCodingAgents } from "./adapters/coding-agents.mjs";
 import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
@@ -1019,15 +1019,15 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   }
   const knownPaths = listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath });
   const pendingStandingCleanup = await createPacketCleanupFence(dataDir).read();
-  const { memoryPort, replicated, database: notesDatabase, noteExports, conflictCopies } = chooseMemoryBackend({
+  const { memoryPort, replicated, database: notesDatabase, noteExports, conflictCopies, localState } = chooseMemoryBackend({
     backend, mcp, vault, dataDir, log,
-    paths: knownPaths, heldPaths: pendingStandingCleanup.map(({ name }) => packetCleanupPath(name)),
+    paths: knownPaths, statePath: path, heldPaths: pendingStandingCleanup.map(({ name }) => packetCleanupPath(name)),
   });
   if (connectionFailed && vault && backend === memoryBackend.auto && !(await hasSavedNotes(memoryPort, knownPaths))) {
     throw new SetupError(restoreFailedMessage);
   }
   await replicated?.start().catch(error => { throw error.message === restoreFailedMessage ? new SetupError(error.message) : error; });
-  const store = memoryStore(memoryPort, { vault, path, owner, zone });
+  const store = memoryStore(memoryPort, { vault, path, owner, zone, localState });
   const abort = new AbortController();
   let stopService;
   const stop = () => {
@@ -1266,7 +1266,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
       admit: ({ rowId, text, chatId }, ownerText) => worker.arrive(rowId, text, { chatId, ownerText }),
-      admitVerifiedText: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }),
+      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || (familiarChrome && asksForChrome(text))
+        ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {
         timer.wake();
         selfTimer?.wake();

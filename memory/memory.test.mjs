@@ -77,19 +77,19 @@ test("sqlite memory: an invalid path is refused, including a parent segment", as
   assert.deepEqual(validateMemoryPath("executive-text/standing/soul"), { ok: true });
 });
 
-test("sqlite memory: the database is in WAL mode, at version 2, with file mode 600", () => {
+test("sqlite memory: the database is in WAL mode, at version 3, with file mode 600", () => {
   const { file } = temporaryDatabase();
   const database = openMemoryDatabase({ file });
   assert.equal(database.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
-  assert.equal(database.prepare("PRAGMA user_version").get().user_version, 2);
+  assert.equal(database.prepare("PRAGMA user_version").get().user_version, 3);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(statSync(dirname(file)).mode & 0o777, 0o700);
-  database.exec("PRAGMA user_version = 3");
+  database.exec("PRAGMA user_version = 4");
   database.close();
   assert.throws(() => openMemoryDatabase({ file }), /newer version/);
 });
 
-test("version 1 upgrades to version 2 without losing notes or replication state", t => {
+test("version 1 upgrades to version 3 without losing notes or replication state", t => {
   const { directory, file } = temporaryDatabase();
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(dirname(file), { recursive: true });
@@ -106,7 +106,7 @@ test("version 1 upgrades to version 2 without losing notes or replication state"
   v1.close();
   const upgraded = openMemoryDatabase({ file });
   try {
-    assert.equal(upgraded.prepare("pragma user_version").get().user_version, 2);
+    assert.equal(upgraded.prepare("pragma user_version").get().user_version, 3);
     assert.equal(upgraded.prepare("select content from notes where path = 'n/keep'").get().content, "Keep this note");
     assert.equal(upgraded.prepare("select queued_revision from outbox").get().queued_revision, 4);
     assert.equal(upgraded.prepare("select replica_revision from replica_state").get().replica_revision, 3);

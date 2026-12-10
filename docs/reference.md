@@ -607,7 +607,9 @@ The assistant keeps its notes, its state and its context packets on this Mac fir
 
 A readable Markdown copy of the packets and the owner context is kept under `memory/export/`. It is read-only: open it to see what the assistant knows, but change it by asking the assistant, because the copy is never read back.
 
-When MCP Scraper and a vault are set, the vault is a background replica. Each change is written locally first and sent to the vault in the background, so a vault outage never stops a text. If the local database is ever empty, the assistant restores it from the vault on start. If the vault and this Mac both changed a note, this Mac's version wins and the vault's version is kept under `memory/conflicts/`. Until the first copy reaches the vault, the local database is the only copy.
+The local worker keeps its state and individual goal records on this Mac. The first state save after upgrading moves existing goals into separate SQLite records. Each goal keeps its own wake time, so ready work can advance while another goal is waiting. Back up the local database to retain this work across reinstalls.
+
+When MCP Scraper and a vault are set, eligible notes are written locally first and copied to the vault in the background. A vault outage never stops a text. On a fresh install, the assistant can restore those notes and import a legacy worker state from the vault. New worker state and goal changes stay on this Mac. If the vault and this Mac both changed a note, this Mac's version wins and the vault's version is kept under `memory/conflicts/`. Until the first copy reaches the vault, the local database is the only copy.
 
 ### What stays in MCP Scraper
 
@@ -619,7 +621,7 @@ When older conversation is compacted, the summary says when, through which excha
 
 ### Choosing where notes are kept
 
-`EA_MEMORY=auto` keeps them locally and copies them to the vault when one is set. `EA_MEMORY=local` never copies them. `EA_MEMORY=scraper` keeps them only in the vault.
+`EA_MEMORY=auto` keeps them locally and copies eligible notes to the vault when one is set. `EA_MEMORY=local` never copies them. `EA_MEMORY=scraper` keeps them only in the vault.
 
 ### Other tools
 

@@ -3,12 +3,12 @@ import { durableTextIsSafe } from "../../durable-memory/check-durable-text.mjs";
 import { autonomyOf } from "../autonomy-state.mjs";
 import { normalizeResearchPlan, researchRequestSchema } from "../research/research-plan.mjs";
 import { mentionsResearchSubject } from "./start-goal.mjs";
-import { askedFor, goalReady, goalRevision, goalStatus, runningGoals } from "./goal.mjs";
+import { askedFor, goalReady, goalRevision, goalStatus } from "./goal.mjs";
 
 const explicitStart = /^(?:please\s+)?(?:start|begin|run|get started on)\b/iu;
 const futureOrTentative = /\b(?:for later|do not start|don['’]t start|tomorrow|next (?:week|month|year)|later|not yet|i(?:'|’)m thinking|what if)\b/iu;
 
-export function updateGoalTool({ state, mutate, now, steps, ownerText, judgeStart, assignBudget, canStart, limits }) {
+export function updateGoalTool({ state, mutate, now, steps, ownerText, judgeStart, assignBudget, canStart }) {
   const goalsOf = target => autonomyOf(target).goals ??= [];
   async function activate(goal) {
     if (state.autonomy?.paused) return { error: "Autonomy is paused. The goal is still saved." };
@@ -22,7 +22,6 @@ export function updateGoalTool({ state, mutate, now, steps, ownerText, judgeStar
       return { error: "Alex has not clearly asked to start this exact saved goal now." };
     }
     if (canStart?.() === false || ownerText() !== owner) return { error: "Read Alex’s latest message before starting." };
-    if (runningGoals(state).length >= limits.activeGoals) return { error: "There is no free running-goal slot. This goal is still saved." };
     const activation = owner.replace(/\s+/gu, " ").trim().slice(0, 1000);
     const ownerAmendment = [goal.ownerAmendment, `Alex asked to start the saved goal: ${activation}`].filter(Boolean).join("\n").slice(-4000);
     const budget = await assignBudget({ ...goal, ownerAmendment }, owner);
@@ -30,7 +29,7 @@ export function updateGoalTool({ state, mutate, now, steps, ownerText, judgeStar
     if (canStart?.() === false || ownerText() !== owner || current?.status !== goalStatus.saved || goalRevision(current) !== revision) {
       return { error: "The goal or its instructions changed while preparing to start. Check the current goal status." };
     }
-    if (state.autonomy?.paused || runningGoals(state).length >= limits.activeGoals) {
+    if (state.autonomy?.paused) {
       return { error: "Background work cannot start right now. The goal is still saved." };
     }
     const at = now();

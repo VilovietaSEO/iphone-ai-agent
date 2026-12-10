@@ -34,9 +34,10 @@ async function fixture(t, backend = "local") {
   const vaultDatabase = backend === "scraper" ? openMemoryDatabase({ file: join(dataDir, "fixture-vault", "memory.db") }) : undefined;
   const mcp = vaultDatabase && createSqliteMemory({ database: vaultDatabase });
   const vault = vaultDatabase && "fixture-vault";
-  const { memoryPort, database: notesDatabase, noteExports } = chooseMemoryBackend({ backend, dataDir, mcp, vault });
+  const statePath = "executive-text/worker-state";
+  const { memoryPort, database: notesDatabase, noteExports, localState } = chooseMemoryBackend({ backend, dataDir, mcp, vault, statePath });
   const packet = createPacketStore(memoryPort, { vault });
-  const store = memoryStore(memoryPort, { vault, path: "executive-text/worker-state", owner, zone });
+  const store = memoryStore(memoryPort, { vault, path: statePath, owner, zone, localState });
   const complete = async () => { throw new Error("This fixture disallows live model calls."); };
   const sent = [];
   const memories = [];

@@ -53,7 +53,7 @@ export const week = 7 * day;
 const selfLimits = {
   editsPerDay: 30, editsPerRun: 8, crmPerDay: 100, crmPerRun: 12, crmPerConversation: 12, scheduleDays: 7,
   learnIdleMs: 10 * minute, learnBacklog: 5, upkeepDelayMs: 10 * minute, snapshots: packetSnapshotCount,
-  activeGoals: 3, ...stepLimits, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
+  inferredGoalLimit: 3, ...stepLimits, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
   goalRecoveries: 3, stuckWaitMs: 2 * 60 * minute, waitTries: 72,
 };
 
@@ -739,7 +739,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     const goalBackground = () => talk?.() || recentTalk(state.history);
     const assignBudget = (goal, owner) => assignGoalBudget({ judge, goal, background: goalBackground(),
       ...(owner ? { standing: `${goal.notes}\nCurrent start instruction: ${owner.slice(0, 1000)}` } : {}) });
-    const goalStart = actor === "owner" ? startGoalTool({ state, mutate, text, ownerText: said, now, inUse, limits: selfLimits, canStart: canStartGoal,
+    const goalStart = actor === "owner" ? startGoalTool({ state, mutate, text, ownerText: said, now, inUse, canStart: canStartGoal,
       judge: judge && ((owner, proposed, open) => judge("goal_intake",
         JSON.stringify({ owner, proposed, openGoals: open.map(({ title, asked, objective, ownerAmendment, kind, everyMinutes, status }, index) =>
           ({ number: index + 1, title, asked, objective, ownerAmendment, kind, everyMinutes, status })) }),
@@ -762,7 +762,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           });
           return { id, title: item.title, now: action === "drop" ? "dropped" : "kept" };
         } },
-      updateGoalTool({ state, mutate, now, steps, ownerText: said, canStart: canStartGoal, limits: selfLimits, assignBudget,
+      updateGoalTool({ state, mutate, now, steps, ownerText: said, canStart: canStartGoal, assignBudget,
         judgeStart: judge && ((owner, { title, asked, objective, ownerAmendment, kind, everyMinutes }) => judge("goal_activation",
           JSON.stringify({ owner, goal: { title, asked, objective, ownerAmendment, kind, everyMinutes } }), { background: goalBackground() })) }),
     ] : actor === "goal" ? workFileTools(work, task.goal.id, selfLimits, goalRevision(task.goal), task.signal) : [];

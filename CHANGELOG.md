@@ -2,9 +2,22 @@
 
 ## [Unreleased]
 
+## [0.40.10] - 2026-12-10
+
 ### Added
 
-- Add an opt-in Familiar Chrome bridge for quiet browsing and form submission from Messages. The bridge requires a paired profile and a compatible signed Familiar companion with form support.
+- Use the paired Familiar Chrome profile from Messages. Turn on Chrome control once for browsing and choose separately whether form entry and submission should ask. A compatible signed Familiar companion is required.
+
+### Fixed
+
+- Route verified owner texts to Familiar Chrome when Messages also checks for attachments.
+
+## [0.40.9] - 2026-12-10
+
+### Fixed
+
+- Start another background goal while existing goals wait for input or a timer. Ready goals advance through the existing background scheduler.
+- Store each goal separately in local SQLite. Existing goals keep their progress and wake times when the agent saves its state after updating.
 
 ## [0.40.8] - 2026-12-10
 
