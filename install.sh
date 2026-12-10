@@ -92,19 +92,20 @@ fi
 github_cli_ready || fail "GitHub CLI could not run after repair. Check whether another gh on PATH is shadowing it."
 
 step "Checking Chrome for PDF reports"
-chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-if [ ! -x "$chrome" ]; then
+if ! chrome_runtime_ready "$mac_chrome"; then
   require_brew
-  "$brew_bin" install --cask google-chrome || fail "Homebrew could not install Chrome for PDF reports."
+  repair_homebrew_chrome "$brew_bin" || fail "Homebrew could not install or repair Chrome for PDF reports."
+  chrome_runtime_ready "$mac_chrome" || fail "Chrome in /Applications could not run after setup."
 fi
-[ -x "$chrome" ] || fail "Chrome was not found in /Applications after installation."
 
 step "Checking the assistant's packages"
 (
   cd "$here"
   if node_packages_ready >/dev/null 2>&1; then exit 0; fi
-  [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ] ||
-    fail "The npm-managed installation is incomplete. Reinstall the same version of iphone-ai-agent with npm."
+  if [ ! -f package-lock.json ] && [ ! -f npm-shrinkwrap.json ]; then
+    version=$(node -p 'require("./package.json").version')
+    fail "The npm-managed installation is incomplete. Run npm install -g iphone-ai-agent@$version to repair it."
+  fi
   npm ci --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
   node_packages_ready || fail "The assistant's packages could not be verified after installation."

@@ -208,3 +208,41 @@ test("the readiness check rejects a stale transitive package even if the direct 
   await writeFile(installed, JSON.stringify({ packages }));
   run();
 });
+
+test("Chrome setup detects a broken executable and repairs the Homebrew cask", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-chrome-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const chrome = join(root, "Google Chrome");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, path, installed = "0") => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"',
+    "dependency test", runtime, action, path], {
+    encoding: "utf8", env: { ...process.env, CASK_STATUS: installed },
+  });
+
+  assert.throws(() => run("chrome_runtime_ready", chrome), { status: 1 });
+  await writeFile(chrome, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("chrome_runtime_ready", chrome), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "$CASK_STATUS"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_chrome", brew).trim(), "reinstall --cask google-chrome");
+  assert.equal(run("repair_homebrew_chrome", brew, "1").trim(), "install --cask google-chrome");
+  await writeFile(chrome, '#!/bin/sh\n[ "$1" = --version ] || exit 9\nprintf "Google Chrome 158.0.1\\n"\n');
+  assert.doesNotThrow(() => run("chrome_runtime_ready", chrome));
+});
+
+test("package readiness checks every dependency declared by an installed package", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-package-readiness-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packaged = join(root, "node_modules", "iphone-ai-agent");
+  const dependency = join(root, "node_modules", "declared-runtime");
+  await mkdir(join(packaged, "tools"), { recursive: true });
+  await mkdir(dependency);
+  await writeFile(join(packaged, "package.json"), JSON.stringify({ dependencies: { "declared-runtime": "1.0.0" } }));
+  const check = join(packaged, "tools", "check-runtime-packages.mjs");
+  await writeFile(check, await readFile(new URL("./check-runtime-packages.mjs", import.meta.url)));
+  await writeFile(join(dependency, "package.json"), JSON.stringify({ name: "declared-runtime", version: "1.0.0", main: "index.js" }));
+  const run = () => execFileSync(process.execPath, [check], { stdio: "pipe" });
+  assert.throws(run, /Cannot load the declared runtime package declared-runtime/);
+  await writeFile(join(dependency, "index.js"), "module.exports = 1;");
+  assert.doesNotThrow(run);
+});

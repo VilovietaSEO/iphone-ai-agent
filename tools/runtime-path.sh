@@ -82,12 +82,30 @@ repair_homebrew_gh() {
   fi
 }
 
+mac_chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+chrome_runtime_ready() {
+  [ -x "$1" ] && node -e '
+    const { spawnSync } = require("node:child_process");
+    const result = spawnSync(process.argv[1], ["--version"], { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
+    process.exit(result.status === 0 && /^Google Chrome [0-9]+/m.test(result.stdout) ? 0 : 1);
+  ' "$1"
+}
+
+repair_homebrew_chrome() {
+  local brew_path=$1
+  if "$brew_path" list --cask --versions google-chrome >/dev/null 2>&1; then
+    "$brew_path" reinstall --cask google-chrome
+  else
+    "$brew_path" install --cask google-chrome
+  fi
+}
+
 # Runs from the application root. npm owns the containing tree for a
 # registry install. A source checkout instead has its own lockfile.
 node_packages_ready() {
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null
-  else
-    node --input-type=module -e 'await import("./main.mjs"); await import("playwright")'
+    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null || return
   fi
+  node tools/check-runtime-packages.mjs
 }
