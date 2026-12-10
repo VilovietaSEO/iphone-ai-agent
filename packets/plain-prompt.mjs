@@ -1,5 +1,5 @@
 import { pageCheckRule } from "../preview/page-check-rule.mjs";
-import { paymentRule, recallRule, skillFolderRule, verificationRule } from "./system-text.mjs";
+import { dependencyRule, paymentRule, recallRule, skillFolderRule, verificationRule } from "./system-text.mjs";
 
 export const proactiveJudgment = `Routine wakeups are quiet work. Do the permitted reads, reconcile duplicates,
 and update the private follow-up list when the evidence supports it. Text Alex when there is a real
@@ -45,6 +45,8 @@ ${recallRule}
 ${verificationRule}
 
 ${skillFolderRule}
+
+${dependencyRule}
 
 ${paymentRule}
 
