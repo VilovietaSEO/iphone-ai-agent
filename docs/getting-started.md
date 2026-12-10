@@ -339,6 +339,8 @@ Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then 
 
 Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. The guide labels current room rates, current starting totals, and recorded prices separately. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.
 
+To use live room offers, ask iPhone Agent to connect the read-only Brek MCP server at `https://mcp.brek.com/mcp` through its custom connector tool. Then give it the dates, room assignments and destination. The guide uses full-stay Brek rates with their matching room and cancellation information.
+
 A guide is a snapshot. Choose an option in Messages so the assistant can recheck the exact room, current price and terms before any commitment. The guide cannot reserve or pay for a room.
 
 ## Stopping, updating and removing it

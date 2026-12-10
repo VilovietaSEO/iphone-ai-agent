@@ -14,6 +14,7 @@ export const hotelSourceUrl = z.string().max(1000).refine(value => {
 const travel = z.strictObject({ minutes: z.number().int().min(0).max(1440), mode: z.enum(["walk", "drive", "transit"]) });
 const option = z.strictObject({
   name: text(120),
+  address: text(240).optional().describe("Property address from an opened source."),
   room: text(140).nullable().describe("Exact room name when the source shows one."),
   fit: text(320).describe("Why this option suits the owner's priorities, grounded in the opened sources."),
   totalMinor: z.number().int().positive().max(1_000_000_000).nullable()
@@ -34,7 +35,7 @@ export const hotelGuideSchema = z.strictObject({
   title: text(100),
   checkIn: z.iso.date(),
   checkOut: z.iso.date(),
-  guests: text(100),
+  guests: text(180),
   priorities: z.array(text(120)).min(1).max(4),
   anchor: text(120).nullable().describe("Common destination used when comparing travel times."),
   currency: currencyCode.nullable().describe("One currency for all comparable totals. Do not convert prices yourself."),
@@ -83,7 +84,7 @@ export function hotelGuideMarkdown(guide) {
     `Priorities: ${guide.priorities.join(" · ")}`, "Recheck the exact room, total and terms before booking.",
     ...guide.options.map(hotel => [
       `## ${hotel.name}`, [price(hotel.totalMinor), rateLabel(hotel), travelTime(hotel.trip, guide.anchor)].filter(Boolean).join(" · "),
-      hotel.fit, hotel.room ?? "Room type unavailable", hotel.cancellation ?? "Cancellation terms unavailable",
+      ...(hotel.address ? [hotel.address] : []), hotel.fit, hotel.room ?? "Room type unavailable", hotel.cancellation ?? "Cancellation terms unavailable",
       ...hotel.sources,
     ].join("\n\n")),
   ].join("\n\n");
@@ -108,6 +109,7 @@ export function hotelGuideHtml(values) {
     const basis = rateLabel(hotel);
     return `<article data-fit="${index}" data-total="${hotel.totalMinor ?? ""}" data-trip="${hotel.trip?.minutes ?? ""}">
 <h2>${escape(hotel.name)}</h2>
+${hotel.address ? `<p class="priority">${escape(hotel.address)}</p>` : ""}
 <p class="facts"><strong>${escape(total)}</strong>${basis ? `<span>${escape(basis)}</span>` : ""}${route ? `<span>${escape(route)}</span>` : ""}</p>
 <p>${escape(hotel.fit)}</p>
 <details><summary>Room, cancellation and sources</summary>
