@@ -15,7 +15,7 @@ export const calendarCoverageMs = 18 * 60 * 60_000;
 
 export const quietReviewReason = z.enum(["no_open_question", "already_handled", "no_material_change", "not_actionable"]);
 const reviewReason = z.enum([...quietReviewReason.options, "source_unavailable", "evidence_missing", "decision_missing",
-  "review_failed", "review_timed_out", "useful_finding", "new_owner_activity", "window_expired", "queue_full", "already_sent"]);
+  "review_failed", "review_timed_out", "interest_inactive", "useful_finding", "new_owner_activity", "window_expired", "queue_full", "already_sent"]);
 
 export const messageKinds = ["did", "look", "decide", "prepared", "alert", "watch"];
 
@@ -23,7 +23,7 @@ const outboxItem = z.strictObject({
   id: z.uuid(), key, kind: z.enum(messageKinds),
   message: z.string().min(1).max(1200), urgent: z.boolean(),
   createdAt: at, expiresAt: at.optional(),
-  interestGoalId: z.uuid().optional(),
+  interestGoalId: z.uuid().optional(), interestId: z.uuid().optional(),
   scheduleRun: z.strictObject({ id: z.uuid(), at }).optional(),
   reviewSlot: at.optional(),
   offerIds: z.array(z.uuid()).min(1).max(2).optional(),
@@ -92,6 +92,9 @@ export const interestSchema = z.strictObject({
 const day = 86_400_000;
 export const interestWindows = { inferred: 14 * day, investigated: 14 * day, adopted: 90 * day, dismissed: 30 * day };
 export const liveInterests = (a, now) => (a?.interests ?? []).filter(item => now - (item.movedAt ?? item.at) < interestWindows[item.status]);
+
+export const canReviewInterest = (state, id, now) => settingsOf(state).interestFollowUps &&
+  liveInterests(state.autonomy, now).some(item => item.id === id && item.status !== "dismissed");
 
 export const draftOutcomes = ["sent_as_written", "sent_with_edits", "sent_rewritten", "not_sent"];
 export function draftRecord(a) {

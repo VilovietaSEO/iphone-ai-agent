@@ -2,7 +2,7 @@ import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-
 import { addOffers, offersFor, readOfferSources, renderOfferText } from "./offers/proactive-offers.mjs";
 import { randomUUID } from "node:crypto";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
-import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
+import { autonomyOf, calendarCoverageMs, canReviewInterest, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
   calendarAccountKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
@@ -382,7 +382,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       latestOwnerMessageAt() ?? 0, state.history?.at(-1)?.at ?? 0);
     const reason = item.expiresAt <= now() ? "window_expired"
       : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity"
-      : reviewGoalClosed(state, item.interestGoalId) ? "already_handled" : null;
+      : staleReviewSubject(state, item.interestGoalId, item.interestId, now());
     if (!reason) return false;
     const receipt = reviewReceipt(state, item);
     if (receipt) {
@@ -393,9 +393,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     return true;
   }
 
-  function reviewGoalClosed(state, id) {
-    return Boolean(id && (workUnderCleanup(state, "goal", id) ||
-      !state.autonomy?.goals?.some(goal => goal.id === id && goalNeedsReview(goal))));
+  function staleReviewSubject(state, goalId, interestId, at) {
+    if (interestId && !canReviewInterest(state, interestId, at)) return "interest_inactive";
+    if (goalId && (workUnderCleanup(state, "goal", goalId) ||
+        !state.autonomy?.goals?.some(goal => goal.id === goalId && goalNeedsReview(goal)))) return "already_handled";
+    return null;
   }
 
   async function flush(source, revision) {
@@ -704,13 +706,14 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         receipt.reason = result?.reason ?? "decision_missing";
         if (["look", "decide"].includes(result?.disposition) && result.message && result.eventKey && credentialFree(result.message)) {
           const recentOwnerText = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0));
+          const staleSubject = staleReviewSubject(state, result.goalId, result.interestId, at);
           receipt.outcome = "skipped";
           if (at >= expiresAt) receipt.reason = "window_expired";
           else if (recentOwnerText || (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages()) receipt.reason = "new_owner_activity";
-          else if (reviewGoalClosed(state, result.goalId)) receipt.reason = "already_handled";
+          else if (staleSubject) receipt.reason = staleSubject;
           else if ((a.gate?.outbox?.length ?? 0) >= 12) receipt.reason = "queue_full";
           else if (submit(state, { kind: result.disposition, message: result.message,
-            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot, interestGoalId: result.goalId }, { now: at, zone })) {
+            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot, interestGoalId: result.goalId, interestId: result.interestId }, { now: at, zone })) {
             receipt.outcome = "queued";
             receipt.reason = "useful_finding";
           } else receipt.reason = "already_sent";
