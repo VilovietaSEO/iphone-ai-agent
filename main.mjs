@@ -33,7 +33,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { summarizeCheckpoint } from "./history/compaction.mjs";
 import { createToolbox } from "./assistant/create-toolbox.mjs";
 import { constants, realpathSync } from "node:fs";
-import { access, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { access, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
@@ -164,6 +164,29 @@ function helperExecutable(info) {
     !(info.mode & 0o022) && Boolean(info.mode & 0o111);
 }
 
+async function swiftBridgingOverlay(path, env) {
+  const tools = "/Library/Developer/CommandLineTools";
+  const { stdout } = await execBounded("/usr/bin/xcode-select", ["-p"], { env, timeout: 5000 }).catch(() => ({}));
+  if (stdout?.trim() !== tools) return [];
+
+  const legacy = join(tools, "usr/include/swift/module.modulemap");
+  const current = join(tools, "usr/include/swift/bridging.modulemap");
+  const hashes = await Promise.all([legacy, current].map(async file => {
+    const contents = await readFile(file).catch(() => null);
+    return contents && sha256(contents);
+  }));
+  // This Apple tools installation ships the same SwiftBridging declaration twice.
+  // Only shadow the verified legacy copy, in the compiler invocation itself.
+  if (hashes[0] !== "d9da6cd205c11e66fa84a857a31b8061ab6fab31a82b805e04e1898725896699" ||
+      hashes[1] !== "62a792dbef5ff93f05740f69dde4a8141789ea571c1952baae935af45ffbd520") return [];
+
+  await writeFile(path + ".empty", "", { flag: "wx", mode: 0o600 });
+  await writeFile(path, JSON.stringify({
+    version: 0, roots: [{ type: "file", name: legacy, "external-contents": path + ".empty" }],
+  }), { flag: "wx", mode: 0o600 });
+  return ["-Xfrontend", "-vfsoverlay", "-Xfrontend", path, "-Xcc", "-ivfsoverlay", "-Xcc", path];
+}
+
 async function prepareDesktopHelper({ helper, dataDir }) {
   if (process.platform !== "darwin") throw new HarnessOperationBlocked("desktop_helper_requires_macos");
   if (helper) {
@@ -177,10 +200,13 @@ async function prepareDesktopHelper({ helper, dataDir }) {
   const ready = join(dataDir, "harness-desktop-helper-" + hash.slice(0, 24));
   if (helperExecutable(await lstat(ready).catch(() => null))) return ready;
   const temporary = ready + "-" + randomUUID();
+  const overlay = temporary + ".json";
+  const env = { HOME: homedir(), PATH: "/usr/bin:/bin" };
   try {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", source, "-o", temporary], {
-      cwd: dataDir, env: { HOME: homedir(), PATH: "/usr/bin:/bin" }, timeout: 90_000, maxBuffer: 64_000,
+    const compilerOptions = await swiftBridgingOverlay(overlay, env);
+    await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", ...compilerOptions, source, "-o", temporary], {
+      cwd: dataDir, env, timeout: 90_000, maxBuffer: 64_000,
     });
     if (!helperExecutable(await lstat(temporary))) throw new HarnessOperationBlocked("desktop_helper_build_failed");
     await rename(temporary, ready);
@@ -188,7 +214,7 @@ async function prepareDesktopHelper({ helper, dataDir }) {
   } catch (error) {
     throw new HarnessOperationBlocked("desktop_helper_build_failed", { cause: error });
   } finally {
-    await unlink(temporary).catch(() => {});
+    await Promise.all([temporary, overlay, overlay + ".empty"].map(file => unlink(file).catch(() => {})));
   }
 }
 

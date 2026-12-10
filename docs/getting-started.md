@@ -294,7 +294,7 @@ Thorbit is a paid website growth service from the people who built this assistan
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.
-- **Update:** close the window, run `git pull` and `npm ci` in the folder, and open `tools/start.command` again.
+- **Update a checkout:** close the assistant's window. In its folder, run `git pull --ff-only && ./install.sh --dependencies-only`. Once setup succeeds, open `tools/start.command` again.
 - **Stop it starting at login:** `launchctl bootout gui/$(id -u)/com.aa-personal-assistant` and delete `~/Library/LaunchAgents/com.aa-personal-assistant.plist`.
 - **Remove everything:** do the step above, then delete the folder, `~/.config/aa-personal-assistant` and `~/Library/Application Support/Executive Text Data`. Its notes stay in your MCP Scraper vault until you delete the vault.
 

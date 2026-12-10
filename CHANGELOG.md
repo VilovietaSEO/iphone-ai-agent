@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-09
+
+### Fixed
+
+- Upgrade instructions run the Mac dependency installer so an update can restore missing runtimes, packages and browser binaries before restart.
+- Mac setup builds the desktop helper on Apple Command Line Tools installations that contain a known duplicate Swift module declaration.
+
 ## [0.36.1] - 2026-12-09
 
 ### Added
