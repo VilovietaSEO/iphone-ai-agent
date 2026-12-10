@@ -2494,6 +2494,44 @@ test("worker leaves proactive turns and failed owner appends out of direct captu
   assert.match(sent[1], /Owner answer/);
 });
 
+test("Share Area supports its reply without retaining the task or its reply for later turns", async t => {
+  const store = fixtureStore();
+  await store.provision(5);
+  const openTranscript = await receiptTranscript(t);
+  const transcript = openTranscript();
+  const sent = [];
+  const captured = [];
+  const currentLocation = "Cedar Fixture City, CO";
+  const privateReply = "For Cedar Fixture City, start with the visitor center.";
+  const ownerText = "Where can I start exploring?\r\n\r\n" +
+    `Approximate area for this request only: ${currentLocation}\r\nShortcut draft prepared at 2026-12-10T07:30:00-07:00.`;
+  const ordinaryText = "Keep the budget range for my annual trip.";
+  const worker = createWorker({ store, transcript, captureOwnerTurn: async turn => captured.push(turn),
+    assistant: { async reply(state, text) {
+      if (text === ownerText) return privateReply;
+      assert.doesNotMatch(JSON.stringify(state.history), /Cedar Fixture City|visitor center/);
+      return "Noted.";
+    } },
+    send: async text => sent.push(text),
+  });
+
+  assert.equal((await worker.receive(6, ownerText)).disposition, "completed");
+  assert.equal((await worker.receive(7, ordinaryText)).disposition, "completed");
+  await worker.shutdown();
+
+  assert.deepEqual(sent, [privateReply, "Noted."]);
+  const { state } = await store.load();
+  const view = await openTranscript().view();
+  for (const saved of [state.history, view.messages]) {
+    const serialized = JSON.stringify(saved);
+    assert.match(serialized, /One-time location request kept in Messages/);
+    assert.match(serialized, /One-time location reply kept in Messages/);
+    assert.doesNotMatch(serialized, /Cedar Fixture City|visitor center|Where can I start exploring/);
+    assert.ok(serialized.includes(ordinaryText));
+  }
+  assert.deepEqual(captured.map(turn => turn.user), [ordinaryText]);
+});
+
 test("recall_search is offered on a normal foreground turn with no connector, and absent in background work", async () => {
   const offered = [];
   const assistant = createAssistant({
@@ -3147,4 +3185,100 @@ test("a request for a group expense splitter returns the private interactive att
   assert.deepEqual(result.expenseSplitter.people, ["Robin", "Jamie"]);
   assert.match(result.markdown, /Jamie pays Robin USD\s9\.05/u);
   assert.match(result.caption, /USD\s18\.11/u);
+});
+
+test("a hotel comparison waits for full source reads before preparing the private guide", async () => {
+  const first = "https://example.invalid/garden-hotel";
+  const second = "https://example.invalid/station-hotel";
+  const artifactId = "hotel-extraction-report";
+  const report = JSON.stringify({ url: second, bodyMarkdown: "Station Hotel is two minutes walking from the station." });
+  const splitAt = report.indexOf('"bodyMarkdown"');
+  const totalBytes = Buffer.byteLength(report);
+  const guide = {
+    title: "Hotels near the station", checkIn: "2027-01-11", checkOut: "2027-01-14", guests: "Two adults",
+    priorities: ["Near the station"], anchor: "Central Station", currency: "USD",
+    caption: "These two hotels are near the station.", followUp: "I’d recheck Garden Hotel first. Which hotel should I check?",
+    options: [
+      { name: "Garden Hotel", room: "King room", fit: "A quieter option.", totalMinor: 54000, rateKind: "room", recordedOn: null,
+        trip: { minutes: 7, mode: "walk" }, cancellation: null, sources: [first] },
+      { name: "Station Hotel", room: null, fit: "The closest option.", totalMinor: null, rateKind: null, recordedOn: null,
+        trip: { minutes: 2, mode: "walk" }, cancellation: null, sources: [second] },
+    ],
+  };
+  let round = 0;
+  const assistant = createAssistant({
+    statePath: "ea/state",
+    mcp: {
+      reads: ["extract_url", "extract_url_status", "report_artifact_read"].map(name => ({
+        name, kind: "read", description: "Read a fixture source", inputSchema: { type: "object" },
+      })),
+      async call(name, args) {
+        if (name === "extract_url" && args.url === first) return { status: "queued", jobId: "hotel-page" };
+        if (name === "extract_url" && args.url === second) return { status: "done", result: { url: second, artifact: { artifactId } } };
+        if (name === "extract_url_status") return { status: "done", result: { url: first, bodyMarkdown: "Garden Hotel: three nights USD 540 total." } };
+        if (name === "report_artifact_read") return args.offset === splitAt
+          ? { artifactId, text: report.slice(splitAt), nextOffset: null, totalBytes }
+          : { artifactId, text: report.slice(0, splitAt), nextOffset: splitAt, totalBytes };
+        assert.fail("Unexpected read.");
+      },
+    },
+    async complete(messages, tools) {
+      assert.ok(tools.some(tool => tool.function.name === "make_hotel_guide"));
+      round++;
+      if (round === 1) return call("make_hotel_guide", guide, "no-reads");
+      if (round === 2) {
+        assert.match(messages.find(message => message.tool_call_id === "no-reads").content, /Open each cited hotel source/u);
+        return { tool_calls: [...call("extract_url", { url: first }, "first-page").tool_calls,
+          ...call("extract_url", { url: second }, "second-page").tool_calls] };
+      }
+      if (round === 3) return call("make_hotel_guide", guide, "no-content");
+      if (round === 4) {
+        assert.match(messages.find(message => message.tool_call_id === "no-content").content, /queued extracts are not enough/u);
+        return { tool_calls: [...call("extract_url_status", { jobId: "hotel-page" }, "resolved-page").tool_calls,
+          ...call("report_artifact_read", { artifactId }, "resolved-artifact").tool_calls] };
+      }
+      if (round === 5) return call("make_hotel_guide", guide, "metadata-only");
+      if (round === 6) {
+        assert.match(messages.find(message => message.tool_call_id === "metadata-only").content, /bodyMarkdown field/u);
+        return call("report_artifact_read", { artifactId, offset: splitAt }, "report-body");
+      }
+      assert.equal(round, 7);
+      return call("make_hotel_guide", guide, "done");
+    },
+  });
+
+  const result = await assistant.reply(initialState(), "Where should we stay near the station? Compare a few options for those dates.");
+  assert.equal(result.format, "html");
+  assert.deepEqual(result.hotelGuide, guide);
+  assert.match(result.markdown, /USD\s540\.00/u);
+  assert.equal(result.followUp, guide.followUp);
+});
+
+test("direct replies can read an exact web page without sending raw extraction output to the model", async () => {
+  const source = "https://venue.example.org/contact";
+  const checked = [];
+  const advertised = ["extract_url", "extract_url_status", "report_artifact_read"];
+  let round = 0;
+  const assistant = createAssistant({
+    statePath: "ea/state",
+    mcp: { ...createNullMcpClient(), has: name => advertised.includes(name),
+      async call(name, args) {
+        assert.equal(name, "extract_url");
+        assert.equal(args.url, source);
+        return { status: "done", result: { url: source, bodyMarkdown: "Call the venue for reservations.", bodyHtml: "raw html fixture" } };
+      },
+    },
+    async complete(messages, tools) {
+      if (round++ === 0) {
+        assert.equal(tools.some(tool => tool.function.name === "read_source_page"), true);
+        return call("read_source_page", { url: source });
+      }
+      const evidence = messages.find(message => message.tool_call_id === "read_source_page").content;
+      assert.deepEqual(JSON.parse(evidence), { url: source, bodyMarkdown: "Call the venue for reservations." });
+      return { content: "The venue handles reservations by phone." };
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "How does the venue take reservations?", { onChecked: names => checked.push(...names) }),
+    "The venue handles reservations by phone.");
+  assert.deepEqual(checked, ["read_source_page"]);
 });

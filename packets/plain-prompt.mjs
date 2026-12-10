@@ -1,5 +1,5 @@
 import { pageCheckRule } from "../preview/page-check-rule.mjs";
-import { dependencyRule, locationEvidenceRule, paymentRule, recallRule, skillFolderRule, verificationRule } from "./system-text.mjs";
+import { dependencyRule, locationEvidenceRule, paymentRule, recallRule, reservationRule, skillFolderRule, verificationRule } from "./system-text.mjs";
 
 export const proactiveJudgment = `Routine wakeups are quiet work. Do the permitted reads, reconcile duplicates,
 and update the private follow-up list when the evidence supports it. Text Alex when there is a real
@@ -51,6 +51,8 @@ ${dependencyRule}
 ${paymentRule}
 
 ${locationEvidenceRule}
+
+${reservationRule}
 
 ${pageCheckRule}`;
 

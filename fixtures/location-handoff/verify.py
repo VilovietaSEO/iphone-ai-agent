@@ -61,6 +61,11 @@ require(message.get("ShowWhenRun") is True and "WFSendMessageActionRecipients" n
 inputs = message["WFSendMessageContent"]["Value"]["attachmentsByRange"]
 require({value["OutputUUID"] for value in inputs.values()} == {params[index]["UUID"] for index in (0, 4, 5, 7)},
         "The draft must use only the request, date, city and state.")
+draft = message["WFSendMessageContent"]["Value"]["string"]
+require(draft == "\ufffc\n\nApproximate area for this request only: \ufffc, \ufffc\nShortcut draft prepared at \ufffc.",
+        "The signed draft must retain the one-time area footer recognized by the Messages worker.")
+require(set(inputs) == {f"{{{index}, 1}}" for index, character in enumerate(draft) if character == "\ufffc"},
+        "Draft variables must still point to their placeholders after label edits.")
 questions = workflow["WFWorkflowImportQuestions"]
 require(len(questions) == 1 and questions[0]["ActionIndex"] == 8 and
         questions[0]["ParameterKey"] == "WFSendMessageActionRecipients", "The only import choice must be the recipient.")

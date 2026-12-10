@@ -1,5 +1,6 @@
 import { workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { forgetCommand, forgetPreviewReply } from "../privacy/forget-plan.mjs";
+import { hasOneTimeArea } from "../privacy/location-use.mjs";
 import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
@@ -830,11 +831,13 @@ ${link}`);
     turn.working = false;
     const absorbed = [...turn.taken, ...turn.stops];
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
-    let archivedUser = said;
+    const oneTimeArea = hasOneTimeArea(said);
+    const withheldReply = "[One-time location reply kept in Messages.]";
+    let archivedUser = oneTimeArea ? "[One-time location request kept in Messages.]" : said;
     let tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
     const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
     const receivedAt = timing.receivedAt;
-    const pair = historyPair(receivedAt, said.length <= 2000 ? said : said.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
+    const pair = historyPair(receivedAt, archivedUser.length <= 2000 ? archivedUser : archivedUser.slice(0, 1940) + "\n[The rest of this text is in the transcript.]",
       tapbackText || pending);
     if (tapbackFailures && proposedWorkerState.autonomy) {
       proposedWorkerState.autonomy.tapbackOffUntil = receivedAt + 86_400_000;
@@ -880,7 +883,7 @@ ${link}`);
         if (result.promptCode) permissionPrompt = { promptCode: result.promptCode, promptRow: rowid };
         permissionChat = origin.chatId;
         answer = result.text ?? "The approved permission action is in progress.";
-        if (permissionDispatch) pair.assistant = answer;
+        if (permissionDispatch) pair.assistant = oneTimeArea ? withheldReply : answer;
       }
       state.history.push(parallelRequests ? { ...pair, sourceRow: rowid } : pair);
       boundHistory(state, receivedAt);
@@ -924,7 +927,8 @@ ${link}`);
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
       const annotation = deliveryAnnotation(receipt);
-      const safeText = historyPair(receivedAt, "", delivery.acceptedText).assistant;
+      const savedReply = oneTimeArea && delivery.acceptedText ? withheldReply : delivery.acceptedText;
+      const safeText = historyPair(receivedAt, "", savedReply).assistant;
       const exchangeText = [earlierText, safeText].filter(Boolean).join("\n\n");
       transcriptText = withAnnotation(exchangeText, annotation);
       const textLimit = 1600 - (annotation ? annotation.length + 2 : 0);

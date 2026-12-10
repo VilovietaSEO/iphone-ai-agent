@@ -84,12 +84,15 @@ fi
 say "imsg is at $imsg_bin."
 
 step "Checking GitHub CLI for skill imports"
-if ! github_cli_ready; then
+if ! select_working_github_cli "$brew_bin"; then
   require_brew
-  repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
   hash -r
+  if ! select_working_github_cli "$brew_bin"; then
+    repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
+    hash -r
+    select_working_github_cli "$brew_bin" || fail "GitHub CLI could not run after repair. Check the Homebrew installer output above."
+  fi
 fi
-github_cli_ready || fail "GitHub CLI could not run after repair. Check whether another gh on PATH is shadowing it."
 
 step "Checking Chrome for PDF reports"
 if ! chrome_runtime_ready "$mac_chrome"; then
@@ -107,7 +110,7 @@ step "Checking the assistant's packages"
     archive="https://github.com/VilovietaSEO/iphone-ai-agent/archive/refs/tags/v$version.tar.gz"
     fail "The npm-managed installation is incomplete. For a public release, run npm install -g --ignore-scripts $archive. For a custom build, reinstall the original package."
   fi
-  npm ci --ignore-scripts --no-audit --no-fund ||
+  npm ci --include=prod --include=optional --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
   node_packages_ready || fail "The assistant's packages could not be verified after installation."
 )

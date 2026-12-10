@@ -64,9 +64,8 @@ repair_homebrew_imsg() {
 }
 
 apple_python_ready() {
-  local python
-  python=$(/usr/bin/xcrun --find python3 2>/dev/null) &&
-    "$python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
+  # Credentials use the system launcher. The sandbox has its own framework probe.
+  /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info.major != 3)'
 }
 
 apple_git_ready() {
@@ -74,7 +73,19 @@ apple_git_ready() {
 }
 
 github_cli_ready() {
-  gh --version >/dev/null 2>&1
+  "${1:-gh}" --version >/dev/null 2>&1
+}
+
+# A stale CLI earlier in PATH can hide a healthy Homebrew installation.
+# Prefer the formula's bin directory only when the selected gh cannot run.
+select_working_github_cli() {
+  github_cli_ready && return 0
+  [ -n "${1:-}" ] || return 1
+  local formula_prefix
+  formula_prefix=$("$1" --prefix gh) || return
+  github_cli_ready "$formula_prefix/bin/gh" || return 1
+  export PATH="$formula_prefix/bin:$PATH"
+  hash -r
 }
 
 # Run from the application root. A failed launch can mean the cached browser
@@ -121,7 +132,10 @@ repair_homebrew_chrome() {
 # registry install. A source checkout instead has its own lockfile.
 node_packages_ready() {
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null || return
+    node tools/check-locked-packages.mjs || return
+    if [ "$(basename "$(dirname "$PWD")")" != node_modules ]; then
+      npm ls --all --offline >/dev/null || return
+    fi
   fi
   node tools/check-runtime-packages.mjs
 }

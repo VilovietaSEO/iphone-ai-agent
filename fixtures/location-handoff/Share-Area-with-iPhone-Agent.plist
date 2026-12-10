@@ -239,7 +239,7 @@
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
-							<key>{73, 1}</key>
+							<key>{75, 1}</key>
 							<dict>
 								<key>OutputName</key>
 								<string>Formatted Date</string>
@@ -253,7 +253,7 @@
 						<string>￼
 
 Approximate area for this request only: ￼, ￼
-Shared from Shortcuts at ￼.</string>
+Shortcut draft prepared at ￼.</string>
 					</dict>
 					<key>WFSerializationType</key>
 					<string>WFTextTokenString</string>
