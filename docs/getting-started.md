@@ -341,7 +341,7 @@ In the agent’s direct Messages chat, ask for a one-time reminder when you arri
 
 In Shortcuts on the iPhone, create a personal automation using **Arrive** or **Leave** and choose the area on that device. Add **Current Date**, **Format Date** set to ISO 8601, and **Send Message** to your iPhone Agent address. Use the template and replace the bracketed timestamp with the formatted date variable. Enable automatic execution and turn off the compose screen for the automation you chose.
 
-The automation sends an arrival or departure signal without sending the area or coordinates. After a fresh signal from your verified chat, the agent consumes the reminder and sends one text. Ask the agent to list or cancel location reminders in the same chat, and turn off the corresponding automation in Shortcuts when you no longer need it.
+The automation sends a reminder ID and time without sending the area or coordinates. Messages retains the event text. After a fresh signal from your verified chat, the agent consumes the reminder and sends one text. Ask the agent to list or cancel location reminders in the same chat, and turn off the corresponding automation in Shortcuts when you no longer need it.
 
 ## Compare hotels for a trip
 

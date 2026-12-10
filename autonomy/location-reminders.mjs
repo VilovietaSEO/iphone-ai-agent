@@ -41,9 +41,8 @@ export function locationReminderTools(state, { chatId, now, scrub }) {
         const rules = (state.locationReminders ?? []).filter(rule =>
           Date.parse(rule.expiresAt) > armedAt || workUnderCleanup(state, "location", rule.id));
         if (rules.length >= maxRules) return { error: "Cancel an old location reminder first." };
-        const duplicate = rules.find(rule => inChat(rule) && rule.event === args.event && rule.reminder === args.reminder);
-        const rule = duplicate ?? { ...args, id: randomUUID(), chatId, armedAt };
-        if (!duplicate) state.locationReminders = [...rules, rule];
+        const rule = { ...args, id: randomUUID(), chatId, armedAt };
+        state.locationReminders = [...rules, rule];
         return { id: rule.id, event: rule.event, expiresAt: rule.expiresAt,
           shortcutMessage: `${marker} ${rule.id} ${rule.event} [Current Date formatted as ISO 8601]` };
       } },

@@ -79,6 +79,15 @@ test("canceled, stale and uncertain events cannot reissue a location reminder", 
   assert.deepEqual(app.state().history, []);
 });
 
+test("identical reminder text can belong to two different phone automations", async () => {
+  const app = harness();
+  const first = app.configure("arrive", "Check my bag.");
+  const second = app.configure("arrive", "Check my bag.");
+  assert.notEqual(first.id, second.id);
+  await app.worker().arrive(6, trace(first), verified);
+  assert.deepEqual(app.state().locationReminders.map(rule => rule.id), [second.id]);
+});
+
 test("Forget owns a matching reminder and its claim prevents a queued notification", async () => {
   const app = harness(() => assert.fail("A reminder under cleanup must not send"));
   const area = app.configure("arrive", "Pick up the sample parcel.");
