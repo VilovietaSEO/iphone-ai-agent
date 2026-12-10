@@ -112,7 +112,8 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   const gh = join(root, "gh");
   const brew = join(root, "brew");
   const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
-  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, action, brew], {
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; shift; "$@"', "dependency test", runtime,
+    action, ...(action === "repair_homebrew_gh" ? [brew] : [])], {
     env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
   });
   assert.throws(() => run("github_cli_ready"), { status: 127 });
@@ -123,6 +124,31 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   assert.equal(run("repair_homebrew_gh", { FORMULA_STATUS: "1" }).trim(), "install gh");
   await writeFile(gh, '#!/bin/sh\n[ "$1" = --version ]\n');
   assert.doesNotThrow(() => run("github_cli_ready"));
+});
+
+test("startup selects the working Homebrew GitHub CLI when a stale copy shadows it", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-gh-shadow-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stale = join(root, "gh");
+  const formulaBin = join(root, "formula", "bin");
+  const brew = join(root, "brew");
+  const prepare = fileURLToPath(new URL("./prepare-launch.sh", import.meta.url));
+  await mkdir(formulaBin, { recursive: true });
+  await writeFile(stale, "#!/bin/sh\nexit 7\n", { mode: 0o700 });
+  await writeFile(join(formulaBin, "gh"), '#!/bin/sh\n[ "$1" = --version ]\n', { mode: 0o700 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1 $2" = "--prefix gh" ] && printf "%s\\n" "$GH_FORMULA_PREFIX"\n', { mode: 0o700 });
+  const launch = () => execFileSync("/bin/bash", ["-c", `
+    . "$1"
+    add_homebrew_runtime() { return 0; }
+    launch_dependencies_ready() { github_cli_ready; }
+    prepare_launch "$2" "$2/env" || exit
+    command -v gh
+  `, "dependency test", prepare, root], {
+    env: { PATH: `${root}:/usr/bin:/bin`, GH_FORMULA_PREFIX: join(root, "formula") }, encoding: "utf8",
+  }).trim();
+  assert.equal(launch(), join(formulaBin, "gh"), "startup uses the verified formula without reinstalling");
+  await writeFile(stale, "#!/bin/sh\nexit 0\n");
+  assert.equal(launch(), stale, "startup keeps a healthy GitHub CLI selected by the shell");
 });
 
 test("a broken npm triggers toolchain recovery even when Node works", async t => {

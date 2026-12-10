@@ -84,12 +84,15 @@ fi
 say "imsg is at $imsg_bin."
 
 step "Checking GitHub CLI for skill imports"
-if ! github_cli_ready; then
+if ! select_working_github_cli "$brew_bin"; then
   require_brew
-  repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
   hash -r
+  if ! select_working_github_cli "$brew_bin"; then
+    repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
+    hash -r
+    select_working_github_cli "$brew_bin" || fail "GitHub CLI could not run after repair. Check the Homebrew installer output above."
+  fi
 fi
-github_cli_ready || fail "GitHub CLI could not run after repair. Check whether another gh on PATH is shadowing it."
 
 step "Checking Chrome for PDF reports"
 if ! chrome_runtime_ready "$mac_chrome"; then
