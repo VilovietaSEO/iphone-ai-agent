@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-09
+
 ### Added
 
 - Enable control of a specific local browser once in Messages. The browser stays enabled across tasks and restarts until you revoke it.
