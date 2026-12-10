@@ -308,6 +308,8 @@ iphone-ai-agent files serve 9400
 
 Use the loopback origin above to test on that Mac. For a recipient on another device, pass your configured HTTPS origin to `files share`. Set a future expiration. Send only the returned link to your recipient and keep the grant and file IDs. Anyone you give the link to can open it until expiration or revocation. The browser checks the grant on each new fetch. Revocation cannot retrieve an already downloaded copy.
 
+If you already sent the file through iPhone Agent, use `files share-message <chat-rowid> <exact-file-name.html> <UTC-expiration> <HTTPS-origin>` on the sending Mac. It looks for that name in the 500 most recent messages of the chosen direct iMessage chat. If two files have the same name, give the intended file a unique name before sending it again.
+
 ```sh
 iphone-ai-agent files revoke <grant-id>
 iphone-ai-agent files export <file-id> ~/Downloads/Trip-copy.html

@@ -1,12 +1,14 @@
-import { constants } from "node:fs";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createShareServer } from "../files/share-server.mjs";
-import { maxShareBytes, openShareStore } from "../files/share-store.mjs";
+import { openShareStore } from "../files/share-store.mjs";
+import { readShareFile } from "../files/share-input.mjs";
+import { sentExpenseAttachment } from "../files/messages-source.mjs";
 
 const usage = `Usage:
   iphone-ai-agent files share <generated-expense.html> <UTC-expiration> <HTTPS-origin>
+  iphone-ai-agent files share-message <chat-rowid> <exact-file-name.html> <UTC-expiration> <HTTPS-origin>
   iphone-ai-agent files revoke <grant-id>
   iphone-ai-agent files export <file-id> <output.html>
   iphone-ai-agent files serve <loopback-port>`;
@@ -21,28 +23,12 @@ function originOf(value) {
   return url.origin;
 }
 
-async function readShareFile(file) {
-  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > maxShareBytes) throw new Error("Choose a regular expense HTML file within the size limit.");
-    const bytes = Buffer.alloc(maxShareBytes + 1);
-    let position = 0;
-    while (position < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, position, bytes.length - position, position);
-      if (!bytesRead) break;
-      position += bytesRead;
-    }
-    if (position > maxShareBytes) throw new Error("File is too large.");
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, position));
-  } finally { await handle.close(); }
-}
-
 async function main([command, ...args]) {
-  const expected = { share: 3, revoke: 1, export: 2, serve: 1 };
+  const expected = { share: 3, "share-message": 4, revoke: 1, export: 2, serve: 1 };
   if (!Object.hasOwn(expected, command) || args.length !== expected[command]) throw new Error(usage);
   const dataDir = process.env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
-  if (command === "share") await mkdir(dataDir, { mode: 0o700, recursive: true });
+  const creating = command === "share" || command === "share-message";
+  if (creating) await mkdir(dataDir, { mode: 0o700, recursive: true });
   const store = openShareStore({ dataDir, readOnly: command === "serve" || command === "export" });
   if (command === "serve") {
     const port = Number(args[0]);
@@ -57,15 +43,17 @@ async function main([command, ...args]) {
     return;
   }
   try {
-    if (command === "share") {
-      const [file, until, destination] = args;
+    if (creating) {
+      const [until, destination] = args.slice(-2);
       const origin = originOf(destination);
       if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(until)) throw new Error("Enter the expiration in UTC, including seconds and Z.");
       const expiresAt = Date.parse(until);
       if (!Number.isFinite(expiresAt) || new Date(expiresAt).toISOString() !== until.replace(/Z$/u, ".000Z")) {
         throw new Error("Enter a valid UTC expiration.");
       }
-      const { grantId, fileId, token } = store.share(await readShareFile(file), expiresAt);
+      const body = command === "share" ? await readShareFile(args[0])
+        : (await sentExpenseAttachment({ chatId: Number(args[0]), name: args[1] })).body;
+      const { grantId, fileId, token } = store.share(body, expiresAt);
       console.log(JSON.stringify({ fileId, grantId, expiresAt: until, link: `${origin}/share#${token}` }));
     } else if (command === "revoke") {
       if (!store.revoke(args[0])) throw new Error("No active grant matches that ID.");
