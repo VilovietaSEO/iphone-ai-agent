@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Local Browser skill can verify a known confirmation page when an approved button press changes the page title.
+
 ## [0.40.5] - 2026-12-10
 
 ### Fixed

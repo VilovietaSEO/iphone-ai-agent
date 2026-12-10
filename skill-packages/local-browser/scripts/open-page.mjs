@@ -1,4 +1,4 @@
-const [app, pageTitle, button] = input.args;
+const [app, pageTitle, button, resultTitle] = input.args;
 const supportedBrowsers = new Set(["chrome", "safari", "opera", "opera gx"]);
 
 function exactLabel(control, text) {
@@ -34,10 +34,22 @@ async function observe(window, title) {
   return result;
 }
 
+async function observeResult(window, title) {
+  // A form response can arrive after the input dispatch receipt. Look only at
+  // the selected window, and return text only from the named result page.
+  for (const delay of [0, 250, 500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const result = await callTool("computer.observe", { window });
+    if (result.pageAccessibilityExposed === true && hasNamedPage(result.controls, title)) return result;
+  }
+  throw new Error("The selected browser window did not show the expected result page.");
+}
+
 async function inspect() {
   if (!supportedBrowsers.has(app) || !pageTitle?.trim() || pageTitle.length > 100 ||
-      (button !== undefined && (!button.trim() || button.length > 100))) {
-    return "Give a supported local browser, the exact page title, and an optional exact button label.";
+      (button !== undefined && (!button.trim() || button.length > 100)) ||
+      (resultTitle !== undefined && (button === undefined || !resultTitle.trim() || resultTitle.length > 100))) {
+    return "Give a supported local browser and the exact page title. To press a button, include its exact label and, if known, the expected result page title.";
   }
 
   let window;
@@ -74,7 +86,9 @@ async function inspect() {
   }
 
   try {
-    const after = await observe(window, pageTitle.trim());
+    const after = resultTitle === undefined
+      ? await observe(window, pageTitle.trim())
+      : await observeResult(window, resultTitle.trim());
     return `${dispatch}\nFresh page text:\n${visibleText(after.controls)}`;
   } catch (error) {
     return `${dispatch}\n${brief("Could not read the requested page afterward.", error)}`;
