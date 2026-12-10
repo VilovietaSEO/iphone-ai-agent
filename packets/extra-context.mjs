@@ -114,13 +114,17 @@ export function runHeader(runRequest, state) {
   ].join("\n\n");
 }
 
-export function buildTail({ state, now, zone, task: runRequest, records = [], compacted = true }) {
+export function buildTail({ state, now, zone, task: runRequest, records = [], compacted = true, inspect }) {
   const a = autonomyOf(state);
   const g = a.gate;
   const settings = settingsOf(state);
   const routineAdmissions = g.day === localDay(now, zone) ? g.sent ?? 0 : 0;
   const todos = openTodos(state);
   const tasks = (state.tasks ?? []).filter(item => item.enabled).sort((x, y) => x.nextAt - y.nextAt);
+  const section = (name, value) => {
+    if (value) inspect?.(name, value);
+    return value;
+  };
   const sections = [
     block("Now", [`It is ${moment(now, zone)} (${zone}).`]),
     runRequest ? block("This run", [
@@ -129,8 +133,8 @@ export function buildTail({ state, now, zone, task: runRequest, records = [], co
       ...(runRequest.recentNotices?.length ? [`Event keys already delivered: ${runRequest.recentNotices.length}. The runtime drops repeats.`] : []),
     ]) : null,
     block("Your autonomy settings", [describeSettings(settings, a.paused === true)]),
-    state.proactivePreference ? block("Alex's saved one-line preference", [state.proactivePreference]) : null,
-    block("Work you are tracking in the background. It is current: where the summary of older conversation disagrees with it, it is right", renderOngoingWork(ongoingWork(state, now).filter(item => item.kind === "goal" || item.kind === "loop"), { zone, format: moment })),
+    section("saved_proactive_preference", state.proactivePreference ? block("Alex's saved one-line preference", [state.proactivePreference]) : null),
+    section("active_work", block("Work you are tracking in the background. It is current: where the summary of older conversation disagrees with it, it is right", renderOngoingWork(ongoingWork(state, now).filter(item => item.kind === "goal" || item.kind === "loop"), { zone, format: moment }))),
     block(`Open TODOs (${todos.length})`, todos.slice(0, 10).map(item =>
       [item.title, item.due && `due ${item.due}`, item.note?.slice(0, 130), `id ${item.id}`].filter(Boolean).join(" · "))),
     block("Things he said he is interested in", liveInterests(a, now).filter(item => item.status !== "dismissed").slice(0, 8).map(item =>
@@ -164,8 +168,8 @@ export function buildTail({ state, now, zone, task: runRequest, records = [], co
     draftRecord(a) ? block("How your drafts have fared", [draftRecord(a)]) : null,
     runRequest?.category === "nightly" ? block("Lookups made while answering Alex today", a.lookups.filter(item => item.at >= now - day)
       .map(item => `${item.tool}${item.query ? `: ${item.query}` : ""}`)) : null,
-    runRequest || !compacted ? null : block("Earlier in this conversation (compacted)", (state.checkpoint?.entries ?? []).map(item => `${item.kind}: ${item.text}`)),
-    records.length ? `${h2}Possibly relevant records\n${records.map(item => `${h3}${item.label}\n${item.body}`).join("\n\n")}` : null,
+    section("compacted_conversation", runRequest || !compacted ? null : block("Earlier in this conversation (compacted)", (state.checkpoint?.entries ?? []).map(item => `${item.kind}: ${item.text}`))),
+    section("connected_context", records.length ? `${h2}Possibly relevant records\n${records.map(item => `${h3}${item.label}\n${item.body}`).join("\n\n")}` : null),
   ].filter(Boolean);
   return [
     `${h1}Extra context`,

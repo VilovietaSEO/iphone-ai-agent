@@ -77,6 +77,10 @@ To stop one, say so: "Stop the guide research." To see what is running: "What ar
 
 Choosing a model by text, pausing, goals, loops and unprompted work need `EA_AUTONOMY=1`, which the installer sets.
 
+## Inspect a reply’s context
+
+Set `EA_INSPECT_REPLY_CONTEXT=1` and restart. The Mac saves `diagnostics/reply-context.json` for the latest conversation reply that used a model. It shows which sections reached provider dispatch, their byte sizes, opaque versions for some sections, tool and skill counts, and provider attempts. Packet details describe the rendered source sections. The file contains no prompt text, selected model name, credentials, or raw tool results. The next model-backed reply replaces this report.
+
 ## Settings by what you want
 
 The complete list, with every default, is in the [reference](reference.md#settings). These are the ones people change.

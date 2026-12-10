@@ -82,15 +82,20 @@ function validMessage(finish, message) {
 
 export function createCompletionClient({ providerId, key, model, request = fetch, onUsage, onRetry }) {
   const descriptor = providerDescriptors[providerId];
-  return async (messages, tools, { signal, model: chosen, maxTokens: requested, toolChoice } = {}) => {
-    for (const [maxTokens, effort] of [[requested, "medium"], [131_072, "low"]]) {
+  return async (messages, tools, { signal, model: chosen, maxTokens: requested, toolChoice, onDispatch } = {}) => {
+    for (const [index, [maxTokens, effort]] of [[requested, "medium"], [131_072, "low"]].entries()) {
       const timeout = AbortSignal.timeout(120_000);
       const began = Date.now();
+      const body = requestBody({ descriptor, model: chosen ?? model, messages, maxTokens, effort, tools, toolChoice });
+      if (onDispatch) {
+        try { onDispatch({ messages: body.messages, tools: body.tools ?? [], provider: descriptor.id, attempt: index + 1 }); }
+        catch { /* Diagnostics must not prevent the provider request. */ }
+      }
       const response = await request(`${descriptor.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error",
         headers: { authorization: "Bearer " + key, "content-type": "application/json" },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        body: JSON.stringify(requestBody({ descriptor, model: chosen ?? model, messages, maxTokens, effort, tools, toolChoice })),
+        body: JSON.stringify(body),
       });
       if (response?.ok !== true) await failedRequest(response, key, providerId);
       let result;

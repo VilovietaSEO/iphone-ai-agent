@@ -61,6 +61,7 @@ import { createTranscriber, createVoiceMessages, voiceModel } from "./imessage/v
 import { createMedia } from "./imessage/media-messages.mjs";
 import { createPresence, presenceLevel } from "./imessage/show-presence.mjs";
 import { canUseConsole } from "./imessage/desktop-session.mjs";
+import { createContextInspection } from "./diagnostics/context-inspection.mjs";
 import { createFailureJournal } from "./diagnostics/failure-journal.mjs";
 import { createNightlyDiagnostics } from "./diagnostics/nightly-report.mjs";
 import { createHarnessAmbientContext } from "./harness/ambient-context.mjs";
@@ -875,7 +876,7 @@ function readRuntimeConfig(env, argv) {
     }
   }
   return {
-    ...state, pilotMail, modelConfig, directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    ...state, pilotMail, modelConfig, inspectReplyContext: env.EA_INSPECT_REPLY_CONTEXT === "1", directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     harness: mode === "run" ? harnessConfiguration(env, state.dataDir) : undefined,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
@@ -908,6 +909,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
   const { model, descriptor, keys } = modelConfig ?? {};
   const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
+  const contextInspection = config.inspectReplyContext && diagnosticsDir ? createContextInspection({ dir: diagnosticsDir, log }) : undefined;
   const journal = diagnosticsDir ? createFailureJournal({ dir: diagnosticsDir, zone, log }) : undefined;
   const recordFailure = journal?.record ?? (() => {});
   if (descriptor) {
@@ -1151,7 +1153,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const pilotMail = createPilotMail({ config: config.pilotMail });
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, harness,
+    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
@@ -1259,7 +1261,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       await harness?.close();
       await durableMemory?.close();
       notesDatabase?.close();
-      await journal?.drain();
+      await Promise.all([journal?.drain(), contextInspection?.drain()]);
     }
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);

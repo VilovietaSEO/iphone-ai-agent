@@ -200,9 +200,9 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   const steps = new Map();
   const goalsOf = state => autonomyOf(state).goals ??= [];
 
-  const packetsText = (checkpoint, { includeDurableMemory = true } = {}) => renderPackets({
+  const packetsText = (checkpoint, { includeDurableMemory = true, inspect } = {}) => renderPackets({
     packetTexts: readPacketTexts(), skills: catalog, playbooks, checkpoint,
-    durableMemory: includeDurableMemory ? durableStore?.stats() : undefined,
+    durableMemory: includeDurableMemory ? durableStore?.stats() : undefined, inspect,
   });
 
   async function exportPacketsCopy(root) {
@@ -1008,7 +1008,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           : null;
 
     return {
-      system: systemText, packetsText: checkpoint => packetsText(checkpoint, { includeDurableMemory: !task }), tools, report,
+      system: systemText, packetsText: (checkpoint, inspect) => packetsText(checkpoint, { includeDurableMemory: !task, inspect }), tools, report,
       ...(goalStart ? { continueInBackground: goalStart.continueInBackground } : {}),
       ...(actor === "owner" ? { usualModelState } : {}),
       forget(rewrite) {
@@ -1035,9 +1035,9 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           a.lookups = [...a.lookups, { at, tool: name.slice(0, 60), ...(query ? { query } : {}) }].slice(-20);
         });
       },
-      async message({ compacted = true } = {}) {
+      async message({ compacted = true, inspect } = {}) {
         const records = task ? [] : await prefetchConnectedContext({ mcp, text, picture: packetTexts.picture.content }).catch(() => []);
-        const tail = buildTail({ state, now: now(), zone, task, records, compacted });
+        const tail = buildTail({ state, now: now(), zone, task, records, compacted, inspect });
         return compose(task ? runHeader(task, state) : text, tail);
       },
     };
