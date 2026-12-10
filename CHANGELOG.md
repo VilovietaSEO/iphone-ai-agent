@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.6] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews can finish quietly when a verified alternate source resolves an earlier failed check. Unresolved checks still show as incomplete.
+
 ## [0.39.5] - 2026-12-10
 
 ### Fixed
