@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.3] - 2026-12-10
+
+### Fixed
+
+- Mac setup and startup now select the working Homebrew GitHub CLI if a broken copy earlier in the shell's search path blocks skill imports.
+
 ## [0.40.2] - 2026-12-10
 
 ### Fixed

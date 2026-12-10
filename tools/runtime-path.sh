@@ -73,7 +73,19 @@ apple_git_ready() {
 }
 
 github_cli_ready() {
-  gh --version >/dev/null 2>&1
+  "${1:-gh}" --version >/dev/null 2>&1
+}
+
+# A stale CLI earlier in PATH can hide a healthy Homebrew installation.
+# Prefer the formula's bin directory only when the selected gh cannot run.
+select_working_github_cli() {
+  github_cli_ready && return 0
+  [ -n "${1:-}" ] || return 1
+  local formula_prefix
+  formula_prefix=$("$1" --prefix gh) || return
+  github_cli_ready "$formula_prefix/bin/gh" || return 1
+  export PATH="$formula_prefix/bin:$PATH"
+  hash -r
 }
 
 # Run from the application root. A failed launch can mean the cached browser
