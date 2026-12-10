@@ -2494,6 +2494,44 @@ test("worker leaves proactive turns and failed owner appends out of direct captu
   assert.match(sent[1], /Owner answer/);
 });
 
+test("Share Area supports its reply without retaining the task or its reply for later turns", async t => {
+  const store = fixtureStore();
+  await store.provision(5);
+  const openTranscript = await receiptTranscript(t);
+  const transcript = openTranscript();
+  const sent = [];
+  const captured = [];
+  const currentLocation = "Cedar Fixture City, CO";
+  const privateReply = "For Cedar Fixture City, start with the visitor center.";
+  const ownerText = "Where can I start exploring?\r\n\r\n" +
+    `Approximate area for this request only: ${currentLocation}\r\nShortcut draft prepared at 2026-12-10T07:30:00-07:00.`;
+  const ordinaryText = "Keep the budget range for my annual trip.";
+  const worker = createWorker({ store, transcript, captureOwnerTurn: async turn => captured.push(turn),
+    assistant: { async reply(state, text) {
+      if (text === ownerText) return privateReply;
+      assert.doesNotMatch(JSON.stringify(state.history), /Cedar Fixture City|visitor center/);
+      return "Noted.";
+    } },
+    send: async text => sent.push(text),
+  });
+
+  assert.equal((await worker.receive(6, ownerText)).disposition, "completed");
+  assert.equal((await worker.receive(7, ordinaryText)).disposition, "completed");
+  await worker.shutdown();
+
+  assert.deepEqual(sent, [privateReply, "Noted."]);
+  const { state } = await store.load();
+  const view = await openTranscript().view();
+  for (const saved of [state.history, view.messages]) {
+    const serialized = JSON.stringify(saved);
+    assert.match(serialized, /One-time location request kept in Messages/);
+    assert.match(serialized, /One-time location reply kept in Messages/);
+    assert.doesNotMatch(serialized, /Cedar Fixture City|visitor center|Where can I start exploring/);
+    assert.ok(serialized.includes(ordinaryText));
+  }
+  assert.deepEqual(captured.map(turn => turn.user), [ordinaryText]);
+});
+
 test("recall_search is offered on a normal foreground turn with no connector, and absent in background work", async () => {
   const offered = [];
   const assistant = createAssistant({

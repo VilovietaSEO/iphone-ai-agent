@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { distillInstructions } from "../durable-memory/distill-durable-facts.mjs";
+import { oneTimeLocationUse } from "../privacy/location-use.mjs";
 import { skillCatalog } from "../skill-system/skills.mjs";
 import { buildContextMessages, contextMessageRole } from "./build-context-messages.mjs";
 import { buildSkillToolMessages } from "./build-skill-tool-messages.mjs";
@@ -12,7 +14,7 @@ import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { plainSystemText } from "./plain-prompt.mjs";
 import { renderPackets } from "./render-packets.mjs";
-import { dependencyRule, recallRule, reservationRule, systemText, verificationRule } from "./system-text.mjs";
+import { dependencyRule, locationEvidenceRule, recallRule, reservationRule, systemText, verificationRule } from "./system-text.mjs";
 
 test("systemText is a non-empty string with no date, time or year in it", () => {
   assert.equal(typeof systemText, "string");
@@ -62,6 +64,20 @@ test("both prompts keep a temporary hold separate from an actionable provider co
   assert.match(reservationRule, /verified direct phone number or official booking link/u);
   assert.match(reservationRule, /temporary hold does not confirm a booking/u);
   assert.match(reservationRule, /check the original reservation before trying again/u);
+});
+
+test("both prompts distinguish a shared place from an authorized current observation", () => {
+  for (const prompt of [systemText, plainSystemText]) {
+    assert.equal(prompt.split(locationEvidenceRule).length, 2);
+  }
+  assert.match(locationEvidenceRule, /A pin can point anywhere/u);
+  assert.match(locationEvidenceRule, /observation time and sufficient accuracy/u);
+  assert.match(locationEvidenceRule, /approximate city or region and when the draft was prepared/u);
+  for (const prompt of [systemText, plainSystemText, learningInstructions, distillInstructions]) {
+    assert.equal(prompt.split(oneTimeLocationUse).length - 1, 1);
+  }
+  assert.match(oneTimeLocationUse, /standing memory, learned interests, background reviews/u);
+  assert.match(oneTimeLocationUse, /explicitly states it as lasting/u);
 });
 
 test("systemText names every packet skill", () => {

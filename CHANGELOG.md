@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Share an approximate city and region with one request using a reviewed Messages draft on iPhone.
+- Use the shared area for that reply, while keeping the request and reply details in Messages.
+
+### Fixed
+
+- Treat a shared Maps pin as a reference for the current request. Require separate, fresh evidence before describing it as the owner’s current location.
+
 ## [0.40.3] - 2026-12-10
 
 ### Fixed

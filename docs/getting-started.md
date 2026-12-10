@@ -335,6 +335,16 @@ tailscale funnel status
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
 
+## Use a place in a request
+
+Send an Apple Maps link in the same text as the request, such as “Use this park as the starting point for lunch options.” A map link supplies a place reference. If you want help based on where you are right now, tell iPhone Agent the current area or nearest landmark. It can use the location you state for that request. Texts you send follow normal conversation retention.
+
+### Share your approximate area from an iPhone
+
+Open [Share Area with iPhone Agent](shortcuts/Share%20Area%20with%20iPhone%20Agent.shortcut) in Shortcuts and choose the iMessage address you already use for your agent. Run it when a request would benefit from your approximate area. Enter the request, allow Shortcuts to access your location for that run, and review the city, region and preparation time in Messages before tapping Send. Cancel the draft if you change your mind. For directions from a particular station, deliveries or anything else that requires a specific place, include that place yourself.
+
+The shortcut prepares a single text with the request and area. It shares city and region in place of coordinates or a street address. The draft time tells the assistant when the shortcut ran. Keep the two lines at the end of the draft so iPhone Agent can use the area just for that request. The agent leaves the request and reply details in Messages and skips them when learning about you. For a new location-based request, share the area again.
+
 ## Compare hotels for a trip
 
 Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. The guide labels current room rates, current starting totals, and recorded prices separately. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.
