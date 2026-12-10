@@ -110,7 +110,7 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   const brew = join(root, "brew");
   const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
   const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, action, brew], {
-    env: { ...process.env, PATH: root + ":/usr/bin:/bin", ...env }, encoding: "utf8",
+    env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
   });
   assert.throws(() => run("github_cli_ready"), { status: 127 });
   await writeFile(gh, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
