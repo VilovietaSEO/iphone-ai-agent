@@ -21,10 +21,14 @@ const artifact = /\b(?:local artifact|artifact (?:id|reference)|run (?:receipt|r
 const connection = /\b(?:gmail|slack|crm|calendar|inbox|email)\b/i;
 const beginsAsExplanation = /^(?:please\s+)?(?:how (?:do|does|can|should|would)\b|why\b|explain\b|what (?:is|are)\b)/i;
 
+const desktopIntent = text => desktop.test(text) &&
+  (publicRequest.test(text) || desktopRequest.test(text) || desktopQuestion.test(text));
+
 export function selectHarnessCapabilities(text) {
   const input = typeof text === "string" ? text.slice(0, 4000).trim() : "";
   const publicRead = publicTarget.test(input) && (publicRequest.test(input) || publicQuestion.test(input));
-  const desktopAction = desktop.test(input) && (publicRequest.test(input) || desktopRequest.test(input) || desktopQuestion.test(input));
+  const desktopAction = desktopIntent(input) || input.split(/[.!?](?=\s|$)|[\r\n]+/u)
+    .some(sentence => desktopIntent(sentence.trim()));
   if (!input || beginsAsExplanation.test(input) && !publicRead && !desktopAction && !clipboard.test(input) && !agenda.test(input)) return [];
   const scopes = [];
   if (code.test(input)) scopes.push("code");

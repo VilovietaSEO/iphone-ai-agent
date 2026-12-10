@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-09
+
+### Fixed
+
+- Pick up a browser request after an opening sentence, so an enabled browser can use its existing permission.
+
 ## [0.35.0] - 2026-12-09
 
 ### Added

@@ -120,6 +120,8 @@ test("ordinary Messages leave run_code unloaded and do not surface clipboard thr
   assert.ok(!context.discover("read Mac clipboard", "I like the blue Safari icon.").includes("clipboard"));
   assert.ok(context.scopes("Read my Mac clipboard.").includes("clipboard"));
   assert.ok(context.scopes("Use the installed Local Browser skill to read the current Chrome page.").includes("computer"));
+  assert.ok(context.scopes("A quick follow-up. Use the Local Browser skill to read the open Chrome page.").includes("computer"));
+  assert.ok(!context.scopes("How do browsers work? Check the calendar.").includes("computer"));
   assert.ok(!context.scopes("How do browsers work?").includes("computer"));
 });
 

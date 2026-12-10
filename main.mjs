@@ -653,6 +653,10 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
       if (selected === "remote" && !remoteReady) return { error: "Remote execution needs the configured E2B key, template and build. Local runs are available." };
       const script = typeof request.code === "string" ? null : { ...request.code, script: skillScriptName(request.code.script) };
       const loaded = script && await readPinnedScript(script);
+      if (script?.skill === "local-browser" && (!scopes.includes("computer") ||
+          !loaded.declared.some(name => name.startsWith("computer.")))) {
+        return { error: "This Local Browser script needs a local browser request and its declared browser tools. No approval was requested." };
+      }
       const source = loaded?.source ?? request.code;
       owner = { kind: "messages", chatId: hooks.permissionChat };
       if (hooks.harnessTurn?.chatId !== owner.chatId || signal?.aborted) return { error: "This code run needs its verified Messages turn." };
