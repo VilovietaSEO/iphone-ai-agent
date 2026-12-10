@@ -539,6 +539,44 @@ test("a scope-specific build grant works in background and keeps provider tokens
   assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
 });
 
+test("an approved Next.js preview restores missing locked dependencies before starting", async t => {
+  let failInstall = true;
+  const { bin, root, call, said, ran } = await workspace(t, {
+    installed: ["npm"], chrome: process.execPath, env: { GH_TOKEN: madeUpToken },
+    execute: async (_file, _args, { cwd }) => {
+      if (failInstall) throw Object.assign(new Error("npm failed"), { code: 1, stderr: "registry unavailable" });
+      await mkdir(join(cwd, "node_modules", ".bin"), { recursive: true });
+      await writeFile(join(cwd, "node_modules", ".bin", "next"), "", { mode: 0o700 });
+      return {};
+    },
+  });
+  const args = { project: acme.name, kind: "nextjs" };
+  const run = () => call("site_local_preview", args, "goal");
+  const directory = join(root, acme.name);
+  await call("site_project_create", { ...acme, kind: "nextjs" });
+  await writeFile(join(directory, "package.json"), JSON.stringify({ dependencies: { next: "16.0.0" }, scripts: { dev: "next dev" } }));
+  const launches = join(directory, "launches");
+  await writeFile(join(bin, "npm"), '#!/bin/sh\n[ "$1 $2" = "run dev" ] && echo preview >> launches\nexit 1\n', { mode: 0o700 });
+  assert.equal((await run()).needsPermission.provider, "project-build");
+  assert.equal(ran.length, 0);
+  said.push(/^Set site permission/);
+  assert.equal((await call("site_permission", { provider: "project-build", scope: { project: acme.name }, allow: true })).saved, true);
+  assert.match((await run()).error, /lock\.json/);
+  assert.equal(ran.length, 0);
+
+  await writeFile(join(directory, "npm-shrinkwrap.json"), "{}");
+  assert.deepEqual(await run(), {
+    error: "npm could not restore the locked dependencies for this Next.js preview.", detail: "registry unavailable",
+  });
+  await assert.rejects(stat(launches), { code: "ENOENT" });
+  failInstall = false;
+  assert.match((await run()).error, /preview could not run/);
+  assert.match((await run()).error, /preview could not run/);
+  assert.equal(await readFile(launches, "utf8"), "preview\npreview\n");
+  assert.deepEqual(ran.map(item => item.args), Array.from({ length: 2 }, () => ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]));
+  assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
+});
+
 test("the GitHub sync tool works in background without a push or deploy grant", async t => {
   const downloaded = [];
   const { call, ran } = await workspace(t, { repositoryGit: async (args, cwd) => downloaded.push({ args, cwd }),
