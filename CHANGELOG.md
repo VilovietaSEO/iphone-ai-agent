@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.14] - 2026-12-10
+
 ### Fixed
 
 - Start Mac setup from a released download before installing Git or Node. Project fixes record missing dependencies in versioned setup so a clean install can reproduce them.
