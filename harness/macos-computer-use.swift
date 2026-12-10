@@ -139,11 +139,15 @@ private func target(_ request: Record, focused: Bool = false) throws -> Target {
     let apps = processes(id)
     guard apps.count == 1, let app = apps.first, !app.isHidden,
           let pid = data["pid"] as? Int32, app.processIdentifier == pid,
-          let started = data["started"] as? Double, app.launchDate?.timeIntervalSince1970 == started,
-          let window = data["window"] as? UInt32, let bounds = data["bounds"] as? [Double], bounds.count == 4,
-          windows(app).contains(where: { $0["window"] as? UInt32 == window && $0["bounds"] as? [Double] == bounds }),
-          !focused || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-        throw Blocked("stale_target")
+          let started = data["started"] as? Double, app.launchDate?.timeIntervalSince1970 == started else {
+        throw Blocked("stale_app_process")
+    }
+    guard let window = data["window"] as? UInt32, let bounds = data["bounds"] as? [Double], bounds.count == 4,
+          windows(app).contains(where: { $0["window"] as? UInt32 == window && $0["bounds"] as? [Double] == bounds }) else {
+        throw Blocked("stale_window_geometry")
+    }
+    if focused && NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+        throw Blocked("desktop_target_not_frontmost")
     }
     return Target(app: app, window: window, bounds: CGRect(x: bounds[0], y: bounds[1], width: bounds[2], height: bounds[3]))
 }
@@ -204,29 +208,70 @@ private func control(_ node: AXUIElement, path: [Int]) -> Record? {
     return result
 }
 
-private func observe(_ window: AXUIElement) -> [Record] {
-    var pending: [(AXUIElement, [Int])] = [(window, [])]
-    var result: [Record] = []
+private let browserBundles: Set<String> = [
+    "com.apple.Safari", "com.google.Chrome", "com.operasoftware.Opera", "com.operasoftware.OperaGX",
+]
+
+private func controlDepth(_ bundle: String) -> Int { browserBundles.contains(bundle) ? 16 : 4 }
+
+private func controlChildren(_ node: AXUIElement, startingAt: Int = 0, limit: Int = 16) -> [AXUIElement] {
+    var children: CFArray?
+    guard AXUIElementCopyAttributeValues(node, kAXChildrenAttribute as CFString, startingAt, limit, &children) == .success else {
+        return []
+    }
+    return children as? [AXUIElement] ?? []
+}
+
+private func observe(_ window: AXUIElement, bundle: String) -> [Record] {
+    typealias Entry = (element: AXUIElement, path: [Int])
+    let browser = browserBundles.contains(bundle)
     let deadline = ProcessInfo.processInfo.systemUptime + 2
-    while !pending.isEmpty, result.count < 24, ProcessInfo.processInfo.systemUptime < deadline {
-        let (node, path) = pending.removeFirst()
-        guard let item = control(node, path: path) else { continue }
-        result.append(item)
-        if path.count < 4 {
-            let children = (attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(16)
+    let maximumDepth = controlDepth(bundle)
+    let maximumControls = browser ? 48 : 24
+    var pending: [Entry] = [(window, [])]
+    var result: [Record] = []
+    var head = 0
+    var visited = 0
+    var onPage = false
+
+    while head < pending.count, visited < 220, ProcessInfo.processInfo.systemUptime < deadline {
+        let (node, path) = pending[head]
+        head += 1
+        visited += 1
+        guard var item = control(node, path: path) else { continue }
+
+        if browser && !onPage && item["role"] as? String == "AXWebArea" {
+            // Keep the real root and paths. Give the page budget to the page, not the tab strip.
+            onPage = true
+            result = Array(result.prefix(1))
+            pending.removeAll(keepingCapacity: true)
+            head = 0
+        }
+        // Browser text nodes can carry their visible text in AXValue, unlike input controls.
+        if onPage && item["role"] as? String == "AXStaticText", (item["label"] as? String)?.isEmpty != false,
+           let visible = attribute(node, kAXValueAttribute) as? String, !visible.isEmpty {
+            item["label"] = String(visible.prefix(100))
+        }
+        let relevant = !onPage || (item["title"] as? String)?.isEmpty == false || (item["label"] as? String)?.isEmpty == false ||
+            item["press"] as? Bool == true || item["role"] as? String == "AXWebArea"
+        if relevant && result.count < maximumControls { result.append(item) }
+        if result.count >= maximumControls && (!browser || onPage) { break }
+
+        if path.count < maximumDepth {
+            let children = controlChildren(node)
             pending.append(contentsOf: children.enumerated().map { ($0.element, path + [$0.offset]) })
         }
     }
     return result
 }
 
-private func resolvedControl(_ window: AXUIElement, expected: Record) throws -> AXUIElement {
-    guard let path = expected["path"] as? [Int], path.count <= 4 else { throw Blocked("stale_control") }
+private func resolvedControl(_ window: AXUIElement, expected: Record, bundle: String) throws -> AXUIElement {
+    guard let path = expected["path"] as? [Int], path.count <= controlDepth(bundle) else { throw Blocked("stale_control") }
     var node = window
     for index in path {
-        let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
-        guard !secure(node), index >= 0, index < min(16, children.count) else { throw Blocked("stale_control") }
-        node = children[index]
+        guard !secure(node), (0..<16).contains(index),
+              let child = controlChildren(node, startingAt: index, limit: 1).first else { throw Blocked("stale_control") }
+        node = child
     }
     guard let current = control(node, path: path),
           NSDictionary(dictionary: current).isEqual(to: expected), current["press"] as? Bool == true else {
@@ -457,8 +502,9 @@ private func dispatch(_ request: Record) async throws -> Record {
         _ = try target(request)
         return confirmed(png.base64EncodedString())
     case "observe":
-        let (_, window) = try axWindow(target(request))
-        let controls = observe(window)
+        let selected = try target(request)
+        let (_, window) = try axWindow(selected)
+        let controls = observe(window, bundle: selected.app.bundleIdentifier ?? "")
         try checkSession(expected, accessibility: true)
         _ = try target(request)
         return confirmed(controls)
@@ -472,7 +518,7 @@ private func dispatch(_ request: Record) async throws -> Record {
         if operation == "press" {
             let (_, window) = try axWindow(selected, focused: true)
             guard let expectedControl = request["control"] as? Record else { throw Blocked("stale_control") }
-            let node = try resolvedControl(window, expected: expectedControl)
+            let node = try resolvedControl(window, expected: expectedControl, bundle: selected.app.bundleIdentifier ?? "")
             try checkSession(expected, accessibility: true)
             _ = try axWindow(target(request, focused: true), focused: true)
             let prior = toggleState(node)

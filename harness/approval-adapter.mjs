@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import { permissionRequestTtlMs } from "../permission/permission-router.mjs";
+import { browserAliases, browserBundle } from "./computer-use.mjs";
 import { actorSchema, backendSchema, boundedJsonSchema, digestSchema, effectSchema,
   operationNameSchema, operationRefSchema } from "./run-contract.mjs";
 
@@ -23,6 +24,18 @@ const desktopActions = {
   press: "press the selected control", click: "click the selected point", key: "press the requested key",
   type: "type into the selected field",
 };
+const browserOperations = new Set(["windows", "observe", "screenshot", "open", "navigate", "press", "click", "key", "type"]
+  .map(name => `computer.${name}`));
+const browserAccess = app => `local-browser:${app}`;
+
+function scopedBrowser({ operation, binding, args, scriptLease, script }) {
+  if (browserOperations.has(operation)) return browserBundle(binding?.app ?? binding?.target?.bundle);
+  if (operation === "computer.inventory" && args?.apps?.length === 1) return browserBundle(args.apps[0]);
+  if (scriptLease?.skill === "local-browser" && binding.script === "open-page.mjs" && script.script === binding.script &&
+      scriptLease.capabilities.length > 0 && scriptLease.capabilities.every(name => browserOperations.has(name))) {
+    return browserBundle(script.args?.[0]);
+  }
+}
 
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
@@ -53,7 +66,8 @@ function destination(raw) {
   }
 }
 
-function actionDescription({ operation, args, binding, backend, lease }) {
+function actionDescription({ operation, args, binding, backend, lease, browser }) {
+  if (browser) return `Enable iPhone Agent to read and control ${browser} on this Mac until you revoke its browser access. This includes pages where you’re signed in.`;
   if (lease?.kind === "script") {
     const capabilities = lease.capabilities.join(", ") || "no broker capabilities";
     return `Run an installed script from ${lease.skill} using ${capabilities}. Approval covers that package revision and capability set for this session.`;
@@ -88,7 +102,7 @@ function completion(store, ref, actor) {
 
 // publish is supplied by the authenticated Messages owner. It persists and delivers the router
 // proposal, then returns { status: "pending" }. It has no direct effect-dispatch capability.
-export function createHarnessApproval({ store, publish, scrub = value => value, now = Date.now, waitMs = permissionRequestTtlMs }) {
+export function createHarnessApproval({ store, publish, readOwnerState, scrub = value => value, now = Date.now, waitMs = permissionRequestTtlMs }) {
   if (typeof store?.readOperation !== "function" || typeof publish !== "function") {
     throw new TypeError("The approval adapter requires the run store and a verified approval publisher.");
   }
@@ -124,10 +138,12 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
     const target = windowIdentity.safeParse(binding?.target);
     const desktopLease = operation === "computer.observe" && session && effect === "read" && target.success
       ? { kind: "desktop", operation, epoch: binding.epoch, target: target.data } : null;
-    const lease = scriptLease ?? desktopLease;
-    const authority = digest([generation, actor, ref, backend, operation, args, binding, effect, session, lease]);
+    const browser = backend === "local" && typeof readOwnerState === "function"
+      ? scopedBrowser({ operation, binding, args, scriptLease, script: savedScript }) : undefined;
+    const lease = browser ? null : scriptLease ?? desktopLease;
+    const authority = digest([generation, actor, ref, backend, operation, args, binding, effect, session, lease, browser]);
     const leaseKey = lease && digest([actor, backend, session, lease]);
-    return { actor, ref, backend, operation, args, binding, authority, lease, leaseKey };
+    return { actor, ref, backend, operation, args, binding, authority, lease, leaseKey, browser };
   }
 
   function validRequest(request) {
@@ -136,6 +152,16 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
 
   async function allowed(check) {
     try { return typeof check === "function" && await check() === true; } catch { return false; }
+  }
+
+  function hasBrowserAccess(scope) {
+    return allowed(async () => {
+      if (!scope.browser) return false;
+      const { state } = await readOwnerState();
+      return !["claimed", "incomplete"].includes(state.forgetPlan?.status) &&
+        state.permissionRouting?.grants.some(grant => grant.chatId === scope.actor.chatId &&
+          grant.persistent === true && grant.scope === browserAccess(scope.browser));
+    });
   }
 
   function retire(waiter, result) {
@@ -163,6 +189,7 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
     if (!scope || request.signal?.aborted) return "denied";
     const key = runKey(scope.ref, scope.actor);
     if (active.has(key)) return "denied";
+    if (await hasBrowserAccess(scope) && !request.signal?.aborted) return "standing-approved";
     for (const [id, lease] of leases) {
       if (lease.until <= now()) leases.delete(id);
     }
@@ -193,12 +220,15 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
   async function verifyAuthorization(request) {
     const scope = validRequest(request);
     if (!scope || request.signal?.aborted) return false;
+    if (request.approval === "standing-approved") {
+      return await hasBrowserAccess(scope) && !request.signal?.aborted && validRequest(request)?.authority === scope.authority;
+    }
     if (request.approval === "session-approved") {
       const lease = leases.get(scope.leaseKey);
       return Boolean(lease && await allowed(lease.check) && leases.get(scope.leaseKey) === lease &&
         lease.until > now() && !request.signal?.aborted && validRequest(request)?.authority === scope.authority);
     }
-    if (request.approval !== "owner-approved") return false;
+    if (request.approval !== "owner-approved" || (scope.browser && !await hasBrowserAccess(scope))) return false;
     const key = runKey(scope.ref, scope.actor);
     const waiter = active.get(key);
     return Boolean(waiter?.authority === scope.authority && await allowed(waiter.canProceed) && active.get(key) === waiter &&
@@ -225,6 +255,14 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
     label: "Code workspace operation",
     schema: awaitableRefs,
     continuation: true,
+    standingCapabilities: typeof readOwnerState === "function" ? browserAliases.map(browser => ({
+      service: "This Mac", operation: "browser_control", description: `Read and control ${browser} until revoked`,
+      untilRevoked: true,
+    })) : [],
+    standingByDefault(args, binding) {
+      const waiter = [...active.values()].find(item => item.authority === binding && args.authority === binding);
+      return waiter?.browser ? browserAccess(waiter.browser) : undefined;
+    },
     admits(args, chatId, binding) {
       const waiter = active.get(runKey(args, { kind: "messages", chatId }));
       return waiter?.authority === binding && args.authority === binding &&
@@ -245,7 +283,8 @@ export function createHarnessApproval({ store, publish, scrub = value => value, 
       if (!waiter || !same({ ...waiter.ref, authority: waiter.authority }, args) || waiter.until <= now()) return undefined;
       const details = actionDescription(waiter);
       if (!credentialFree(details) || scrub(details) !== details) return undefined;
-      return { binding: waiter.authority, details };
+      return { binding: waiter.authority, details,
+        ...(waiter.browser ? { grantLabel: `Browser control for ${waiter.browser} on this Mac` } : {}) };
     },
     async execute(args, { request, signal, binding, canProceed, canRetain }) {
       const chatId = actorSchema.safeParse({ kind: "messages", chatId: request?.chatId });

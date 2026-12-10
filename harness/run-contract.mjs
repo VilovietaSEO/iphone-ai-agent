@@ -3,6 +3,7 @@ import { z } from "zod";
 export const maximumFrameBytes = 65_536;
 export const maximumOperations = 128;
 export const maximumSourceBytes = 32_768;
+export const maximumRunSummaryBytes = 4096;
 export const maximumArtifactBytes = 1_048_576;
 
 const byteBound = limit => z.string().max(limit).refine(value => Buffer.byteLength(value) <= limit, {
@@ -122,7 +123,7 @@ export const artifactRefSchema = z.strictObject({
 });
 
 export const runResultSchema = z.strictObject({
-  summary: byteBound(4096).min(1),
+  summary: byteBound(maximumRunSummaryBytes).min(1),
   artifacts: z.array(artifactRefSchema).max(8).default([]),
 });
 

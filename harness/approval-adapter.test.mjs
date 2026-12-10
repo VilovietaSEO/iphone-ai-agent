@@ -14,7 +14,7 @@ const other = { kind: "messages", chatId: 57 };
 const revision = "a".repeat(64);
 const otherRevision = "b".repeat(64);
 
-function fixture(t) {
+function fixture(t, { browserGrants = false } = {}) {
   const path = mkdtempSync(join(tmpdir(), "iphone-harness-approval-"));
   const store = createHarnessRunStore({ dataDir: path });
   t.after(() => {
@@ -33,6 +33,7 @@ function fixture(t) {
   const now = () => currentTime;
   const approval = createHarnessApproval({
     store, now,
+    ...(browserGrants ? { readOwnerState: async () => ({ state }) } : {}),
     async publish(message) {
       const proposal = await router.prepare(message.name, message.args, { signal: message.signal });
       if (!proposal) return { status: "blocked" };
@@ -61,7 +62,7 @@ function fixture(t) {
     }, { name: "http.get", schema: z.strictObject({ url: z.url() }), backends: ["local", "remote"],
       prepare: () => null,
     }, { name: "skills.run_script", schema: z.strictObject({}), backends: ["local"],
-      prepare: () => ({ skill: request.skill, revision: request.revision, capabilities }),
+      prepare: () => ({ skill: request.skill, revision: request.revision, capabilities, script: request.script }),
     }].map(item => ({ description: item.name, effect: "write", approval: "required", ...item,
       async run(args, context) {
         await nextEffect;
@@ -95,9 +96,52 @@ function fixture(t) {
     return result;
   }
 
-  return { approval, router, state, store, startRun, publication, command, execute, now, effects, abort,
+  return { approval, router, state, store, startRun, publication, command, execute, now, effects, abort, published,
     advance: increase => { currentTime += increase; }, deferEffect: promise => { nextEffect = promise; } };
 }
+
+test("one browser approval covers the package and later Chrome operations until revoked", { timeout: 5000 }, async t => {
+  const f = fixture(t, { browserGrants: true });
+  const capabilities = ["computer.observe", "computer.press", "computer.windows"];
+  const chrome = { app: "com.google.Chrome", capabilities };
+  const code = { skill: "local-browser", revision, script: "open-page.mjs", args: ["chrome", "Test page"] };
+  const run = f.startRun(code, chrome);
+  const pending = run.operation(1, "skills.run_script", {});
+  const prompt = await f.publication(0);
+  assert.match(prompt.text, /control com\.google\.Chrome on this Mac until you revoke/);
+  const first = f.execute(f.command(prompt, "approve").dispatch);
+  assert.equal((await pending).ok, true);
+  assert.equal((await first).status, "confirmed");
+  assert.equal((await run.operation(2, "computer.observe", {})).ok, true);
+  assert.equal((await run.operation(3, "computer.type", { text: "test" })).ok, true);
+  f.advance(31 * 24 * 60 * 60_000);
+  const next = f.startRun(code, { ...chrome, session: "after-restart", epoch: "new-console" });
+  assert.equal((await next.operation(1, "skills.run_script", {})).ok, true);
+  assert.equal(f.published.length, 1);
+  const inventory = await f.router.inventory(f.state, actor.chatId);
+  assert.equal(inventory.active[0].untilRevoked, true);
+  assert.equal(inventory.active[0].remainingUses, null);
+  assert.ok(inventory.canBePreapproved.some(item => item.untilRevoked && /chrome/i.test(item.description)));
+  const reloaded = fixture(t, { browserGrants: true });
+  reloaded.state.permissionRouting = structuredClone(f.state.permissionRouting);
+  const newProcess = reloaded.startRun(code, { ...chrome, session: "fresh-adapter", epoch: "fresh-console" });
+  assert.equal((await newProcess.operation(1, "skills.run_script", {})).ok, true);
+  assert.equal(reloaded.published.length, 0);
+  const safari = f.startRun("unrelated browser").operation(1, "computer.observe", {});
+  const safariPrompt = await f.publication(1);
+  assert.match(safariPrompt.text, /com\.apple\.Safari/);
+  f.command(safariPrompt, "decline");
+  assert.equal((await safari).ok, false);
+  const otherChat = f.startRun(code, { ...chrome, owner: other }).operation(1, "skills.run_script", {});
+  const otherPrompt = await f.publication(2);
+  assert.equal(otherPrompt.actor.chatId, other.chatId);
+  f.command(otherPrompt, "decline", other);
+  assert.equal((await otherChat).ok, false);
+  f.router.revokeGrant(f.state, actor.chatId, inventory.active[0].id);
+  const revoked = next.operation(2, "computer.observe", {});
+  f.command(await f.publication(3), "decline");
+  assert.equal((await revoked).ok, false);
+});
 
 test("same-chat approval unblocks exactly one held operation and returns the durable receipt", { timeout: 5000 }, async t => {
   const f = fixture(t);

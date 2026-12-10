@@ -285,6 +285,7 @@ async function readPinnedScript(code) {
 function safeRunError(error) {
   const code = error?.code ?? error?.reason;
   if (error instanceof HarnessOperationBlocked) {
+    if (error.message === "invalid_run_result") return "The script returned an invalid finish summary. Return only the requested evidence in a short nonempty summary and keep the full catalog in the guest.";
     if (error.message === "skill_revision_unavailable") return "The installed skill revision changed. Open the active skill before running it.";
     if (error.message === "skill_script_unavailable") return "The named script is unavailable at that skill revision.";
   }
@@ -315,6 +316,11 @@ const nativeBlockers = {
   accessibility_required: "This Mac still needs to grant Accessibility permission to the desktop helper.",
   screen_recording_required: "This Mac still needs to grant Screen Recording permission to the desktop helper.",
   app_not_installed: "The requested app is not installed on the Mac running iPhone Agent.",
+  invalid_arguments: "The desktop operation rejected its arguments before approval. Discover its exact schema and correct the arguments.",
+  stale_target: "That Mac window or control is no longer valid for this code run. Find the current window again and keep its observation and any approved input in one run.",
+  stale_app_process: "The app process changed before input. Find the intended app and window again.",
+  stale_window_geometry: "The selected window closed, moved, or resized before input. Observe the current window again.",
+  desktop_target_not_frontmost: "The requested app lost focus before input. Bring it forward and recheck the exact window before acting.",
 };
 const lifeBlockers = {
   life_task_pending: "The Life task was approved and is still pending. Check this task’s receipt before retrying.",
@@ -355,7 +361,8 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
   const skillStagingRoot = join(config.dataDir, "skill-staging");
   await Promise.all([mkdir(skillRoot, { mode: 0o700, recursive: true }), mkdir(skillStagingRoot, { mode: 0o700, recursive: true })]);
   const store = createHarnessRunStore({ dataDir: config.dataDir, scrub });
-  const continuation = createHarnessContinuation({ store, scrub });
+  const continuation = createHarnessContinuation({ store, scrub,
+    ...(ownerStore?.load ? { readOwnerState: () => ownerStore.load() } : {}) });
   const sessionSeed = randomUUID();
   const liveRuns = new Map();
   const stages = new Map();
@@ -685,18 +692,30 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
         if (!reply.ok) throw new HarnessOperationBlocked(reply.error);
         result = reply.value;
       } else result = await execute(source, null);
-      const checked = runResultSchema.parse(result);
-      const receipt = settle(record, owner, "completed", checked);
-      if (receipt.outcome === "unknown") {
-        return { runId, backend: selected, error: liveRuns.get(runId)?.lastLifeBlocker ??
-          "A tool action’s outcome is unknown. Verify the original source before trying it again." };
-      }
+      const checked = runResultSchema.safeParse(result);
+      if (!checked.success) throw new HarnessOperationBlocked("invalid_run_result");
+      const resultData = checked.data;
+      const receipt = settle(record, owner, "completed", resultData);
       const finalOperations = new Map(store.readAudit({ actor: owner, runId }).map(event => [event.sequence, event]));
       const entries = [...finalOperations.values()].filter(event => !event.name.startsWith("remote."));
       const counts = {};
       for (const event of entries) counts[event.outcome] = (counts[event.outcome] ?? 0) + 1;
-      return { runId, backend: selected, outcome: receipt.outcome, summary: checked.summary, artifacts: checked.artifacts,
-        ...(entries.length ? { operations: counts, recentOperations: entries.slice(-8).map(({ name, outcome }) => ({ name, outcome })) } : {}) };
+      const audit = entries.length ? { operations: counts,
+        recentOperations: entries.slice(-8).map(({ name, outcome }) => ({ name, outcome })) } : {};
+      if (receipt.outcome === "unknown") {
+        const uncertain = entries.findLast(event => event.outcome === "unknown");
+        const target = uncertain?.name === "computer.press" ?
+          store.readOperation({ runId, actor: owner, sequence: uncertain.sequence })?.binding?.target : undefined;
+        const verifiedReadback = target && entries.some(event =>
+          event.sequence > uncertain.sequence && event.name === "computer.observe" && event.outcome === "confirmed" &&
+          JSON.stringify(store.readOperation({ runId, actor: owner, sequence: event.sequence })?.binding?.target) === JSON.stringify(target));
+        return { runId, backend: selected, outcome: receipt.outcome, ...audit,
+          ...(verifiedReadback ? { observationSummary: resultData.summary } : {}),
+          error: liveRuns.get(runId)?.lastLifeBlocker ?? (verifiedReadback
+            ? "The action receipt is inconclusive. Do not repeat the action. In one concise reply, state what the fresh readback shows that answers the owner’s request. Preserve any exact values they asked for. Leave out raw page text unless requested. Do not claim that the action itself was confirmed."
+            : "A tool action’s outcome is unknown. Do not repeat it. Verify the original source before trying again.") };
+      }
+      return { runId, backend: selected, outcome: receipt.outcome, summary: resultData.summary, artifacts: resultData.artifacts, ...audit };
     } catch (error) {
       const outcome = error?.code?.endsWith("_unconfirmed") ? "unknown" : signal?.aborted ? "cancelled" : "blocked";
       const receipt = record && settle(record, owner, outcome);
@@ -726,7 +745,12 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
         remoteReady && permitted(name, scopes, "remote"));
       return (signatures.length ? "Available operation signatures (pass only the listed keys, ? means optional): " +
         signatures.join("; ") + "." : "")
-        + (scopes.includes("computer") ? " To select known Mac bundles, use com.apple.MobileSMS for Messages or the Safari, Chrome, Opera and Opera GX aliases after checking current availability." : "")
+        + (scopes.includes("computer") ? [
+          " For an open browser, start with computer.windows({app:'chrome'}) or the matching Safari, Opera or Opera GX alias.",
+          " For installation checks, computer.inventory takes a nonempty apps list, for example {apps:['chrome']}.",
+          " Keep listing, observing, using controls, and checking the result in one run_code program. The owner enables access separately for each browser on this Mac. A saved browser permission covers later browser controls until revoked. A new run invalidates prior window and observation handles. Obtain the owner's separate confirmation for any payment.",
+          " Use the exact window handle from windows in computer.observe, then the control path and fresh observation for a press. Use com.apple.MobileSMS for Messages.",
+        ].join(" ") : "")
         + (scopes.includes("git") ? config.checkout ? " Owner-selected checkout: " + config.repository + "." : " No owner-selected Git checkout is configured." : "");
     },
     attach(workerInstance) {
@@ -1125,6 +1149,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       initialOwnerSettlement: state,
       react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
+      preservesDesktop: text => harness?.context.scopes(text).includes("computer") === true,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       writeCheckIn: assistant.checkIn,

@@ -16,6 +16,7 @@ export const standingGrantLimitSchema = z.int().nonnegative();
 const grantScope = z.string().min(1).max(120);
 const grantLabel = z.string().min(1).max(360);
 const grantId = z.string().regex(/^[0-9a-f]{16}$/);
+const liveGrant = (grant, at) => grant.persistent === true || grant.expiresAt > at;
 const grantIdentity = grant => grant.id ?? digest(JSON.stringify([grant.chatId, grant.scope, grant.expiresAt])).slice(0, 16);
 const requestSchema = z.strictObject({
   code, chatId: chat, adapter: z.string().min(1).max(64), payload: boundPayload.optional(),
@@ -31,7 +32,7 @@ export const permissionRoutingSchema = z.strictObject({
   standingGrantLimit: standingGrantLimitSchema.optional(),
   grants: z.array(z.strictObject({
     chatId: chat, scope: grantScope, expiresAt: time, remaining: z.int().min(1).max(5),
-    id: grantId.optional(), label: grantLabel.optional(),
+    id: grantId.optional(), label: grantLabel.optional(), persistent: z.literal(true).optional(),
   })),
 });
 
@@ -74,9 +75,19 @@ export function permissionCommand(text) {
   return { action: match[1].toLowerCase(), code: match[2].toLowerCase(), standing: Boolean(match[3]) };
 }
 
+export function naturalPermissionIntent(text) {
+  const message = text.trim().replace(/[.!]+$/u, "").trim();
+  if (/^(?:no(?:,? thanks)?|decline(?: (?:it|that))?|don['’]t do (?:it|that))$/iu.test(message)) {
+    return { action: "decline" };
+  }
+  const yes = /^(?:yes(?:,? please)?|(?:i )?approve(?: (?:it|that))?|(?:please )?go ahead|👍[🏻🏼🏽🏾🏿]?)(?:,? (for 24 hours|always))?$/iu.exec(message);
+  return yes ? { action: "approve", standing: Boolean(yes[1]),
+    ...(yes[1]?.toLowerCase() === "always" ? { persistent: true } : {}) } : null;
+}
+
 function records(state, at) {
   const routing = state.permissionRouting ??= { requests: [], grants: [] };
-  routing.grants = routing.grants.filter(item => item.expiresAt > at);
+  routing.grants = routing.grants.filter(item => liveGrant(item, at));
   routing.requests = routing.requests.filter(item =>
     item.status === "pending" ? item.expiresAt > at : (item.settledAt ?? item.requestedAt) + day > at);
   return routing;
@@ -126,10 +137,11 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
   }
 
   const liveGrants = (state, chatId) => chat.safeParse(chatId).success
-    ? (state.permissionRouting?.grants ?? []).filter(item => item.chatId === chatId && item.expiresAt > now()) : [];
+    ? (state.permissionRouting?.grants ?? []).filter(item => item.chatId === chatId && liveGrant(item, now())) : [];
   const grantView = (item, label) => ({
     id: grantIdentity(item), permission: label ?? item.label ?? "Existing standing permission (operation unavailable)",
-    expiresAt: new Date(item.expiresAt).toISOString(), remainingUses: item.remaining,
+    expiresAt: item.persistent ? null : new Date(item.expiresAt).toISOString(), remainingUses: item.persistent ? null : item.remaining,
+    ...(item.persistent ? { untilRevoked: true } : {}),
   });
   const capabilities = [...registry.values()].flatMap(adapter => adapter.standingCapabilities ?? []);
 
@@ -193,7 +205,7 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       if (!payload || !chat.safeParse(chatId).success) return false;
       const scope = scopeFor(adapter, payload, proposal.binding);
       return Boolean((approvalMode === "proceed" && adapter.allowProceed) ||
-        (scope && state.permissionRouting?.grants.some(item => item.chatId === chatId && item.scope === scope && item.expiresAt > now())));
+        (scope && state.permissionRouting?.grants.some(item => item.chatId === chatId && item.scope === scope && liveGrant(item, now()))));
     },
     route(state, proposal, chatId, privacyRevision, approvalMode) {
       const at = now();
@@ -212,7 +224,8 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         item.payload === proposal.payload && item.privacyRevision === privacyRevision);
       if (duplicate?.status === "claimed") return { text: "That action was already started. Use Permission status to check it." };
       if (duplicate) {
-        return { text: `That action is already waiting for approval. Reply “Approve permission ${duplicate.code}” to run it once.` };
+        return { text: `That action is already waiting for approval. You can say yes to run it once. The older “Approve permission ${duplicate.code}” wording still works.`,
+          ...(duplicate.status === "pending" ? { promptCode: duplicate.code } : {}) };
       }
       if (routing.requests.length >= 8) {
         const oldestSettled = routing.requests.findIndex(item => !["pending", "claimed"].includes(item.status));
@@ -233,12 +246,12 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
       const grant = scope && routing.grants.find(item => item.chatId === chatId && item.scope === scope);
       if (proposal.inRequest && grant) {
         request.grantId = grantIdentity(grant);
-        if (--grant.remaining === 0) routing.grants = routing.grants.filter(item => item !== grant);
+        if (!grant.persistent && --grant.remaining === 0) routing.grants = routing.grants.filter(item => item !== grant);
         return redeem(request, "grant", routing.revision ?? 0);
       }
       if (proposal.inRequest && approvalMode === "proceed" && adapter.allowProceed) return redeem(request, "proceed", routing.revision ?? 0);
-      return { text: `${proposal.details}\n\nReply “Approve permission ${request.code}” or “Decline permission ${request.code}”.` +
-        (scope ? ` To also allow this same operation up to five more times in the next 24 hours, reply “Approve permission ${request.code} for 24 hours”.` : ""),
+      return { promptCode: request.code, text: `${proposal.details}\n\nDo you approve? You can say yes or no. The older “Approve permission ${request.code}” and “Decline permission ${request.code}” wording still works.` +
+        (scope ? ` To also allow this same operation up to five more times in the next 24 hours, say “yes for 24 hours”.` : ""),
       ...(adapter.continuation ? { pending: true } : {}) };
     },
     command(state, command, chatId) {
@@ -257,7 +270,7 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         return { text: [...own.slice(-5).map(item => `${item.code} · ${item.label} · ${item.status === "claimed" ? "started, outcome unconfirmed" : item.status}`),
           ...liveGrants(state, chatId).map(item => {
             const grant = grantView(item);
-            return `${grant.permission} · ${grant.remainingUses} uses left · expires ${grant.expiresAt} · ID ${grant.id}`;
+            return `${grant.permission} · ${grant.untilRevoked ? "until revoked" : `${grant.remainingUses} uses left · expires ${grant.expiresAt}`} · ID ${grant.id}`;
           }),
           `Active grants in this chat: ${liveGrants(state, chatId).length}. Standing approval limit: ${routing.standingGrantLimit ?? defaultStandingGrantLimit}.`].join("\n") };
       }
@@ -283,16 +296,18 @@ export function createPermissionRouter({ adapters, now = Date.now, makeCode = ()
         finish(request, "blocked", at);
         return { text: "That exact action is unavailable. Nothing ran." };
       }
-      if (command.standing) {
-        const scope = scopeFor(adapter, payload, request.binding);
+      const standingDefault = grantScope.safeParse(adapter.standingByDefault?.(payload, request.binding)).data;
+      if (command.standing || standingDefault) {
+        const scope = standingDefault ?? scopeFor(adapter, payload, request.binding);
         if (!scope) return { text: "This action supports one-time approval. Reply with the one-time approval to run it." };
         const grants = routing.grants.filter(item => item.chatId !== chatId || item.scope !== scope);
         const limit = routing.standingGrantLimit ?? defaultStandingGrantLimit;
         if (grants.length === routing.grants.length && grants.length >= limit) {
-          return { text: `The standing permission list has reached its limit of ${limit}. A one-time approval is still available.` };
+          return { text: `The standing permission list has reached its limit of ${limit}.` +
+            (standingDefault ? " Revoke a standing permission or raise the limit to enable browser access." : " A one-time approval is still available.") };
         }
         routing.grants = [...grants, {
-          chatId, scope, expiresAt: at + day, remaining: 5,
+          chatId, scope, expiresAt: at + day, remaining: 5, ...(standingDefault ? { persistent: true } : {}),
           id: digest(request.code).slice(0, 16), label: request.grantLabel,
         }];
       }

@@ -19,6 +19,7 @@ function fixture() {
   const state = {
     owner: 501, locked: false, epoch: "fixture-session", ax: true, capture: true,
     now: 1_000, approved: true, focus: "a".repeat(64), window: target, running: true, ambiguous: false, effect: { status: "unknown", reason: "readback_failed" },
+    controls: [control],
   };
   const requests = [];
   const artifacts = [];
@@ -39,7 +40,7 @@ function fixture() {
             ...(bundle === opera ? {} : { identity: "a".repeat(64) }),
           })));
         case "windows": return confirmed([state.window]);
-        case "observe": return confirmed([control]);
+        case "observe": return confirmed(state.controls);
         case "screenshot": return confirmed(png.toString("base64"));
         case "keyboard_focus":
           return state.focus ? confirmed(state.focus) : { status: "blocked", reason: "focused_control_identity_ambiguous" };
@@ -79,6 +80,31 @@ function fixture() {
   }
   return { state, requests, artifacts, desktop, context, operation, prepare, approved, select };
 }
+
+test("browser observation reaches nested form controls without relaxing window or approval checks", async () => {
+  const app = fixture();
+  const window = await app.select();
+  const toolbar = await app.approved("observe", { window });
+  assert.equal(toolbar.pageAccessibilityExposed, false);
+  const deepControl = { ...control, path: Array(14).fill(0), title: "Check booking eligibility" };
+  app.state.controls = [{ path: [1, 0, 0, 0, 0], role: "AXWebArea", press: false }, deepControl];
+  const page = await app.approved("observe", { window });
+  assert.equal(page.pageAccessibilityExposed, true);
+  assert.deepEqual(page.controls[1], deepControl);
+  const input = { window, observation: page.observation, control: deepControl.path };
+  const prepared = await app.prepare("press", input);
+  const denied = await prepared.descriptor.run(prepared.args, { ...app.context, binding: prepared.binding });
+  assert.equal(denied.status, "blocked");
+  assert.equal(app.requests.some(request => request.operation === "press"), false);
+  await app.approved("press", input);
+  assert.deepEqual(app.requests.find(request => request.operation === "press").control, deepControl);
+  assert.equal(app.operation("press").schema.safeParse({ ...input, control: Array(17).fill(0) }).success, false);
+
+  app.state.window = { ...target, bundle: "com.apple.TextEdit" };
+  const textEdit = await app.approved("windows", { app: "com.apple.TextEdit" });
+  const result = await app.approved("observe", { window: textEdit.windows[0].window });
+  assert.equal(result.reason, "desktop_observation_failed");
+});
 
 test("resource descriptors use exact native browser aliases, local routing and separate explicit consent", async () => {
   const app = fixture();
@@ -170,11 +196,11 @@ test("input dispatch requires an exact consent and never retries an unconfirmed 
   const app = fixture();
   const window = await app.select();
   const { descriptor, args, binding } = await app.prepare("key", { window, key: "tab" });
-  for (const approval of [undefined, "denied", "not-required", "standing-approved"]) {
+  for (const approval of [undefined, "denied", "not-required"]) {
     assert.equal((await descriptor.run(args, { ...app.context, binding, approval })).status, "blocked");
   }
   const altered = await descriptor.run({ ...args, key: "escape" }, {
-    ...app.context, binding, approval: "owner-approved",
+    ...app.context, binding, approval: "standing-approved",
   });
   assert.equal(altered.status, "blocked");
   assert.equal(app.requests.filter(item => item.operation === "key").length, 0);
