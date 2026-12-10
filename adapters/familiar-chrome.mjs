@@ -187,6 +187,7 @@ function familiarChromeTools(port, ownerText, signal, onApproval) {
         if (!opened || submitted) return { error: "browser_use_readback_after_form" };
         submitted = true;
         const result = await request("submit_form", input);
+        if (["browser_observation_expired", "browser_connection_busy"].includes(result.error)) submitted = false;
         return result.approval ? onApproval(run, result.approval) : result;
       },
     },

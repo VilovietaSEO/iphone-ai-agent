@@ -48,3 +48,21 @@ test("a turn cannot open an unrelated site or retry a form after uncertain nativ
   assert.equal((await form.run({ fields, submit })).error, "browser_use_readback_after_form");
   assert.deepEqual(commands, ["open", "submit_form"]);
 });
+
+test("a settled pre-input rejection permits a fresh observation and a new form plan", async () => {
+  const commands = [];
+  const port = { async request(command) {
+    commands.push(command.operation);
+    if (command.operation === "submit_form" && command.submit === submit) {
+      return { error: "browser_observation_expired" };
+    }
+    return { observed: { url } };
+  }, close() {} };
+  const tools = createFamiliarChrome({ port }).tools(`Visit ${url} in Chrome`, 12, new AbortController().signal);
+  await tools.find(tool => tool.name.endsWith("_open")).run({ url });
+  const form = tools.find(tool => tool.name.endsWith("_submit_form"));
+  assert.equal((await form.run({ fields, submit })).error, "browser_observation_expired");
+  await tools.find(tool => tool.name.endsWith("_observe")).run({});
+  assert.equal((await form.run({ fields: [{ action: "o2:e1", text: "Example Name" }], submit: "o2:e2" })).observed.url, url);
+  assert.deepEqual(commands, ["open", "submit_form", "observe", "submit_form"]);
+});
