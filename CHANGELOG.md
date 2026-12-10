@@ -4,6 +4,7 @@
 
 ### Added
 
+- Get a short hotel-search update when a verified finding is ready and the search is still underway.
 - Ask for a hotel in Messages without giving a link. The Mac searches through Familiar Chrome, carries short findings between sources, and replies in the original chat.
 
 ## [0.40.10] - 2026-12-10

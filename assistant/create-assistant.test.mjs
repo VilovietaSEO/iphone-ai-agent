@@ -3307,6 +3307,8 @@ test("a resumed hotel search returns a verified partial result after its search 
     async complete(messages, tools) {
       assert.ok(tools.some(tool => tool.function.name === "goal_progress"));
       if (!finished) {
+        assert.ok(messages.some(message => /first useful finding while meaningful work remains/.test(message.content ?? "")));
+        assert.ok(messages.some(message => /If a site requires human verification, check another permitted source/.test(message.content ?? "")));
         finished = true;
         return call("goal_progress", { status: "continue", notes: goal.notes, resumeAfterMinutes: 2 });
       }

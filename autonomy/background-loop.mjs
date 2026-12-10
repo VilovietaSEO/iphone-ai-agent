@@ -868,6 +868,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
             log("A goal step did not finish.");
           });
         }
+        if (running?.handoff?.browser && cached.autonomy?.goals?.some(goal =>
+          goal.id === running.id && goal.status === goalStatus.active && goal.update)) return now() + 500;
         const active = goalSteps.dayIsSpent(cached, now()) ? [] : runningGoals(cached);
         if (active.some(goal => !goalSteps.waiting(goal, now()))) return now() + 500;
         if (cached.autonomy?.goals?.some(goalResults.pending)) return now() + selfLimits.goalDeliveryRetryMs;

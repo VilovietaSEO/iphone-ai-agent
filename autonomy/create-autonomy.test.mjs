@@ -166,8 +166,8 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
     }, assistant: { async run(state, task) {
       await fixture.beforeRun?.(task);
       return fixture.run ? fixture.run(state, task) : assistant.run(state, task);
-    } }, deliver: async (text, attachment) => {
-      fixture.deliveries.push({ text, attachment, ...await read() });
+    } }, deliver: async (text, attachment, options) => {
+      fixture.deliveries.push({ text, attachment, ...(options?.chatId ? { chatId: options.chatId } : {}), ...await read() });
       return fixture.deliver ? fixture.deliver(text) : "accepted";
     } });
     loop.observe((await read()).state);
@@ -2015,6 +2015,41 @@ test("a scheduled briefing that fails is retried, then Alex is told, and a faile
 });
 
 const quiet = Date.parse("2026-12-01T02:30:00Z");
+
+test("a browser finding reaches the original chat before the next scheduled check and allows interruption", async () => {
+  const id = "5856ca20-a6b0-4cb0-9a0d-b0003ee68943";
+  const goal = { id, title: "Dallas hotels", asked: "Find Dallas hotels for January 5–10.",
+    objective: "Compare two dated Dallas hotel rates.", status: "active", notes: "Search started.", steps: 0, failures: 0,
+    createdAt: lifecycleInstant, updatedAt: lifecycleInstant, handoff: { sourceRow: 6, browser: { chatId: 19 } } };
+  const home = lifecycleFixture({ initial: { ...fresh(), autonomy: { goals: [goal] } } });
+  let runs = 0;
+  home.run = () => {
+    runs++;
+    return { status: "continue", notes: "First rate verified. Checking a second source.",
+      update: "I found a refundable room at $239 total. I’m checking a second option.", resumeAfterMinutes: 2 };
+  };
+  const loop = await home.restart();
+  assert.equal(await loop.tick(), lifecycleInstant + 500);
+  assert.equal(home.deliveries.length, 0);
+  home.at += 500;
+  await loop.tick();
+  assert.equal(home.deliveries.length, 1);
+  const [delivery] = home.deliveries;
+  assert.equal(delivery.chatId, 19);
+  assert.match(delivery.text, /refundable room at \$239/);
+  assert.equal(delivery.state.autonomy.goals[0].status, "active");
+  assert.equal(runs, 1);
+  const { state, revision } = await home.read();
+  const update = home.autonomy.session({ state, text: "Stop the Dallas hotel search.", supported: new Set() })
+    .tools.find(tool => tool.name === "goal_update");
+  assert.equal((await update.run({ id, action: "cancel" })).status, "cancelled");
+  const saved = await home.save(state, revision);
+  loop.observe(saved.state);
+  home.at += 3 * minute;
+  await loop.tick();
+  assert.equal(runs, 1);
+  assert.equal(home.deliveries.length, 1);
+});
 
 test("long work tells him early what it cannot do, checks in, and never asks whether to continue", async () => {
   const start = { title: "Discovery guide", objective: "A guide to how new projects get found, with at least ten sourced tactics.",
