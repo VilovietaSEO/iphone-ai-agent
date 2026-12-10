@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-10
+
 ### Added
 
 - Compare hotels in a private Messages attachment that sorts sourced options by fit, comparable full-stay total or travel time, and distinguishes current rates from recorded totals. A connected Brek server supplies live room rates and matching cancellation terms.
