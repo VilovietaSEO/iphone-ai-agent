@@ -2,10 +2,13 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-09
+
 ### Added
 
-- Ask for a group expense splitter as an interactive Messages attachment. Edit the costs, pick who shares each one, and see suggested settlements.
-- Create and revoke expiring expense-file links from the local Files command, including expense attachments already sent in Messages. With an HTTPS gateway configured, ask in Messages for a link, approve the file and its expiration, and revoke that link from the same chat. An approved Forget cleanup removes matching private shares and disables their links.
+- Ask for a group expense splitter in Messages. Open the attachment to edit costs, choose who shares each expense, and see how to settle up. The attachment opens offline.
+- Create an expiring guest link to a sent expense file. With a private Files HTTPS gateway configured, approve the exact file and expiration in Messages, then share the returned link. Revoke the link from the same chat while keeping the original file.
+- Forget can remove matching saved shares and disable their links after you approve the cleanup. Copies recipients already saved stay with them.
 
 ## [0.38.2] - 2026-12-09
 
