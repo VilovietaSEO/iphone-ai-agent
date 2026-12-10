@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.13] - 2026-12-10
+
+### Fixed
+
+- Check the relevant live record when a requested answer depends on a current fact, even when the owner leaves the source implicit. Requests with sufficient context can proceed directly.
+
 ## [0.39.12] - 2026-12-10
 
 ### Fixed

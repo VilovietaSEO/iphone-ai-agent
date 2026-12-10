@@ -12,7 +12,7 @@ import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { plainSystemText } from "./plain-prompt.mjs";
 import { renderPackets } from "./render-packets.mjs";
-import { dependencyRule, recallRule, systemText } from "./system-text.mjs";
+import { dependencyRule, recallRule, systemText, verificationRule } from "./system-text.mjs";
 
 test("systemText is a non-empty string with no date, time or year in it", () => {
   assert.equal(typeof systemText, "string");
@@ -31,12 +31,16 @@ test("both system prompts use the unified recall rule exactly once with scoped s
   assert.match(recallRule, /check saved context before answering or acting, even if you think you remember/);
   assert.match(recallRule, /Use recall_search for durable facts, saved chats and local work/);
   assert.match(recallRule, /If the first search misses, try the name, project or another phrase/);
-  assert.match(recallRule, /Search a connected source only when Alex asks for it in his current text/);
+  assert.match(recallRule, /In recall_search, include a connected source only when Alex asks to search it in his current text/);
   assert.match(recallRule, /Copy the topic phrase in order from the part of the request that names that source/);
   assert.match(recallRule, /When recall_search is unavailable, use memory_recall or conversation_search if offered/);
   for (const prompt of [systemText, plainSystemText]) {
     assert.equal(prompt.split(recallRule).length - 1, 1);
+    assert.equal(prompt.split(verificationRule).length - 1, 1);
   }
+  assert.match(verificationRule, /narrowest relevant read that the current request and its permissions allow, even when Alex did not name an app/);
+  assert.match(verificationRule, /Once you have enough to identify it, go to the live source for the missing fact/);
+  assert.match(verificationRule, /fully grounded in what Alex supplied or in settled facts already available, use that material directly/);
 });
 
 test("both system prompts tell the agent to make verified dependency fixes reproducible", () => {
