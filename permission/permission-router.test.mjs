@@ -380,3 +380,31 @@ test("the configured cap blocks only an additional standing grant and leaves the
   assert.ok(router.command(state, { action: "approve", code }, origin.chatId).dispatch);
   assert.equal(state.permissionRouting.grants.length, 1);
 });
+
+test("I approve claims one delivered approval in the same immediate chat, exactly once", async () => {
+  const f = fixture();
+  await f.store.provision(5);
+  const worker = f.launch();
+  await worker.arrive(6, "Archive the renewal", origin);
+  assert.match(f.output.at(-1).text, /You can say yes or no/);
+  const response = f.waiter();
+  await worker.arrive(7, "I approve.", origin);
+  assert.match((await response).text, /confirmed the filing action: archive/i);
+  assert.equal(f.writes.length, 1);
+  await worker.arrive(7, "I approve.", origin);
+  assert.equal(f.writes.length, 1);
+  await worker.shutdown();
+});
+
+test("a bare yes cannot claim an approval after another owner message", async () => {
+  const f = fixture({ answer: async () => ({ content: "One synonym is alert." }) });
+  await f.store.provision(5);
+  const worker = f.launch();
+  await worker.arrive(6, "Test permissions", origin);
+  assert.match(f.output.at(-1).text, /You can say yes or no/);
+  await worker.arrive(7, "What's another word for awake?", origin);
+  await worker.arrive(8, "Yes.", origin);
+  assert.ok((await f.store.load()).state.permissionRouting.requests.every(request => request.status !== "claimed"));
+  assert.equal(f.writes.length, 0);
+  await worker.shutdown();
+});

@@ -426,7 +426,11 @@ When each one is offered differs, so the last column says.
 
 When `EA_CODE_HARNESS` is enabled, the assistant can use `run_code` for Python, JavaScript, and TypeScript in a local sandbox. You can text a request in ordinary language, such as “Check which browsers are installed on this Mac”.
 
-The desktop helper checks the foreground Mac session and asks separately before controlling a window or taking a screenshot. Optional remote sandboxes run isolated work and have no access to the Mac desktop. Connected accounts keep their own permissions.
+Ask iPhone Agent to use Chrome, Safari, Opera, or Opera GX on this Mac. The first request asks you to enable control for that browser. Reply yes or no in the same chat. After you enable it, the grant lasts across tasks and restarts until you revoke it. Ask what browser access is enabled or ask the agent to revoke the specific grant.
+
+The desktop helper checks the current Mac session and rechecks the exact target before using a control. Other desktop apps and connected accounts have their own permissions. Confirm each payment separately. Remote sandboxes have no access to the Mac desktop.
+
+For a reusable browser workflow, the checkout and npm package ship the Local Browser skill folder under `skill-packages/local-browser`. Install the folder as a pinned skill package and then load it in Messages.
 
 ## Permission and what asks first
 

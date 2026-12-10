@@ -14,8 +14,9 @@ export function createHarnessContinuation(options) {
       const call = active.get(callKey(actor.chatId, args.runId, args.sequence));
       if (!publishToOwner || !call || call.origin.signal.aborted || signal?.aborted) return blocked;
       call.authority = args.authority;
-      call.origin.changeWaiting(1);
       call.waiting = true;
+      await call.origin.changeWaiting(1);
+      if (call.origin.signal.aborted || signal?.aborted) return blocked;
       return publishToOwner({ ...request, signal: AbortSignal.any([signal ?? call.origin.signal, call.finished.signal]) }, call.origin);
     },
   });

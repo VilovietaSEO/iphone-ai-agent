@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { guestProgram } from "./guest-program.mjs";
@@ -17,8 +17,11 @@ async function runGuest(t, settings, answer) {
   const workspace = await mkdtemp(join(tmpdir(), "guest-program-"));
   const { entry, files } = guestProgram(settings);
   t.after(() => rm(workspace, { recursive: true, force: true }));
-  await Promise.all(Object.entries(files).map(([name, data]) =>
-    writeFile(join(workspace, name), data, { mode: 0o600 })));
+  await Promise.all(Object.entries(files).map(async ([name, data]) => {
+    const target = join(workspace, name);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, data, { mode: 0o600 });
+  }));
   const python = settings.language === "python";
   const child = spawn(python ? "python3" : process.execPath, python ? ["-I", "-B", entry] : [entry], {
     cwd: workspace, stdio: ["pipe", "pipe", "pipe"],
@@ -173,4 +176,56 @@ test("guestProgram keeps files and allowed operation definitions bounded", () =>
   assert.throws(() => guestProgram({ language: "python", source: "", input: { invalid: Infinity } }), /JSON values/);
   assert.deepEqual(Object.keys(guestProgram({ language: "typescript", source: "" }).files),
     ["guest-entry.mjs", "program.mts", "guest-input.json"]);
+});
+
+test("the Local Browser skill keeps observation, one exact press and readback in one guest", async t => {
+  const script = "open-page.mjs";
+  const bytes = await readFile(new URL("../skill-packages/local-browser/scripts/" + script, import.meta.url));
+  const settings = {
+    language: "javascript",
+    source: bytes.toString(),
+    tools: ["computer.windows", "computer.observe", "computer.open", "computer.press"].map(name => ({ name })),
+    input: { args: ["chrome", "Cedar Desk booking test", "Check booking eligibility"] },
+    skill: { entry: script, files: new Map([["scripts/" + script, bytes]]) },
+  };
+  const window = "fixture-window";
+  const title = { role: "AXHeading", title: settings.input.args[1] };
+  const button = { role: "AXButton", title: settings.input.args[2], press: true, path: [1, 4] };
+  const found = { pageAccessibilityExposed: true, observation: "before", controls: [title, button] };
+  const result = await runGuest(t, settings, (stream, frame) => {
+    switch (frame.sequence) {
+      case 1: reply(stream, frame, { windows: [{ window }] }); break;
+      case 2: reply(stream, frame, found); break;
+      case 3: reply(stream, frame, { frontmost: true }); break;
+      case 4: reply(stream, frame, { ...found, observation: "focused" }); break;
+      case 5:
+        stream.write(JSON.stringify({ kind: "result", sequence: frame.sequence, ok: false,
+          error: "The effect could not be confirmed. Check the source before retrying." }) + "\n");
+        break;
+      case 6:
+        reply(stream, frame, { ...found, observation: "after", controls: [title,
+          { role: "AXStaticText", label: "A local number is required. Reference CEDAR-TEST." }] });
+        break;
+      default: assert.fail("The skill retried an uncertain press.");
+    }
+  });
+  assert.equal(result.exitCode, 0, result.diagnostics);
+  assert.deepEqual(result.frames.slice(0, -1).map(({ name, args }) => [name, args]), [
+    ["computer.windows", { app: "chrome" }],
+    ["computer.observe", { window }],
+    ["computer.open", { app: "chrome" }],
+    ["computer.observe", { window }],
+    ["computer.press", { window, observation: "focused", control: [1, 4] }],
+    ["computer.observe", { window }],
+  ]);
+  assert.match(result.frames.at(-1).value.summary, /No repeat press was attempted/);
+  assert.match(result.frames.at(-1).value.summary, /Fresh page text:[\s\S]*CEDAR-TEST/);
+
+  const mismatch = await runGuest(t, settings, (stream, frame) => {
+    if (frame.sequence === 1) return reply(stream, frame, { windows: [{ window }] });
+    assert.equal(frame.sequence, 2, "a different title must stop before input");
+    reply(stream, frame, { ...found, controls: [{ ...title, title: "Other page" }, button] });
+  });
+  assert.equal(mismatch.exitCode, 0, mismatch.diagnostics);
+  assert.match(mismatch.frames.at(-1).value.summary, /title did not match/);
 });

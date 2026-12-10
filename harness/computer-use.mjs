@@ -12,10 +12,15 @@ const browsers = new Map([
   ["opera", "com.operasoftware.Opera"],
   ["opera gx", "com.operasoftware.OperaGX"],
 ]);
+export const browserAliases = Object.freeze([...browsers.keys()]);
+const browserBundleIds = new Set(browsers.values());
+export const browserBundle = name => typeof name === "string"
+  ? browsers.get(name.trim().toLowerCase()) ?? (browserBundleIds.has(name) ? name : undefined) : undefined;
+const browserControlDepth = 16;
 const bundleIdSchema = z.string().max(180).regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/u);
 const appSchema = z.string().trim().transform(value => browsers.get(value.toLowerCase()) ?? value)
   .pipe(bundleIdSchema);
-const browserSchema = appSchema.refine(value => [...browsers.values()].includes(value), "Choose a named browser");
+const browserSchema = appSchema.refine(value => browserBundleIds.has(value), "Choose a named browser");
 const httpsSchema = z.string().max(2048).refine(value => {
   try {
     const url = new URL(value);
@@ -25,7 +30,7 @@ const httpsSchema = z.string().max(2048).refine(value => {
   }
 }, "Choose an HTTPS URL without user information");
 const selectionSchema = z.strictObject({ window: z.uuid() });
-const element = z.array(z.number().int().min(0).max(15)).max(4);
+const element = z.array(z.number().int().min(0).max(15)).max(browserControlDepth);
 const targetSchema = z.strictObject({
   bundle: bundleIdSchema,
   pid: z.number().int().positive(),
@@ -55,7 +60,7 @@ const desktopOperations = [
     apps: z.array(appSchema).min(1).max(12),
   }), "read"],
   ["windows", "Find currently visible windows in one named application.", z.strictObject({ app: appSchema }), "read"],
-  ["observe", "Read bounded accessibility metadata in a selected window.", selectionSchema, "read", "ax"],
+  ["observe", "Read bounded accessibility metadata in a selected window. If pageAccessibilityExposed is false, this observation did not reach the browser page. Use another eligible read if needed.", selectionSchema, "read", "ax"],
   ["screenshot", "Capture a selected window as a private local artifact.", selectionSchema, "artifact", "capture"],
   ["open", "Open or activate a named app.", z.strictObject({ app: appSchema }), "desktop"],
   ["navigate", "Open a specific HTTPS URL in a named browser.", z.strictObject({
@@ -276,7 +281,9 @@ export function createComputerUse({
           // target back into the same schema order used for the live observation.
           const approvedActor = actorSchema.safeParse(context.binding?.actor);
           const approvedTarget = targetSchema.optional().safeParse(context.binding?.target);
-          if (!consent.has(context.approval) || context.binding?.epoch !== current.epoch ||
+          const app = binding.app ?? binding.target?.bundle ?? (args.apps?.length === 1 ? args.apps[0] : undefined);
+          const approved = consent.has(context.approval) || context.approval === "standing-approved" && browserBundle(app);
+          if (!approved || context.binding?.epoch !== current.epoch ||
               !approvedActor.success || JSON.stringify(approvedActor.data) !== id.owner || context.binding.runId !== id.runId ||
               context.binding.argumentsDigest !== binding.argumentsDigest ||
               context.binding.app !== args.app ||
@@ -314,9 +321,12 @@ export function createComputerUse({
               }) };
             }
             if (method === "observe") {
-              const controls = z.array(controlSchema).max(24).parse(value);
+              const browser = browserBundleIds.has(binding.target.bundle);
+              const controls = z.array(controlSchema).max(browser ? 48 : 24).parse(value);
+              if (!browser && controls.some(control => control.path.length > 4)) return failure("desktop_observation_failed");
               const observation = remember({ ...scope, kind: "controls", window: args.window, controls }, observationLifetime);
-              return { status: "confirmed", observation, controls };
+              return { status: "confirmed", observation, controls,
+                ...(browser ? { pageAccessibilityExposed: controls.some(control => control.role === "AXWebArea") } : {}) };
             }
             if (method === "screenshot") {
               const bytes = Buffer.from(value, "base64");

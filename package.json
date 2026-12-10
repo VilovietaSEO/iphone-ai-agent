@@ -70,6 +70,7 @@
     "providers",
     "skill-system",
     "skills",
+    "skill-packages/local-browser",
     "tools",
     ".env.example",
     "install.sh",

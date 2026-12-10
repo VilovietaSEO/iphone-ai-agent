@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Enable control of a specific local browser once in Messages. The browser stays enabled across tasks and restarts until you revoke it.
+- Ship the Local Browser skill for finding an open page, using an approved control, and checking what changed in the same window.
+
 ## [0.34.2] - 2026-12-09
 
 ### Fixed

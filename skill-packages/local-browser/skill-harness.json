@@ -1,0 +1,7 @@
+{
+  "scripts": {
+    "open-page.mjs": {
+      "capabilities": ["computer.windows", "computer.observe", "computer.open", "computer.press"]
+    }
+  }
+}

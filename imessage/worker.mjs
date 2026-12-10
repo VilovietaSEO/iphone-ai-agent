@@ -4,7 +4,7 @@ import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { startTurnCheckIns } from "./turn-check-ins.mjs";
-import { permissionCommand } from "../permission/permission-router.mjs";
+import { naturalPermissionIntent, permissionCommand } from "../permission/permission-router.mjs";
 import { goalStatus } from "../autonomy/goals/goal.mjs";
 import { explainProviderFailure } from "../providers/explain-provider-failure.mjs";
 import { createHash } from "node:crypto";
@@ -114,7 +114,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -142,6 +142,8 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   const pendingOwnerRows = new Set();
   const pendingApprovalRevocations = new Set();
   let highestOfferedOwnerRow = 0;
+  let approvalFocus;
+  let messageDelivery = 0;
   let activePresence;
   let ownerSettlement;
   let settlementLoad;
@@ -300,13 +302,19 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     });
   }
 
-  async function deliver(body, attachment, { reportUnknown = true, chatId } = {}) {
+  async function deliver(body, attachment, { reportUnknown = true, chatId, promptCode, promptRow = highestOfferedOwnerRow } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
       const text = replyStyle(body ?? "");
       if (!text && !attachment) return "suppressed";
+      // A later outbound message removes focus, even if its delivery is uncertain.
+      const delivery = ++messageDelivery;
+      approvalFocus = undefined;
       if (chatId === undefined) await send(text, attachment);
       else await send(text, attachment, { chatId });
+      if (promptCode && messageDelivery === delivery && highestOfferedOwnerRow === promptRow) {
+        approvalFocus = { code: promptCode, chatId, ownerRow: promptRow };
+      }
       return "accepted";
     } catch {
       recordFailure("messages_send_unknown");
@@ -315,10 +323,12 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function deliverAnswer(body, parts = formatDelivery(body), chatId) {
+  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt) {
     const accepted = [];
     for (const part of parts) {
-      const receipt = await deliver(part.text, part.attachment, { chatId });
+      const receipt = await deliver(part.text, part.attachment, {
+        chatId, ...(accepted.length === parts.length - 1 ? permissionPrompt : {}),
+      });
       if (receipt !== "accepted") break;
       // The attachment formatter can change the caption when it falls back to Markdown.
       accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text));
@@ -456,7 +466,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
         void release().catch(() => log("The stopped code approval could not be cleared."));
       };
       signal?.addEventListener("abort", remove, { once: true });
-      const outcome = current() ? await deliver(pending.text, undefined, { chatId: actor.chatId }) : "suppressed";
+      const outcome = current() ? await deliver(pending.text, undefined, {
+        chatId: actor.chatId, promptCode: pending.code, promptRow: highestOfferedOwnerRow,
+      }) : "suppressed";
       if (outcome === "accepted" && current()) return { status: "pending" };
       signal?.removeEventListener("abort", remove);
       await release();
@@ -497,7 +509,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     })().catch(() => log("Permission action settlement became unavailable.")));
   }
 
-  async function receive(rowid, text, origin, timing, checkIns) {
+  async function receive(rowid, text, origin, timing, checkIns, visualPresence, permission) {
     const readVersion = serialRunning ? null : serialVersion;
     const { state: workerState, revision } = await store.load();
     const readSerialVersion = !serialRunning && readVersion === serialVersion ? readVersion : null;
@@ -519,7 +531,6 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       await deliver(approvalStatus(ownerApprovalMode(workerState)));
       return;
     }
-    const permission = permissionRouter && permissionCommand(text);
     if (permission) {
       const proposal = permission.action === "check" &&
         await permissionRouter.prepare(permission.adapter, {}, { signal: deadline.signal });
@@ -532,7 +543,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       pendingApprovalRevocations.delete(rowid);
       loop?.observe(saved.state);
       if (result.dispatch) void dispatchPermission(result.dispatch);
-      else await deliver(result.text, undefined, { chatId: origin.chatId });
+      else await deliver(result.text, undefined, { chatId: origin.chatId, promptCode: result.promptCode, promptRow: rowid });
       return;
     }
     const publish = publishSite && publishRequest.exec(text.trim());
@@ -620,9 +631,9 @@ ${link}`);
     const steps = [];
     let gesture;
     let reactionDispatched = false;
-    const noticed = noticePresence(rowid);
+    const noticed = visualPresence ? noticePresence(rowid) : undefined;
     const tapbacksRest = (workerState.autonomy?.tapbackOffUntil ?? 0) > now();
-    const tap = react && workerState.autonomy?.settings?.tapbacks !== false && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
+    const tap = visualPresence && react && workerState.autonomy?.settings?.tapbacks !== false && !tapbacksRest && tapbackFailures < 1 && Number.isSafeInteger(origin.chatId) ? reaction => {
       if (deadline.signal.aborted) return Promise.resolve(false);
       if (gesture) return gesture.reaction === reaction ? gesture.sent : Promise.resolve(false);
       gesture = { reaction, sent: track((async () => {
@@ -658,9 +669,13 @@ ${link}`);
       turn.harnessOrigin = Object.freeze({
         chatId: originChat, sourceRow: rowid, privacyRevision: workerState.forgetSourceRevision,
         signal: turn.controller.signal, reply: turn.harnessReply.promise,
-        changeWaiting: delta => {
+        changeWaiting: async delta => {
           turn.harnessWaits += delta;
-          if (delta > 0) turn.harnessUsed = true;
+          if (delta > 0) {
+            turn.harnessUsed = true;
+            checkIns.close();
+            await checkIns.settled();
+          }
         },
       });
     }
@@ -783,6 +798,7 @@ ${link}`);
     // Commit schedule edits and claim the text together before touching Messages.
     const rows = [rowid, ...absorbed.map(item => item.rowid)];
     let permissionDispatch;
+    let permissionPrompt;
     let permissionChat = turn.harnessOrigin?.chatId;
     async function claim(version) {
       let state = proposedWorkerState;
@@ -813,6 +829,7 @@ ${link}`);
         const mode = pendingApprovalRevocations.size ? "ask" : ownerApprovalMode(state);
         const result = permissionRouter.route(state, answer.permissionReview, origin.chatId, undefined, mode);
         permissionDispatch = result.dispatch;
+        if (result.promptCode) permissionPrompt = { promptCode: result.promptCode, promptRow: rowid };
         permissionChat = origin.chatId;
         answer = result.text ?? "The approved permission action is in progress.";
         if (permissionDispatch) pair.assistant = answer;
@@ -853,7 +870,7 @@ ${link}`);
       ? `[At ${item.at}, Messages accepted the ${item.reaction} Tapback.]`
       : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
-      const delivery = await deliverAnswer(answer, undefined, permissionChat);
+      const delivery = await deliverAnswer(answer, undefined, permissionChat, permissionPrompt);
       timing.sent = performance.now();
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
@@ -942,7 +959,8 @@ ${link}`);
     if (settlementFailure) throw settlementFailure;
     // Ordered intake offers only verified rows. A saved sparse receipt proves
     // settlement of that row, while intake proves how far this session has read.
-    highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, rowid);
+    const previousOwnerRow = highestOfferedOwnerRow;
+    highestOfferedOwnerRow = Math.max(previousOwnerRow, rowid);
     pendingOwnerRows.add(rowid);
     if (!ownerSettlement) {
       settlementLoad ??= store.load().then(({ state }) => {
@@ -970,7 +988,9 @@ ${link}`);
     const timing = { admitted: performance.now(), receivedAt: now() };
     const item = { rowid, text };
     const approval = ownerApprovalCommand(text);
-    const permission = permissionRouter && permissionCommand(text);
+    const intent = approvalFocus && approvalFocus.chatId === origin.chatId && approvalFocus.ownerRow === previousOwnerRow &&
+      rowid > previousOwnerRow ? naturalPermissionIntent(text) : null;
+    const permission = permissionRouter && (permissionCommand(text) ?? (intent && { ...intent, code: approvalFocus.code }));
     const trimmed = text.trim();
     if ((approval?.mode === "ask" || permission?.action === "revoke") && (!ownerSettlement || !ownerRowSettled(ownerSettlement, rowid))) {
       pendingApprovalRevocations.add(rowid);
@@ -989,8 +1009,10 @@ ${link}`);
       decision = steerArrival(activeTurn, item, activeTurn === heldTurn).finally(() => activeTurn.pendingSteering.delete(item));
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
+    // Opening Messages for typing, read receipts or a Tapback would steal focus from the desktop target.
+    const visualPresence = !approval && !permission && !preservesDesktop(text);
     const checkIns = startTurnCheckIns({ asked: text, write: approval || permission ? undefined : writeCheckIn,
-      react: react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
+      react: visualPresence && react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
           !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
         if (!current() || !tapbackPreference || tapbacksOffUntil > now() || tapbackFailures) return false;
         try {
@@ -1007,7 +1029,7 @@ ${link}`);
       track, progressAfterMs, current, now });
     const notice = () => {
       if (!current()) return;
-      noticePresence(rowid);
+      if (visualPresence) noticePresence(rowid);
       checkIns.begin();
     };
     if (!decision) notice();
@@ -1025,7 +1047,7 @@ ${link}`);
         if (!pendingOwnerRows.has(rowid)) return;
         if (steered && parallelRequests) notice();
         timing.started = performance.now();
-        completion = await receive(rowid, text, origin, timing, checkIns);
+        completion = await receive(rowid, text, origin, timing, checkIns, visualPresence, permission);
         return completion;
       } finally {
         checkIns.close();

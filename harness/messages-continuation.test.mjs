@@ -72,7 +72,7 @@ async function fixture(t) {
     }
   }
 
-  function launch({ realGuest = false, reopen = false, judge } = {}) {
+  function launch({ realGuest = false, reopen = false, judge, writeCheckIn } = {}) {
     const store = reopen ? createHarnessRunStore({ dataDir: temporary, now }) : runStore;
     if (reopen) opened.push(store);
     const continuation = createHarnessContinuation({ store, now });
@@ -94,7 +94,7 @@ async function fixture(t) {
         },
       }] });
     const worker = createWorker({
-      store: stateStore, now, permissionRouter: router, harnessContinuation: continuation, log: line => logs.push(line), judge,
+      store: stateStore, now, permissionRouter: router, harnessContinuation: continuation, log: line => logs.push(line), judge, writeCheckIn,
       assistant: {
         async reply(_state, text, { permissionChat, harnessTurn, signal, activeRequests }) {
           activeContexts.push({ chatId: permissionChat, requests: activeRequests() });
@@ -143,7 +143,7 @@ async function fixture(t) {
         attempts.push({ text, chatId });
         if (failFinalDelivery && text.startsWith("Fixture result:")) throw new Error("Final acceptance is unknown.");
         const match = approvalCode.exec(text);
-        if (match && text.includes("Reply")) {
+        if (match && text.includes("Do you approve?")) {
           const { state } = await stateStore.load();
           const pending = state.permissionRouting.requests.find(item => item.code === match[1]);
           assert.equal(pending?.chatId, chatId);
@@ -211,6 +211,20 @@ async function assertSequentialApproval(t, realGuest) {
 
 test("the Messages worker continues two exact approvals and delivers one final reply", { timeout }, t =>
   assertSequentialApproval(t, false));
+
+test("a late opening draft cannot displace the pending approval in Messages", { timeout }, async t => {
+  const f = await fixture(t);
+  const opening = Promise.withResolvers();
+  const { worker } = f.launch({ writeCheckIn: () => opening.promise });
+  const original = worker.arrive(1, "Run fixture", owner);
+  await f.pending();
+  opening.resolve({ text: "Late opening draft." });
+  await new Promise(resolve => setImmediate(resolve));
+  await worker.arrive(2, "I approve.", owner);
+  assert.equal((await original).receipt.outcome, "accepted");
+  assert.deepEqual(f.effects, ["one"]);
+  assert.ok(f.output.every(item => item.text !== "Late opening draft."));
+});
 
 test("the Messages worker continues the same isolated Mac guest across two exact approvals", {
   timeout, skip: process.platform !== "darwin",
