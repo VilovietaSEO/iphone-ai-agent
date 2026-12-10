@@ -321,6 +321,17 @@ Export keeps the owner’s original file available after a link is revoked. For 
 
 If a Forget preview includes shared files, approving it removes those saved file copies and turns off all of their guest links. The preview also covers matching files whose links were already revoked or expired. Copies a recipient already saved remain outside this cleanup.
 
+### Use a Mac that already has Tailscale Funnel enabled
+
+After running the loopback listener, you can route only that listener through Tailscale Funnel if your tailnet has already enabled it for this Mac.
+
+```sh
+tailscale funnel --bg --https=8443 9400
+tailscale funnel status
+```
+
+Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.
