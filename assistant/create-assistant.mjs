@@ -1362,7 +1362,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (continued) return continued;
           signal.throwIfAborted();
         }
-        let result;
+        let result, reviewSourceResult;
         let upstreamOnly = false;
         try {
           if (position >= atOnce) throw new Error("Too many tools in one step.");
@@ -1576,7 +1576,8 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                 : `Saved “${result.title}”. Next run ${localTime}.`;
               if (localTime && !result.deleted) result = { ...result, nextRunLocal: localTime };
             }
-            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
+            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false &&
+                result.isError !== true && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
               if (review && !upstreamOnly && scopedConnectorReads.has(tool) && result.partial !== true &&
                   !result.delivery?.artifacts?.length &&
@@ -1595,6 +1596,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
               if (name === "extract_url" && typeof parsed.url === "string") {
                 verifiedPages.add(new URL(parsed.url).href);
               }
+              if (review && reviewSources.has(name)) reviewSourceResult = result;
               result = review && !reviewEvidence.has(call.id) ? { data: result } : { evidenceId: call.id, data: result };
             }
             if (meetingMemoryTools.includes(tool) && (result?.matches?.length || result?.recent?.length || result?.exchanges?.length)) {
@@ -1612,8 +1614,13 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
           const metadata = result && typeof result === "object" && !Array.isArray(result) ? result : { data: result };
           result = { ...metadata, argumentValidation: "upstream-only" };
         }
-        if (review && reviewSources.has(call.function.name) && (result?.error || result?.ok === false || result?.success === false ||
-            result?.delivery?.sourceIsError === true || result?.partial === true || ["failed", "unavailable", "error"].includes(result?.status))) reviewReadIncomplete = true;
+        if (review && reviewSources.has(call.function.name)) {
+          const source = reviewSourceResult ?? result;
+          if (source?.error || source?.ok === false || source?.success === false || source?.isError === true ||
+              source?.delivery?.sourceIsError === true || source?.partial === true || ["failed", "unavailable", "error"].includes(source?.status)) {
+            reviewReadIncomplete = true;
+          }
+        }
         if (call.function.name === "run_code") {
           call.function.arguments = JSON.stringify({ code: "The original code was handled by the private run workspace." });
         }

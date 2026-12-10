@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Daytime reviews keep failed or partial source reads out of follow-up texts and report incomplete checks accurately.
+
 ## [0.39.4] - 2026-12-10
 
 ### Fixed
