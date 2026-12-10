@@ -417,7 +417,7 @@ export function withServers(mcp, servers) {
       }
       return both;
     } },
-    call: { value: (name, args, timeoutMs) => (name.includes("__") ? servers.call(name, args, timeoutMs) : mcp.call(name, args, timeoutMs)) },
+    call: { value: (name, args, timeoutMs, signal) => (name.includes("__") ? servers.call(name, args, timeoutMs) : mcp.call(name, args, timeoutMs, signal)) },
     ...(mcp.has ? { has: { value: name => mcp.has(name) || servers.has(name) } } : {}),
     refresh: { value: maxAgeMs => {
       void servers.refresh().catch(() => {});

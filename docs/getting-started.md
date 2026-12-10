@@ -345,7 +345,7 @@ A guide is a snapshot. Choose an option in Messages so the assistant can recheck
 
 ## Get help with a restaurant reservation
 
-Give iPhone Agent the venue or area, date, time and party size. For an existing booking, the original confirmation helps identify the exact reservation. The assistant can look for the venue’s own booking options and check any deposit or cancellation terms it can verify.
+Give iPhone Agent the venue or area, date, time and party size. For an existing booking, the original confirmation helps identify the exact reservation. The assistant can look for the venue’s own booking options and check any deposit or cancellation terms it can verify. A direct page read can bring back the source text in one step for a simple contact or policy check.
 
 OpenTable requires provider-approved access for AI automation. If that access is unavailable, iPhone Agent can check the venue’s own reservation or contact page. It can give you the venue’s published contact details or its official booking link along with the date, time, and party size you requested. If an OpenTable reservation already exists, use the management option in your confirmation or account. [OpenTable guest help](https://help.opentable.com/s/article/What-can-a-restaurant-help-me-with?language=en_US) · [OpenTable use restrictions](https://www.opentable.com/c/legal/terms-and-conditions/)
 

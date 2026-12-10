@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
+import { readExtractionMarkdown } from "../../adapters/read-extraction-markdown.mjs";
 import { publicResearchUrl, readResearchResult, researchFailure as failure } from "./research-plan.mjs";
 
 const reads = ["search_serp", "search_serp_status", "extract_url", "extract_url_status", "report_artifact_read"];
@@ -71,32 +72,7 @@ export function createPublicResearchWorker({ mcp, complete, wait = sleep }) {
     async function page(url) {
       const receipt = await awaitResult(await call("extract_url", { url, delivery: "inline",
         idempotencyKey: keyFor(goalId, revision, item.id, "extract", url) }), "extract_url_status", result => Boolean(result.result));
-      const payload = receipt?.result;
-      if (payload?.url !== url) return;
-      if (typeof payload.bodyMarkdown === "string" && payload.bodyMarkdown.trim()) return payload.bodyMarkdown;
-      const artifact = payload.artifact?.artifactId;
-      if (typeof artifact !== "string" || !artifact) return;
-      let offset = 0;
-      let total;
-      const chunks = [];
-      while (offset !== null) {
-        const part = await call("report_artifact_read", { artifactId: artifact, offset, maxBytes: 8000 });
-        if (part?.artifactId !== artifact || !Number.isSafeInteger(part.totalBytes) || part.totalBytes > maxPageArtifactBytes ||
-            (total !== undefined && part.totalBytes !== total) || typeof part.text !== "string" || !part.text) return;
-        total = part.totalBytes;
-        const next = offset + Buffer.byteLength(part.text);
-        if (part.nextOffset === null ? next !== total : part.nextOffset !== next || next >= total) return;
-        chunks.push(part.text);
-        if (chunks.length > 16) return;
-        offset = part.nextOffset;
-      }
-      try {
-        const bytes = chunks.join("");
-        if (typeof payload.artifact.sha256 === "string" &&
-            createHash("sha256").update(bytes).digest("hex") !== payload.artifact.sha256) return;
-        const body = JSON.parse(bytes);
-        if (body.url === url && typeof body.bodyMarkdown === "string" && body.bodyMarkdown.trim()) return body.bodyMarkdown;
-      } catch { /* The retained result is incomplete. */ }
+      return readExtractionMarkdown({ page: receipt?.result, url, call, maxArtifactBytes: maxPageArtifactBytes });
     }
 
     async function extractFindings(pages) {
