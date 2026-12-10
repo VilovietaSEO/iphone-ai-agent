@@ -304,6 +304,20 @@ test("the gate spaces texts, respects hours, the cooldown, meetings and the dail
   assert.deepEqual(state.autonomy.gate.rollup, []);
 });
 
+test("an evicted review is recorded without carrying its old text into a rundown", () => {
+  const now = morning;
+  const at = { now, zone };
+  const state = fresh();
+  state.autonomy = { discretionaryReviews: [{ slot: now, outcome: "queued", reason: "useful_finding" }] };
+  submit(state, { kind: "look", message: "Expiring research", key: eventKey("review"), reviewSlot: now, expiresAt: now + 60 * minute }, at);
+  for (let index = 0; index < 12; index++) {
+    submit(state, { kind: "look", message: "Ordinary notice", key: eventKey("ordinary " + index) }, at);
+  }
+  assert.deepEqual(state.autonomy.discretionaryReviews, [{ slot: now, outcome: "skipped", reason: "queue_full" }]);
+  assert.equal(state.autonomy.gate.outbox.length, 12);
+  assert.deepEqual(takeRollup(state, { now: now + 24 * 60 * minute, zone }), []);
+});
+
 const gateStatePath = "fixture/gate-state";
 const stateBytes = state => Buffer.byteLength(JSON.stringify(state));
 const gateFixtureId = index => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -5321,9 +5335,9 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     { name: "uncertain transport does not count as accepted or resend after restart",
       source: extracted,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "unknown" },
-    { name: "daily limit batches the finding without a standalone send",
-      source: extracted,
-      decision: finding, outcome: "queued", reason: "useful_finding", delivery: "batched" },
+    { name: "daily limit holds the finding only until its review window expires",
+      source: extracted, budgetReached: true,
+      decision: finding, outcome: "skipped", reason: "window_expired" },
     { name: "new owner text withdraws a queued offer", source: extracted,
       decision: finding, newerText: true, outcome: "skipped", reason: "new_owner_activity" },
     { name: "an arrival while the review is reading withdraws the proposed text",
@@ -5353,7 +5367,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       return priorCall(name, args);
     };
     const initial = fresh();
-    if (example.delivery === "batched") initial.autonomy = { settings: { dailyTexts: 0 } };
+    if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
     const fixture = lifecycleFixture({ initial, at: Date.parse("2026-12-09T16:00:00Z"), mail: false, mcp, discretionaryReviews: true });
     if (example.delivery === "unknown") fixture.deliver = async () => "unknown";
     if (example.ownerArrivalDuringRead) {
@@ -5396,6 +5410,13 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       fixture.ownerArrival = fixture.at;
     }
     await loop.tick();
+    if (example.budgetReached) {
+      const { state } = await fixture.read();
+      assert.equal(state.autonomy.gate.outbox.length, 1, "the finding is held through the normal gate");
+      assert.deepEqual(state.autonomy.gate.rollup, []);
+      fixture.at += 60 * minute;
+      await loop.tick();
+    }
     const saved = (await fixture.read()).state.autonomy.discretionaryReviews;
     assert.equal(saved.length, 1);
     assert.equal(saved[0].outcome, example.outcome);
@@ -5405,6 +5426,10 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     const projected = (await fixture.status("schedules")).builtIn.find(item => item.what === "Discretionary reviews");
     assert.equal(projected.recent[0].reason, example.reason);
     assert.equal(projected.recent[0].delivery, example.delivery);
+    if (example.budgetReached) {
+      const nextMorning = structuredClone((await fixture.read()).state);
+      assert.deepEqual(takeRollup(nextMorning, { now: fixture.at + 24 * 60 * minute, zone }), []);
+    }
     const standalone = ["accepted", "unknown"].includes(example.delivery);
     assert.deepEqual(fixture.deliveries.map(item => item.text), standalone
       ? [finding.message + "\n\n" + finding.nextStep] : []);
