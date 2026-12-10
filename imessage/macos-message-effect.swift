@@ -94,17 +94,23 @@ private func waitFor<T>(_ seconds: TimeInterval, read: () -> T?) -> T? {
     return nil
 }
 
-private func run(effect: Effect, anchor: String, recipient: String?, draft: String, send: Bool) throws {
-    guard activeConsole(), AXIsProcessTrusted(),
-          let messages = NSWorkspace.shared.frontmostApplication,
+private func focusedMessages() throws -> (NSRunningApplication, AXUIElement, AXUIElement) {
+    guard activeConsole() else { throw ProofBlocked.beforeSend("active_desktop_required") }
+    guard AXIsProcessTrusted() else { throw ProofBlocked.beforeSend("accessibility_required") }
+    guard let messages = NSWorkspace.shared.frontmostApplication,
           messages.bundleIdentifier == "com.apple.MobileSMS" else {
-        throw ProofBlocked.beforeSend("active_messages_desktop_required")
+        throw ProofBlocked.beforeSend("messages_foreground_required")
     }
     let ui = AXUIElementCreateApplication(messages.processIdentifier)
     AXUIElementSetMessagingTimeout(ui, 0.65)
     guard let window = axElement(attribute(ui, kAXFocusedWindowAttribute)) else {
         throw ProofBlocked.beforeSend("focused_window_required")
     }
+    return (messages, ui, window)
+}
+
+private func run(effect: Effect, anchor: String, recipient: String?, draft: String, send: Bool) throws {
+    let (messages, ui, window) = try focusedMessages()
     func sameWindow() -> Bool {
         activeConsole() && messages.isActive &&
             attribute(ui, kAXFocusedWindowAttribute).map { CFEqual($0, window) } == true
@@ -243,6 +249,13 @@ private func report(_ action: () throws -> Void) {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
+if args == ["--readiness"] {
+    report {
+        _ = try focusedMessages()
+        print("desktop_ready")
+    }
+    exit(0)
+}
 if args == ["--worker"] {
     let bytes = FileHandle.standardInput.readData(ofLength: 2049)
     guard bytes.count <= 2048,

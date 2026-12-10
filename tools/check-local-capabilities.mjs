@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { parseEnv } from "node:util";
 import { createLocalRuntime } from "../harness/local-runtime.mjs";
@@ -38,8 +39,28 @@ if (failed && !process.exitCode) console.error("Messaging setup can continue. Re
 
 if (env.EA_MESSAGE_EFFECTS === "1" || env.EA_MESSAGE_EFFECT_HELPER?.trim()) {
   try {
-    await verifyMessageEffectSetup(env);
-    console.log("Native Messages effect helper is ready.");
+    const helper = await verifyMessageEffectSetup(env);
+    console.log("Native Messages effect helper passed its startup check.");
+    await new Promise(resolve => {
+      execFile(helper, ["--readiness"], { env: {}, timeout: 5_000, maxBuffer: 512 }, (error, stdout) => {
+        const result = stdout.trim();
+        const guidance = {
+          "blocked_before_send active_desktop_required": "Switch to the Mac account that runs iPhone Agent and unlock its desktop.",
+          "blocked_before_send accessibility_required": "Allow the native effects helper in macOS Accessibility.",
+          "blocked_before_send messages_foreground_required": "Bring Messages to the foreground on that desktop.",
+          "blocked_before_send focused_window_required": "Open a Messages window on that desktop.",
+        };
+        if (!error && result === "desktop_ready") {
+          console.log("Messages desktop can be checked for a native effect send.");
+        } else {
+          const next = error?.code === 2 && Object.hasOwn(guidance, result)
+            ? guidance[result]
+            : "The helper could not report current desktop readiness.";
+          console.error("Native Messages effect desktop check is incomplete. " + next);
+        }
+        resolve();
+      });
+    });
   } catch {
     console.error("Native Messages effects are unavailable. Repair Apple's Swift tools or configure a verified helper.");
     process.exitCode = 1;
