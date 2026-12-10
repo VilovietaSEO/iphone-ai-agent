@@ -19,6 +19,7 @@ import { openMemoryDatabase } from "./open-memory-database.mjs";
 import { runMemoryPortContract } from "./run-memory-port-contract.mjs";
 import { validateMemoryPath } from "./validate-memory-path.mjs";
 import { writeNoteExport } from "./write-note-export.mjs";
+import { createPacketCleanupFence, packetCleanupPath } from "../packets/packet-cleanup-fence.mjs";
 
 function createReferencePort({ honorsBaseRevision = true } = {}) {
   const notes = new Map();
@@ -591,6 +592,56 @@ const createReplicatedFixture = (replicaPort, options = {}) => {
 runMemoryPortContract({ test, assert, createPort: () => createReplicatedFixture(createReferencePort()).memory });
 
 const drain = async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+
+test("replicated memory: startup skips a protected standing note restored from the cleanup record", async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "memory-held-replica-"));
+  const source = "user";
+  const path = packetCleanupPath(source);
+  const unrelated = packetCleanupPath("tools");
+  const fence = createPacketCleanupFence(dataDir);
+  await fence.write([{ name: source, stamp: "a".repeat(64), note: true, exported: false }]);
+  const vault = createReferencePort();
+  await vault.call("memory_put", { path, content: "older hosted note" });
+  await vault.call("memory_put", { path: unrelated, content: "unrelated hosted note" });
+  const observed = [];
+  const mcp = { async call(name, args) { observed.push([name, args.path]); return vault.call(name, args); } };
+  const { memoryPort, replicated, database } = chooseMemoryBackend({ backend: "auto", mcp, vault: "Private", dataDir,
+    paths: [path, unrelated], heldPaths: (await fence.read()).map(({ name }) => packetCleanupPath(name)) });
+  t.after(() => { replicated.stop(); database.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  await replicated.start();
+  assert.deepEqual(observed, [["memory_get", unrelated]]);
+  assert.equal((await memoryPort.call("memory_get", { path })).ok, false);
+  assert.equal((await memoryPort.call("memory_get", { path: unrelated })).note.content, "unrelated hosted note");
+  assert.equal(await replicated.verifyHeldNote(path, "cleaned note"), false);
+  assert.equal(await replicated.verifyHeldNote(path, "older hosted note"), true);
+});
+
+test("replicated memory: holds drain a dispatched upload and preserve the corrected revision in the queue", async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const vault = createReferencePort();
+  const path = "n/one";
+  const { memory, ledger } = createReplicatedFixture({ async call(name, args) {
+    if (name === "memory_put") {
+      entered.resolve();
+      await release.promise;
+    }
+    return vault.call(name, args);
+  } });
+  await memory.call("memory_put", { path, content: "first version" });
+  const flushing = memory.flushNow();
+  await entered.promise;
+  const holding = memory.holdNotes([path]);
+  await memory.call("memory_put", { path, content: "corrected note" });
+  release.resolve();
+  await Promise.all([flushing, holding]);
+  await memory.flushNow();
+  assert.equal(ledger.queuedRevisionOf(path), 2);
+  assert.equal(await memory.verifyHeldNote(path, "corrected note"), false);
+  await vault.call("memory_put", { path, content: "corrected note", baseRevision: 1 });
+  assert.equal(await memory.verifyHeldNote(path, "corrected note"), true);
+  memory.stop();
+});
 
 test("replicated memory: a put returns at once when the replica never answers", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

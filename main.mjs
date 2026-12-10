@@ -1,3 +1,5 @@
+import { createForgetService } from "./privacy/create-forget-service.mjs";
+import { createPacketCleanupFence, packetCleanupPath } from "./packets/packet-cleanup-fence.mjs";
 import { createPilotMail, pilotMailConfig } from "./adapters/pilot-mail.mjs";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
@@ -40,7 +42,7 @@ import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { createWorker } from "./imessage/worker.mjs";
 import { connectScraper, connectionIsReady } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
-import { ensureOwnerContext, loadOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
+import { ensureOwnerContext, loadOwnerContext, openOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
 import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
 import { calendarRows, decodeCalendarRead, taskListPath } from "./autonomy/on-time.mjs";
 import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
@@ -1005,9 +1007,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     mcp = withoutScraper();
   }
   const knownPaths = listKnownMemoryPaths({ packetNames, statePath: path, ownerContextPath, taskListPath });
-  const { memoryPort, replicated, database: notesDatabase } = chooseMemoryBackend({
+  const pendingStandingCleanup = await createPacketCleanupFence(dataDir).read();
+  const { memoryPort, replicated, database: notesDatabase, noteExports, conflictCopies } = chooseMemoryBackend({
     backend, mcp, vault, dataDir, log,
-    paths: knownPaths,
+    paths: knownPaths, heldPaths: pendingStandingCleanup.map(({ name }) => packetCleanupPath(name)),
   });
   if (connectionFailed && vault && backend === memoryBackend.auto && !(await hasSavedNotes(memoryPort, knownPaths))) {
     throw new SetupError(restoreFailedMessage);
@@ -1070,7 +1073,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         }
       }
     }
-    const ownerContext = await loadOwnerContext(memoryPort, vault);
+    const ownerContextStore = await openOwnerContext(memoryPort, vault);
     const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
@@ -1131,6 +1134,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     durableMemory = createDurableMemory({
       dataDir, notesDatabase, complete, loadSkillFor: skill => loadSkill.run({ skill }),
       scrub: credentials.scrub, signal: effects.signal, log,
+      ownerTurnIsCurrent: config.transcriptEnabled ? turn => transcript.ownerTurnIsCurrent(turn) : undefined,
     });
     const durableStore = durableMemory?.store;
     const transcript = config.transcriptEnabled ? createTranscript({ dir: dataDir, limit, beforeArchive: durableMemory?.beforeArchive, log }) : undefined;
@@ -1139,7 +1143,8 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const captureRecentMemory = durableMemory && transcript && (() => durableMemory.captureRecentMemory(transcript.readRecentOwnerTurns));
     const readRecentMemoryPending = durableMemory && transcript && (limit => transcript.readRecentOwnerTurns(durableMemory.readRecentThrough(), limit));
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log, seeds: { user: seedUser(ownerContext) },
+      mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log,
+      readOwnerContext: ownerContextStore.current, ownerContextStore, noteExports, replicated, conflictCopies,
       recordDiagnostic: recordFailure,
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal: abort.signal,
       skills: async () => (await skillCatalog()).filter(skill => !skill.manual),
@@ -1179,7 +1184,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const pilotMail = createPilotMail({ config: config.pilotMail });
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
+    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
@@ -1201,6 +1206,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       preservesDesktop: text => harness?.context.scopes(text).includes("computer") === true,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
+      forgetPlan: createForgetService({ dataDir, durableMemory, transcript, autonomy }),
       writeCheckIn: assistant.checkIn,
       credentialIntake,
       parallelRequests: true,
@@ -1242,7 +1248,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       observeAdmission: ({ total, verification }) => {
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
-      admit: ({ rowId, text, chatId }) => worker.arrive(rowId, text, { chatId }),
+      admit: ({ rowId, text, chatId }, ownerText) => worker.arrive(rowId, text, { chatId, ownerText }),
       admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text)
         ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {

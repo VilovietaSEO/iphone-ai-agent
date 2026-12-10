@@ -1,3 +1,4 @@
+import { workUnderCleanup } from "../../privacy/reviewed-work-cleanup.mjs";
 import { researchResultHeading, runResearchWave } from "../research/run-research-wave.mjs";
 import { queueGoalResult } from "./queue-goal-result.mjs";
 import { autonomyOf, settingsOf } from "../autonomy-state.mjs";
@@ -22,7 +23,7 @@ export function createGoalStepRunner({ store, work, steps, assistant, settle, ju
     const retry = retryAt.get(goal.id);
     return nextStepAt(goal, retry?.revision === goalRevision(goal) ? retry.at : undefined);
   };
-  const activeGoal = (state, id) => state.autonomy?.goals?.find(item => item.id === id && item.status === goalStatus.active);
+  const activeGoal = (state, id) => workUnderCleanup(state, "goal", id) ? undefined : state.autonomy?.goals?.find(item => item.id === id && item.status === goalStatus.active);
 
   const currentStep = (state, goal) => {
     const saved = activeGoal(state, goal.id);
@@ -137,7 +138,10 @@ export function createGoalStepRunner({ store, work, steps, assistant, settle, ju
     else retryAt.set(id, { revision, at: at + retryDelayMs(goal) });
     let settled;
     const maySettle = latest => !signal.aborted && currentStep(latest, goal);
-    await settle(latest => maySettle(latest) ? stepRequest.journal : stepRequest.effectJournal, latest => {
+    await settle(latest => {
+      if (work.isFenced?.(id) || workUnderCleanup(latest, "goal", id)) return [];
+      return maySettle(latest) ? stepRequest.journal : stepRequest.effectJournal;
+    }, latest => {
       const saved = maySettle(latest);
       if (!saved) return;
       const date = localDay(at, zone);

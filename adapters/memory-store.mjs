@@ -5,14 +5,54 @@ const isRecord = value => value !== null && typeof value === "object" && !Array.
 
 export const ownerContextPath = "executive-text/owner-context-v1";
 
-export async function loadOwnerContext(mcp, vault) {
+const validOwnerContext = content => typeof content === "string" && Buffer.byteLength(content) <= 4000;
+
+async function readOwnerContextNote(mcp, vault) {
   const result = await mcp.call("memory_get", { vault, path: ownerContextPath });
-  if (!result?.ok || result.note?.path?.replace(/\.md$/, "") !== ownerContextPath ||
-      typeof result.note.content !== "string" || !result.note.content.trim() ||
-      Buffer.byteLength(result.note.content) > 4000) {
+  if (!result?.ok || result.note?.path?.replace(/\.md$/, "") !== ownerContextPath || !validOwnerContext(result.note.content)) {
     throw new Error("Owner context is missing or invalid.");
   }
-  return result.note.content.trim();
+  return { content: result.note.content, revision: result.note.revision };
+}
+
+export async function loadOwnerContext(mcp, vault) {
+  return (await readOwnerContextNote(mcp, vault)).content.trim();
+}
+
+export async function openOwnerContext(mcp, vault) {
+  let content = await loadOwnerContext(mcp, vault);
+  let hidden = false;
+  async function read() {
+    const note = await readOwnerContextNote(mcp, vault);
+    if (!Number.isSafeInteger(note.revision) || note.revision < 1) throw new Error("Owner context revision is unavailable.");
+    return note;
+  }
+
+  return {
+    current: () => hidden ? "" : content,
+    suppress: () => { hidden = true; },
+    async restoreVisibility(matches) {
+      const current = (await read()).content;
+      if (!matches(current)) throw new Error("Owner context changed during cleanup verification.");
+      content = current.trim();
+      hidden = false;
+    },
+    read,
+    async write(replacement, revision) {
+      if (!validOwnerContext(replacement) || !Number.isSafeInteger(revision) || revision < 1) {
+        throw new Error("Owner context replacement is invalid.");
+      }
+      const latest = await read();
+      if (latest.revision !== revision) throw new Error("Owner context changed after review.");
+      // Stop supplying the previous text before a write whose result could be uncertain.
+      content = "";
+      await mcp.call("memory_put", { vault, path: ownerContextPath, content: replacement, baseRevision: revision });
+      const saved = await read();
+      if (saved.revision <= revision || saved.content !== replacement) throw new Error("Owner context replacement could not be verified.");
+      content = saved.content.trim();
+      return saved;
+    },
+  };
 }
 
 export async function ensureOwnerContext(mcp, vault, content) {

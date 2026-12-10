@@ -1,3 +1,4 @@
+import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { z } from "zod";
 import { goalKind, goalStatus } from "../autonomy/goals/goal.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
@@ -29,7 +30,8 @@ const available = (coverage, results, partial = false) => ({
   status: partial ? "partial" : "ok", coverage: [coverage], results,
 });
 
-function taskMatches(state, query, now, scrub) {
+function taskMatches(source, query, now, scrub) {
+  const state = workVisibleDuringCleanup(source);
   const todos = state.todos ?? [];
   const replies = state.autonomy?.replies ?? [];
   const goals = state.autonomy?.goals ?? [];

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
+import { createTranscript } from "../history/create-transcript.mjs";
 import { openMemoryDatabase } from "../memory/open-memory-database.mjs";
 import { createDurableMemory } from "./create-durable-memory.mjs";
 
@@ -269,4 +271,46 @@ test("a reopened worker uses its saved-value scrub and retries from the idle cur
     await reopened.close();
   }
   assert.doesNotMatch(await markdown(), /Atlas/);
+});
+
+test("reviewed transcript cleanup fences a held capture and prevents replay by either memory reader", { timeout: 5_000 }, async t => {
+  const entered = Promise.withResolvers();
+  const heldReply = Promise.withResolvers();
+  const seen = [];
+  let transcript;
+  const { memory, current, dir } = await setup(t, async messages => {
+    const ids = modelTurns(messages);
+    seen.push(ids);
+    if (ids.includes(3)) {
+      entered.resolve();
+      return heldReply.promise;
+    }
+    return reply(march);
+  }, { ownerTurnIsCurrent: turn => transcript.ownerTurnIsCurrent(turn) });
+  transcript = createTranscript({ dir, now: () => observedAt, keep: 10, baseTokens: 0 });
+  for (const source of [initial, oldCorrection, newCorrection]) {
+    assert.equal((await transcript.append({ ...source, assistant: "Noted." })).seq, source.seq);
+  }
+  assert.equal((await memory.captureOwnerTurn(initial)).status, "saved");
+  assert.ok(await transcript.commit(transcript.plan(), "## Decisions\n- Atlas renewal changed. [t2]"));
+  const capture = memory.captureOwnerTurn(newCorrection);
+  await entered.promise;
+  const key = randomBytes(32);
+  const stamp = value => createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
+  const rewrite = text => text.includes("Atlas renewal") ? "[Reviewed content removed]" : text;
+  const reviewed = await transcript.reviewCleanup({ rewrite, stamp });
+  const rows = memory.store.reviewRemoval(memory.store.search({ query: "Atlas" }).map(item => item.id), stamp);
+  await memory.fenceReviewedSources(async () => {
+    await transcript.applyReviewedCleanup({ targets: reviewed, rewrite, stamp });
+    heldReply.resolve(reply(may));
+    await setImmediate();
+    await memory.removeReviewedFacts(rows, stamp);
+  });
+  assert.equal((await capture).status, "failed");
+  assert.equal((await memory.captureOwnerTurn(newCorrection)).status, "deferred");
+  await memory.backfill(transcript.readArchive);
+  await memory.captureRecentMemory(transcript.readRecentOwnerTurns);
+  assert.deepEqual(seen, [[1], [3]]);
+  assert.deepEqual(current(), []);
+  assert.equal(memory.store.readMeta(archiveCursor), "2", "the cursor advances past suppressed source turns");
 });

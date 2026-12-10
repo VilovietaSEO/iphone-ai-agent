@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHmac, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -510,4 +512,106 @@ test("unified recall distinguishes a missing archive from an unreadable one and 
   assert.equal((await transcript.readArchive(0, 10))[0].user, "Acme archive [removed].");
   assert.equal((await transcript.readRecentOwnerTurns(0, 10))[0].user, "Acme active [removed].");
   assert.doesNotMatch(await readFile(archive, "utf8"), /remove-this-fixture/);
+});
+
+test("reviewed transcript cleanup rewrites archived and active copies and excludes those turns from learning", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const openTranscript = options => createTranscript({ dir, baseTokens: 0, keep: 10, now: () => morning, ...options });
+  const transcript = openTranscript();
+  const secret = "Cedar approved side detail";
+  await transcript.append({ user: `Archive the ${secret}. Keep the room number.`, assistant: "Cedar Room 14." });
+  await transcript.append({ user: "Cedar quarterly deadline remains Friday.", assistant: "Noted." });
+  await transcript.append({ user: `Remember the ${secret} too. The budget is unchanged.`, assistant: "Noted." });
+  assert.ok(await transcript.commit(transcript.plan(), md("## Decisions", `- ${secret}. [t1]`, "- Cedar Room 14. [t1]")));
+  await transcript.append({ user: "Confirm the quarterly deadline.", assistant: "Friday." });
+  await transcript.append({ user: "Another independent question.", assistant: "Noted." });
+  const superseded = transcript.plan();
+  const key = randomBytes(32);
+  const stamp = value => createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
+  const rewrite = text => text.replaceAll(secret, "[removed]");
+  const targets = await transcript.reviewCleanup({ rewrite, stamp });
+  assert.equal(targets.length, 3);
+  assert.doesNotMatch(JSON.stringify(targets), /Cedar|side detail/);
+  await assert.rejects(transcript.applyReviewedCleanup({ targets: targets.slice(1), rewrite, stamp }), /scope changed/);
+  assert.match(await readFile(join(dir, "archive.jsonl"), "utf8"), /side detail/);
+
+  assert.equal(await transcript.applyReviewedCleanup({ targets, rewrite, stamp }), 3);
+  assert.equal(await transcript.commit(superseded, md("## Decisions", `- ${secret}. [t1]`)), false);
+  const learned = [];
+  const reopened = openTranscript({ beforeArchive: rows => learned.push(...rows.map(row => row.seq)) });
+  const view = await reopened.view();
+  assert.match(view.checkpoint, /Cedar Room 14/);
+  assert.doesNotMatch(JSON.stringify(view), /side detail/);
+  assert.equal(await reopened.ownerSaid(secret), null);
+  assert.equal((await reopened.search(secret)).some(row => JSON.stringify(row).includes(secret)), false);
+  assert.match(JSON.stringify(await reopened.open({ id: "t1" })), /Keep the room number/);
+  assert.doesNotMatch(await readFile(join(dir, "archive.jsonl"), "utf8"), /side detail/);
+  assert.doesNotMatch(await readFile(join(dir, "transcript.jsonl"), "utf8"), /side detail/);
+  const archived = await reopened.readArchive(0, 20);
+  assert.equal(archived[0].seq, 1);
+  assert.equal(archived[0].user, "");
+  assert.equal(archived[0].excludeFromLearning, true);
+  assert.deepEqual((await reopened.readRecentOwnerTurns(0, 20)).map(row => row.seq), [4, 5]);
+  await reopened.append({ user: "A completely separate final turn.", assistant: "Noted." });
+  const compaction = reopened.plan();
+  assert.ok(compaction.turns.some(row => row.seq === 3));
+  assert.ok(await reopened.commit(compaction, md("## Decisions", "- Conversation continues.")));
+  assert.ok(!learned.includes(3));
+});
+
+test("an interrupted reviewed rewrite stays hidden from recall and learning across restart", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const transcript = createTranscript({ dir, now: () => morning, keep: 10, baseTokens: 0 });
+  const secret = "Sensitive reviewed source phrase";
+  await transcript.append({ user: secret, assistant: "Recorded." });
+  await transcript.append({ user: "Cedar Room 14.", assistant: "Noted." });
+  await transcript.append({ user: "Schedule for Friday.", assistant: "Noted." });
+  assert.ok(await transcript.commit(transcript.plan(), md("## Decisions", `- ${secret}. [t1]`)));
+  const key = randomBytes(32);
+  const stamp = value => createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
+  const rewrite = text => text.replaceAll(secret, "[removed]");
+  const targets = await transcript.reviewCleanup({ rewrite, stamp });
+  const signal = { throwIfAborted() {
+    if (existsSync(join(dir, "reviewed-cleanup.json"))) throw new Error("fixture interrupted after durable fence");
+  } };
+  await assert.rejects(transcript.applyReviewedCleanup({ targets, rewrite, stamp, signal }), /interrupted/);
+  assert.match(await readFile(join(dir, "archive.jsonl"), "utf8"), /Sensitive reviewed source phrase/);
+  assert.doesNotMatch(await readFile(join(dir, "reviewed-cleanup.json"), "utf8"), /Sensitive reviewed source phrase/);
+  const restarted = createTranscript({ dir, now: () => morning });
+  assert.doesNotMatch(JSON.stringify(await restarted.view()), /Sensitive reviewed source phrase/);
+  assert.equal(await restarted.ownerSaid(secret), null);
+  assert.doesNotMatch(JSON.stringify(await restarted.search(secret)), /Sensitive reviewed source phrase/);
+  const held = (await restarted.readArchive(0, 10))[0];
+  assert.deepEqual([held.seq, held.user, held.excludeFromLearning], [1, "", true]);
+  assert.equal(restarted.plan(), null);
+  await assert.rejects(restarted.reviewCleanup({ rewrite, stamp }), /earlier.*verification/);
+  assert.equal(await restarted.verifyInterruptedCleanup({ stamp }), false);
+  assert.ok(existsSync(join(dir, "reviewed-cleanup.json")), "verification cannot remove the fence over unsanitized rows");
+});
+
+test("restart verifies an interrupted receipt after the exact transcript replacements finished", async t => {
+  const dir = await folder();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const transcript = createTranscript({ dir, now: () => morning, keep: 10, baseTokens: 0 });
+  const phrase = "reviewed part";
+  const path = join(dir, "transcript.jsonl");
+  await transcript.append({ user: "Keep the budget. Remove the reviewed part.", assistant: "Noted." });
+  const key = randomBytes(32);
+  const stamp = value => createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
+  const rewrite = text => text.replaceAll(phrase, "[removed]");
+  const targets = await transcript.reviewCleanup({ rewrite, stamp });
+  const signal = { throwIfAborted() {
+    if (existsSync(join(dir, "reviewed-cleanup.json")) && !readFileSync(path, "utf8").includes(phrase)) {
+      throw new Error("fixture interrupted after the replacement");
+    }
+  } };
+  await assert.rejects(transcript.applyReviewedCleanup({ targets, rewrite, stamp, signal }), /after the replacement/);
+  const restarted = createTranscript({ dir, now: () => morning });
+  assert.deepEqual((await restarted.view()).messages, []);
+  assert.ok(await restarted.verifyInterruptedCleanup({ stamp }));
+  assert.match(JSON.stringify((await restarted.view()).messages), /Keep the budget/);
+  assert.deepEqual(await restarted.readRecentOwnerTurns(0, 20), []);
+  assert.ok(!existsSync(join(dir, "reviewed-cleanup.json")));
 });

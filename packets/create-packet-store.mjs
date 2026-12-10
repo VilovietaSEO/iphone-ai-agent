@@ -1,5 +1,8 @@
 import { contextPacketSpecs } from "./packet-registry.mjs";
+import { packetSnapshotName } from "./packet-snapshots.mjs";
 import { parseSnapshot } from "./parse-snapshot.mjs";
+
+export const standingNotePath = name => `executive-text/standing/${name}`;
 
 export function createPacketStore(mcp, { vault, base = "executive-text/standing" }) {
   const path = name => `${base}/${name}`;
@@ -8,7 +11,7 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
   async function read(name) {
     const result = await mcp.call("memory_get", { vault, path: path(name) });
     if (result?.ok && same(result.note?.path, path(name)) && typeof result.note.content === "string" &&
-        Number.isSafeInteger(result.note.revision)) {
+        Number.isSafeInteger(result.note.revision) && result.note.revision > 0) {
       return { content: result.note.content, revision: result.note.revision };
     }
     if (result?.error === "note not found") return null;
@@ -19,7 +22,7 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
     const result = await mcp.call("memory_put", { vault, path: path(name), content,
       ...(revision ? { baseRevision: revision }
         : { title: `iPhone AI Agent — ${contextPacketSpecs[name]?.title ?? name}`, props: { embed: false } }) });
-    if (result?.ok && same(result.note?.path, path(name)) && Number.isSafeInteger(result.note.revision)) {
+    if (result?.ok && same(result.note?.path, path(name)) && Number.isSafeInteger(result.note.revision) && result.note.revision > 0) {
       if (!revision || result.note.revision > revision) return { content, revision: result.note.revision };
       const back = await read(name);
       if (back?.content === content) return back;
@@ -29,7 +32,6 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
     throw error;
   }
 
-  const slotName = slot => `snapshot-${String(slot).padStart(2, "0")}`;
   return {
     read, write,
     async loadAll(seeds = {}) {
@@ -40,11 +42,11 @@ export function createPacketStore(mcp, { vault, base = "executive-text/standing"
       return Object.fromEntries(entries);
     },
     async snapshot(slot, notes, at) {
-      const existing = await read(slotName(slot));
-      await write(slotName(slot), JSON.stringify({ at, notes }), existing?.revision ?? 0);
+      const existing = await read(packetSnapshotName(slot));
+      await write(packetSnapshotName(slot), JSON.stringify({ at, notes }), existing?.revision ?? 0);
     },
     async readSnapshot(slot) {
-      const found = await read(slotName(slot));
+      const found = await read(packetSnapshotName(slot));
       if (!found) return null;
       return parseSnapshot(found.content);
     },

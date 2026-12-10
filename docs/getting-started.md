@@ -175,6 +175,12 @@ Version 0.17.0 upgrades the local SQLite database to schema 2 on first use. Stop
 
 If 0.16.0 uses the local database for notes, it requires schema 1. To return to it after the migration, stop 0.17.0, keep its upgraded data folder intact, and set `EA_DATA_DIR` to a copy of the verified pre-upgrade backup. The backup reflects activity through the time it was taken. Keep the upgraded copy for any newer history or facts.
 
+### Forget saved information
+
+Text “Please remove my old coffee preference from your memory.” iPhone Agent checks saved context, memory, and any related work it can stop. It sends a preview of what it found and asks before removing anything. Reply “Yes” or “No” to that preview in the same chat. If another message has intervened or iPhone Agent restarted, text “Forget status” to see the pending preview again. Cleanup needs durable memory, the transcript, and background features enabled.
+
+The reply reports what it verified. If the scope changes before cleanup, the assistant asks you to request a fresh preview. Backups, logs, outside accounts, and shared copies are outside this cleanup.
+
 ## Building and deploying sites
 
 The assistant can build two kinds of thing and put them online. An **artifact** is something to look at or use and share by link, such as a dashboard, a report or a calculator; it stays out of search engines. A **site** is a real website meant to be found, such as a business site or a landing page. Both are built and hosted the same way.
