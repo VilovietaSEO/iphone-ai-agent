@@ -1,3 +1,5 @@
+import { revokeExpenseLinkTool } from "../files/manage-share.mjs";
+import { shareExpenseTool } from "../files/share-approval.mjs";
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,7 +106,7 @@ async function assistantParts(catalog, places, without) {
   const autonomy = without === "autonomy" ? undefined : createAutonomy({ mcp: scraper, vault: "Reference", zone: "UTC", skills: async () => catalog,
     complete: async () => ({ content: "" }), modelCatalog: async () => [] });
   await autonomy?.start();
-  return { scraper, credentials, sites, autonomy, durableStore: { stats: () => ({ count: 0, oldest: null }) },
+  return { scraper, credentials, sites, autonomy, expenseSharing: without !== "expenseSharing", durableStore: { stats: () => ({ count: 0, oldest: null }) },
     agents: without === "agents" ? undefined : createCodingAgents({ dataDir: places.data, home: places.home, env: {}, credentials, enabled: true, execute: refuse, start: refuse }),
     tailscale: createTailscale({ execute: refuse, home: places.home, env: {} }),
     images: createImageTools({ key: "", credentials, sites, request: refuse }),
@@ -117,16 +119,17 @@ async function assistantParts(catalog, places, without) {
 
 class Captured extends Error {}
 
-async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore }, request = "Build this.") {
+async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore, expenseSharing }, request = "Build this.") {
   let offered;
   const complete = async (messages, tools) => {
     offered = tools.map(({ function: { name, description } }) => ({ name, description }));
     throw new Captured();
   };
-  const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
+  const fileShareCheck = { supports: name => [shareExpenseTool.name, revokeExpenseLinkTool.name].includes(name) };
+  const assistant = createAssistant({ complete, expenseSharing, expenseShareManagement: { list: refuse }, permissionRouter: fileShareCheck, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const focus = kind === "meetingPrep" ? { kind: "prep", event: { title: "Acme renewal", start: 0, end: 1, who: ["Sample Attendee"] } } : undefined;
-  const work = kind === "conversation" ? assistant.reply(freshState(), [request, ...inUse.map(name => `/${name}`)].join(" "), hooks)
+  const work = kind === "conversation" ? assistant.reply(freshState(), [request, ...inUse.map(name => `/${name}`)].join(" "), { ...hooks, permissionChat: 1 })
     : assistant.run(freshState(), { title: "Reference", category: focus ? "upkeep" : kind, focus, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
       goal: { id: "reference", title: "Reference", asked: "", objective: "", notes: "", steps: 0 } });
   await work.then(() => must(false, `a ${kind} run ended without showing its tools`), error => must(error instanceof Captured, `a ${kind} run failed with ${error.message}`));
@@ -136,6 +139,7 @@ async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tai
 const switches = [
   { without: "autonomy", says: setting => `Needs ${setting("EA_AUTONOMY", 1)}.` },
   { without: "sites", says: setting => `Removed by ${setting("EA_SITES", 0)}.` },
+  { without: "expenseSharing", says: setting => `Needs ${setting("EA_FILE_SHARE_ORIGIN")}.` },
   { without: "files", says: setting => `Removed by ${setting("EA_FILES", 0)}.` },
   { without: "agents", says: setting => `Needs ${setting("EA_AGENTS", 1)}.` },
   { without: "transcript", says: setting => `Removed by ${setting("EA_TRANSCRIPT", 0)}.` },
@@ -156,7 +160,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
     { id: "research", title: "Research helpers", tools: ["view_image", "reddit_threads_find", "reddit_threads_read"],
       about: "Looks at an image, and finds and opens Reddit threads, for the research skills." },
-    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "make_expense_splitter", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
+    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "make_expense_splitter", "share_expense_file", "list_expense_file_links", "revoke_expense_file_link", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
       about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request." },
     { id: "todos", title: "To-do list", tools: names(todoTools(freshState(), Date.now, true)),
       about: "The list of things you asked the assistant to keep track of." },

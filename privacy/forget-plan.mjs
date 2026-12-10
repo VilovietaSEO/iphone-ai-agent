@@ -9,6 +9,7 @@ const categories = {
   preferences: "preferences",
   work: "goals or scheduled work",
   created: "created items",
+  shared_files: "shared files and their access links",
   derived: "search and other derived copies",
 };
 const limits = {
@@ -34,7 +35,7 @@ const scopeSchema = z.strictObject({
   limits: z.array(limitation).max(4),
   complete: z.literal(true),
 }).refine(scope => new Set(scope.targets.map(item => item.category + ":" + item.id)).size === scope.targets.length);
-const receipt = z.strictObject({ confirmedByRow: z.int().positive(), at: epoch, verified: z.array(category).max(6) });
+const receipt = z.strictObject({ confirmedByRow: z.int().positive(), at: epoch, verified: z.array(category).max(Object.keys(categories).length) });
 export const forgetPlanSchema = z.strictObject({
   code, chatId: z.int().positive(), requestedByRow: z.int().positive(),
   createdAt: epoch, expiresAt: epoch, previewAccepted: z.boolean(),

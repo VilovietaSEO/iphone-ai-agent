@@ -8,6 +8,8 @@ import { createAutonomy } from "../autonomy/create-autonomy.mjs";
 import { createDurableMemory } from "../durable-memory/create-durable-memory.mjs";
 import { createTranscript } from "../history/create-transcript.mjs";
 import { createWorker } from "../imessage/worker.mjs";
+import { openShareStore } from "../files/share-store.mjs";
+import { expenseSplitterHtml } from "../imessage/expense-splitter.mjs";
 import { chooseMemoryBackend } from "../memory/choose-memory-backend.mjs";
 import { createSqliteMemory } from "../memory/create-sqlite-memory.mjs";
 import { openMemoryDatabase } from "../memory/open-memory-database.mjs";
@@ -215,4 +217,70 @@ test("an opaque selector handles casing and punctuation while preserving surroun
   assert.equal(rewrite("indigold field notebook"), "indigold field notebook");
   assert.equal(rewrite("- Keep indigo\n- Field notebook is in use"), "- Keep indigo\n- Field notebook is in use");
   assert.doesNotMatch(JSON.stringify(selector), /indigo|notebook/);
+});
+
+test("Forget deletes matching shared snapshots and grants while preserving unrelated files", async t => {
+  const f = await fixture(t);
+  const original = expenseSplitterHtml({ title: "Trip expenses", currency: "USD", people: ["Sam", "Robin"], expenses: [
+    { description: "Indigo field notebook", minorUnits: 700, paidBy: 0, splitAmong: [0, 1] },
+  ] });
+  const unrelated = expenseSplitterHtml({ title: "Meals", currency: "USD", people: ["Sam", "Robin"], expenses: [] });
+  const writer = openShareStore({ dataDir: f.dataDir });
+  const until = Date.now() + 60_000;
+  const target = writer.share(original, until, { chatId: chat.chatId, fileName: "Trip expenses.html" });
+  const stopped = writer.share(original, until);
+  const retained = writer.share(unrelated, until);
+  writer.revoke(stopped.grantId);
+  writer.close();
+
+  const { state, revision } = await f.store.load();
+  state.permissionRouting = { grants: [], requests: [
+    { code: "000000000001", chatId: chat.chatId, adapter: "share_expense_file", fingerprint: "1".repeat(64), label: "Expense file sharing",
+      requestedAt: at, expiresAt: at + 60_000, status: "pending",
+      payload: JSON.stringify({ fileName: "Indigo field notebook.html" }) },
+    { code: "000000000002", chatId: chat.chatId, adapter: "share_expense_file", fingerprint: "2".repeat(64), label: "Expense file sharing",
+      requestedAt: at, expiresAt: at + 60_000, status: "pending", payload: JSON.stringify({ fileName: "Meals.html" }) },
+  ] };
+  await f.store.save(state, revision);
+  const preflight = openShareStore({ dataDir: f.dataDir, readOnly: true });
+  t.after(() => preflight.close());
+  await f.first.worker.arrive(2, `Forget ${phrase} from your memory.`, chat);
+  const plan = (await f.store.load()).state.forgetPlan;
+  assert.equal(plan.status, "preview");
+  assert.equal(plan.scope.targets.filter(item => item.category === "shared_files").length, 2);
+  assert.match(f.sent.at(-1), /shared files and their access links \(2\)/u);
+  assert.doesNotMatch(JSON.stringify(plan), /indigo|notebook|Trip expenses/u);
+  assert.equal(preflight.guestRead(target.token), original);
+  await f.first.worker.arrive(3, "Yes, please.", chat);
+  const settled = (await f.store.load()).state;
+  assert.equal(settled.forgetPlan.status, "completed", f.sent.at(-1));
+  assert.ok(settled.forgetPlan.receipt.verified.includes("shared_files"));
+  assert.match(f.sent.at(-1), /shared files and their access links/u);
+  assert.doesNotMatch(f.sent.at(-1), /indigo|notebook/u);
+  assert.equal(settled.permissionRouting.requests[0].payload, undefined);
+  assert.match(settled.permissionRouting.requests[1].payload, /Meals/u);
+  assert.equal(preflight.guestRead(target.token), undefined);
+  assert.equal(preflight.ownerRead(target.fileId), undefined);
+  assert.equal(preflight.ownerRead(stopped.fileId), undefined);
+  assert.equal(preflight.guestRead(retained.token), unrelated);
+  const restarted = openShareStore({ dataDir: f.dataDir, readOnly: true });
+  try {
+    assert.equal(restarted.guestRead(target.token), undefined);
+    assert.equal(restarted.ownerRead(retained.fileId), unrelated);
+  } finally { restarted.close(); }
+});
+
+test("a matching share created after a Forget preview makes the approval stale", async t => {
+  const f = await fixture(t);
+  const content = expenseSplitterHtml({ title: "Indigo field notebook", currency: "USD", people: ["Sam", "Robin"], expenses: [] });
+  const writer = openShareStore({ dataDir: f.dataDir });
+  t.after(() => writer.close());
+  const until = Date.now() + 60_000;
+  const initial = writer.share(content, until);
+  await f.first.worker.arrive(2, `Forget ${phrase} from your memory.`, chat);
+  const afterPreview = writer.share(content, until);
+  await f.first.worker.arrive(3, "I approve.", chat);
+  assert.equal((await f.store.load()).state.forgetPlan.status, "stale");
+  assert.equal(writer.guestRead(initial.token), content);
+  assert.equal(writer.guestRead(afterPreview.token), content);
 });

@@ -16,6 +16,7 @@ Usage: iphone-ai-agent <command>
   install [--dependencies-only]  Install prerequisites, then configure the assistant unless only dependencies were requested
   setup-claude-chat  Install and verify the Claude chat bridge on this computer
   start     Run the assistant in this terminal
+  files     Share, revoke, or export a private expense file
   credentials  Manage saved credentials in a private terminal
   version   Print the version
 
@@ -36,6 +37,8 @@ const commands = {
       exec node --env-file="$2" "$1/main.mjs" run
     `, "iphone-ai-agent start", root, settings], { stdio: "inherit" }).status ?? 1;
   },
+  files: () => spawnSync(process.execPath, [...(existsSync(settings) ? [`--env-file=${settings}`] : []), join(root, "tools", "private-files.mjs"),
+    ...process.argv.slice(3)], { stdio: "inherit" }).status ?? 1,
   credentials: () => spawnSync("/usr/bin/python3", [join(root, "bin", "owner-credentials.py"), ...process.argv.slice(3)], { stdio: "inherit" }).status ?? 1,
   version: () => (console.log(version), 0),
 };

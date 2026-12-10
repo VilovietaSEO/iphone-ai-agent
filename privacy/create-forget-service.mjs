@@ -1,3 +1,5 @@
+import { openShareStore } from "../files/share-store.mjs";
+import { sharedFilesCategory } from "../files/shared-file-cleanup.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { createForgetCoordinator } from "./forget-plan.mjs";
 import { openForgetMatcher } from "./forget-matcher.mjs";
@@ -11,15 +13,23 @@ export function createForgetService({ dataDir, durableMemory, transcript, autono
   if (!durableMemory || !transcript || !autonomy) return undefined;
   const { reviewedWorkCleanup: work, reviewedPacketCleanup: packet } = autonomy;
 
+  function withSharedFiles(operation, { readOnly = true, ifMissing } = {}) {
+    let store;
+    try { store = openShareStore({ dataDir, readOnly }); }
+    catch (error) { if (readOnly && error.code === "ENOENT") return ifMissing; throw error; }
+    try { return operation(store.cleanup); } finally { store.close(); }
+  }
+
   async function review(state, rewrite, stamp, signal) {
     signal?.throwIfAborted();
     const options = { state, rewrite, stamp, signal };
     const context = reviewWorkerContext(state, rewrite, stamp).map(patch => patch.target);
     const memory = durableMemory.store.reviewMatchingFacts(rewrite, stamp);
+    const sharedFiles = withSharedFiles(cleanup => cleanup.review(options), { ifMissing: [] });
     const [workTargets, packetTargets, archive] = await Promise.all([
       work.reviewMatching(options), packet.review(options), transcript.reviewCleanup(options),
     ]);
-    return { work: workTargets, packet: packetTargets, context, memory, archive };
+    return { work: workTargets, packet: packetTargets, context, memory, archive, sharedFiles };
   }
 
   function sourceLinkedSelector(matcher, base) {
@@ -56,6 +66,9 @@ export function createForgetService({ dataDir, durableMemory, transcript, autono
         if (!isDeepStrictEqual(allTargets(reviewed), plan.scope.targets)) throw new Error("The reviewed scope changed.");
         const options = { state, stamp, rewrite, signal, commitWorkerCleanup };
         if (reviewed.work.length) await work.apply({ ...options, targets: reviewed.work });
+        if (reviewed.sharedFiles.length) {
+          withSharedFiles(cleanup => cleanup.apply(options, reviewed.sharedFiles), { readOnly: false });
+        }
         if (reviewed.context.length) await commitWorkerCleanup(latest => {
           const patches = reviewWorkerContext(latest, rewrite, stamp);
           if (!isDeepStrictEqual(patches.map(patch => patch.target), reviewed.context)) {
@@ -75,6 +88,10 @@ export function createForgetService({ dataDir, durableMemory, transcript, autono
       await packet.verifyInterruptedCleanup({ stamp, signal });
       if (allTargets(await review(state, rewrite, stamp, signal)).length) return { complete: false, targets: [] };
       const selectedWork = plan.scope.targets.filter(target => work.owns(target));
+      const selectedSharedFiles = plan.scope.targets.filter(item => item.category === sharedFilesCategory);
+      if (selectedSharedFiles.length && !withSharedFiles(cleanup => cleanup.absent(selectedSharedFiles), { ifMissing: false })) {
+        return { complete: false, targets: [] };
+      }
       const selectedMemory = plan.scope.targets.filter(item => item.category === "memory");
       if (selectedWork.length && !(await work.verify({ state, targets: selectedWork, stamp })).complete) {
         return { complete: false, targets: [] };

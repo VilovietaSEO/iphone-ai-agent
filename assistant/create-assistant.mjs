@@ -1,3 +1,5 @@
+import { listExpenseLinksTool, revokeExpenseLinkTool } from "../files/manage-share.mjs";
+import { SharePreviewError, shareExpenseTool } from "../files/share-approval.mjs";
 import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { createHash } from "node:crypto";
 import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
@@ -252,7 +254,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -595,6 +597,14 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       if (!runRequest && pilotMail.send && permissionRouter?.supports(pilotMail.send.name)) {
         tools.set(pilotMail.send.name, pilotMail.send);
       }
+    }
+    if (!runRequest && hooks?.permissionChat && expenseSharing && permissionRouter?.supports(shareExpenseTool.name)) {
+      tools.set(shareExpenseTool.name, shareExpenseTool);
+    }
+    if (!runRequest && hooks?.permissionChat && expenseShareManagement) {
+      tools.set(listExpenseLinksTool.name, { ...listExpenseLinksTool,
+        run: fields => expenseShareManagement.list({ ...fields, chatId: hooks.permissionChat }) });
+      if (permissionRouter?.supports(revokeExpenseLinkTool.name)) tools.set(revokeExpenseLinkTool.name, revokeExpenseLinkTool);
     }
     if (!runRequest) tools.set("approval_status", { name: "approval_status", schema: z.strictObject({}), readOnly: true,
       description: "Read the owner's approval preference and the Messages commands for changing it.",
@@ -1468,6 +1478,19 @@ ${parsed.nextStep}`), eventKey: parsed.eventKey };
               }
             } else if (effect(name) && made.has(`${name}\n${given[position]}`)) {
               result = { error: "You already made this exact change in this turn." };
+            } else if (name === shareExpenseTool.name && hooks?.permissionChat && !runRequest) {
+              try {
+                const proposal = await permissionRouter.prepare(name, { ...parsed, chatId: hooks.permissionChat }, { signal });
+                if (proposal) return { permissionReview: proposal };
+                result = { error: "The file sharing request could not be prepared. No link was created." };
+              } catch (error) {
+                if (!(error instanceof SharePreviewError)) throw error;
+                result = { error: error.message };
+              }
+            } else if (name === revokeExpenseLinkTool.name && hooks?.permissionChat && !runRequest) {
+              const proposal = await permissionRouter.prepare(name, { ...parsed, chatId: hooks.permissionChat }, { signal });
+              if (proposal) return { permissionReview: proposal };
+              result = { error: "No active expense link matches that ID in this chat." };
             } else if (name === pilotMail?.send?.name && hooks?.permissionChat && !runRequest) {
               const proposal = await permissionRouter.prepare(name, parsed, { signal });
               if (proposal) return { permissionReview: proposal };

@@ -297,6 +297,41 @@ Thorbit is a paid website growth service from the people who built this assistan
 - **Connecting as a customer.** Thorbit gives each customer one key. Text the assistant "connect Thorbit with this key" followed by the key from Thorbit, once. From then on it can read what Thorbit has done for your site, read your Reviews comments, Inbox and progress, and send the team a reply when you ask for one. The key is kept on your Mac, in the assistant's data folder. "Disconnect Thorbit" forgets it.
 - **Switching it off.** Put `EA_THORBIT=0` in your settings file, `~/.config/aa-personal-assistant/env`, and restart the assistant. That removes the Thorbit offer, data and Reviews tools and the Thorbit skill. If you had connected a key, text "disconnect Thorbit" before you switch it off.
 
+## Share an interactive expense file
+
+Expense splitters you receive in Messages open as local files. The Files command can share the exact original file with a browser guest. Run the listener on the same Mac that owns the file. For sharing beyond that Mac, configure your own HTTPS reverse proxy on a dedicated Files origin and point it at the loopback listener. The listener has no HTTP routes for creating or revoking links.
+
+```sh
+iphone-ai-agent files share ~/Downloads/Trip.html 2027-01-10T20:00:00Z http://127.0.0.1:9400
+iphone-ai-agent files serve 9400
+```
+
+Run `iphone-ai-agent files init` before bringing up the gateway on a fresh installation. Use the loopback origin above to test on that Mac. For a recipient on another device, pass your configured HTTPS origin to `files share`. Set a future expiration. Send only the returned link to your recipient and keep the grant and file IDs. Anyone you give the link to can open it until expiration or revocation. The browser checks the grant on each new fetch. Revocation cannot retrieve an already downloaded copy.
+
+If you already sent the file through iPhone Agent, use `files share-message <chat-rowid> <exact-file-name.html> <UTC-expiration> <HTTPS-origin>` on the sending Mac. It looks for that name in the 500 most recent messages of the chosen direct iMessage chat. If two files have the same name, give the intended file a unique name before sending it again.
+
+To ask for a share link in Messages, first configure the Files gateway on a dedicated HTTPS origin and point `EA_FILE_SHARE_ORIGIN` at it. In your direct iMessage chat, ask the assistant for a link to the sent expense file and give it an expiration. Review the exact file and expiration in the preview. Say yes to send the link back to your chat. Ask the assistant to stop sharing a link issued in that chat. It can find the active links by filename and ask which one you mean. Review the indicated link and approve revoking it. For a link issued from the command line, use its ID with `files revoke`.
+
+```sh
+iphone-ai-agent files revoke <grant-id>
+iphone-ai-agent files export <file-id> ~/Downloads/Trip-copy.html
+```
+
+Export keeps the owner’s original file available after a link is revoked. For an older expense attachment without share metadata, create the expense file again with the current version.
+
+If a Forget preview includes shared files, approving it removes those saved file copies and turns off all of their guest links. The preview also covers matching files whose links were already revoked or expired. Copies a recipient already saved remain outside this cleanup.
+
+### Use a Mac that already has Tailscale Funnel enabled
+
+After running the loopback listener, you can route only that listener through Tailscale Funnel if your tailnet has already enabled it for this Mac.
+
+```sh
+tailscale funnel --bg --https=8443 9400
+tailscale funnel status
+```
+
+Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.
