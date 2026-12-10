@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 137 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 138 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -140,15 +140,16 @@ When each one is offered differs, so the last column says. Needs the matching ac
 
 ### Research helpers
 
-Looks at an image, and finds and opens Reddit threads, for the research skills.
+Reads the text of an exact public page, looks at an image, and finds and opens Reddit threads.
 
-Each is offered only while a skill that uses it is in use, in a conversation and in every kind of background work. Skills that use them: `ad-research`, `buyer-research`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `interest-follow-up`, `market-research`, `nextjs`, `research-system-architecture-diagram`, `site-builder`.
+When each one is offered differs, so the last column says. Skills that use them: `ad-research`, `buyer-research`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `interest-follow-up`, `market-research`, `nextjs`, `research-system-architecture-diagram`, `site-builder`.
 
-| Tool | What it does |
-| --- | --- |
-| `view_image` | Look at one image by its https address, such as an ad creative, and get back what it shows: the scene, the people, any words in it, the offer and the style. |
-| `reddit_threads_find` | Find Reddit threads on a topic without opening them. |
-| `reddit_threads_read` | Open the chosen Reddit threads from a `reddit_threads_find` list and return them with their comments. |
+| Tool | What it does | When it is offered |
+| --- | --- | --- |
+| `read_source_page` | Read the text of one current public page at an exact URL. | In a conversation only, never in background work. Needs the matching action in your MCP Scraper account. |
+| `view_image` | Look at one image by its https address, such as an ad creative, and get back what it shows: the scene, the people, any words in it, the offer and the style. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `reddit_threads_find` | Find Reddit threads on a topic without opening them. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
+| `reddit_threads_read` | Open the chosen Reddit threads from a `reddit_threads_find` list and return them with their comments. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
 
 ### Replies, documents, charts and spending
 
