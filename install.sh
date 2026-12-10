@@ -71,32 +71,14 @@ node_runtime_ready && command -v npm >/dev/null 2>&1 || fail "A supported Node 2
 say "macOS $(sw_vers -productVersion) and Node $(node -v) are fine."
 
 step "Checking imsg, the program that talks to Messages"
-imsg_bin="${IMSG_BIN:-}"
-if [ -f "$env_file" ]; then
-  imsg_bin=$(node --input-type=module -e '
-    import { readFileSync } from "node:fs";
-    import { parseEnv } from "node:util";
-    process.stdout.write(process.env.IMSG_BIN ?? parseEnv(readFileSync(process.argv[1], "utf8")).IMSG_BIN ?? "");
-  ' "$env_file") || fail "Could not read the configured Messages tool."
-fi
-configured_imsg="$imsg_bin"
-if [ -z "$imsg_bin" ]; then
-  if [ -f "$env_file" ]; then imsg_bin=/opt/homebrew/bin/imsg
-  else imsg_bin=$(command -v imsg || true)
-  fi
-fi
+imsg_bin=$(node "$here/imessage/imsg-binary.mjs" "$env_file") || fail "Could not read the configured Messages tool."
 if ! imsg_runtime_ready "$imsg_bin"; then
-  if [ -n "$configured_imsg" ]; then
-    case "$configured_imsg" in
-      /opt/homebrew/bin/imsg|/usr/local/bin/imsg) ;;
-      *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
-    esac
-  fi
+  case "$imsg_bin" in
+    /opt/homebrew/bin/imsg|/usr/local/bin/imsg) ;;
+    *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
+  esac
   require_brew
   repair_homebrew_imsg "$brew_bin" || fail "Homebrew could not install or update imsg."
-  if [ ! -f "$env_file" ] && [ -z "$configured_imsg" ]; then
-    imsg_bin="$("$brew_bin" --prefix)/bin/imsg"
-  fi
   imsg_runtime_ready "$imsg_bin" || fail "The selected imsg still lacks --no-sms-fallback. Check the path in your settings."
 fi
 say "imsg is at $imsg_bin."
@@ -116,13 +98,16 @@ if [ ! -x "$chrome" ]; then
 fi
 [ -x "$chrome" ] || fail "Chrome was not found in /Applications after installation."
 
-step "Installing the assistant's packages"
-if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
-  (cd "$here" && npm ci --ignore-scripts --no-audit --no-fund) ||
+step "Checking the assistant's packages"
+(
+  cd "$here"
+  if node_packages_ready >/dev/null 2>&1; then exit 0; fi
+  [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ] ||
+    fail "The npm-managed installation is incomplete. Reinstall the same version of iphone-ai-agent with npm."
+  npm ci --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
-else
-  (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
-fi
+  node_packages_ready || fail "The assistant's packages could not be verified after installation."
+)
 
 step "Checking Playwright Chromium for website verification"
 (

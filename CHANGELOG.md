@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.3] - 2026-12-10
+
+### Fixed
+
+- Setup picks the same Messages tool as the worker on Apple silicon and Intel. Repairing another dependency reuses npm packages that already match the checkout's lockfile.
+
 ## [0.39.2] - 2026-12-10
 
 ### Fixed
