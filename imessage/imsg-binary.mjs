@@ -1,12 +1,12 @@
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 
 export function configuredImsg(env, architecture = process.arch) {
   return env.IMSG_BIN || (architecture === "x64" ? "/usr/local/bin/imsg" : "/opt/homebrew/bin/imsg");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) {
   const file = process.argv[2];
   let settings = {};
   if (file) {

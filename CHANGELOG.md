@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Mac startup checks whether GitHub CLI actually runs and repairs missing or broken Homebrew installs before starting. Setup and startup check the same Apple Python interpreter.
+- Setup can find the Messages tool when the checkout is reached through a symbolic link.
+
 ## [0.39.3] - 2026-12-10
 
 ### Fixed

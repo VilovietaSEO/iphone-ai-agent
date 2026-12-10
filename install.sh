@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd -P)
 . "$here/tools/runtime-path.sh"
 config_dir="${AA_CONFIG_DIR:-$HOME/.config/aa-personal-assistant}"
 env_file="$config_dir/env"
@@ -41,8 +41,7 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
   fail "Finish Apple's Command Line Tools installation, then run this again."
 fi
 /usr/bin/git --version >/dev/null || fail "Git could not run. Repair Apple's Command Line Tools."
-apple_python=$(/usr/bin/xcrun --find python3 2>/dev/null) || fail "Update Apple's Command Line Tools to install Python 3."
-"$apple_python" -c 'import sys; sys.exit(sys.version_info.major != 3)' || fail "Apple's Python 3 could not be verified."
+apple_python_ready || fail "Update Apple's Command Line Tools to install a working Python 3."
 
 brew_bin=$(find_homebrew || true)
 require_brew() {
@@ -84,11 +83,12 @@ fi
 say "imsg is at $imsg_bin."
 
 step "Checking GitHub CLI for skill imports"
-if ! command -v gh >/dev/null 2>&1; then
+if ! github_cli_ready; then
   require_brew
-  "$brew_bin" install gh || fail "Homebrew could not install GitHub CLI for skill imports."
+  repair_homebrew_gh "$brew_bin" || fail "Homebrew could not install or repair GitHub CLI for skill imports."
+  hash -r
 fi
-gh --version >/dev/null || fail "GitHub CLI could not be verified."
+github_cli_ready || fail "GitHub CLI could not run after repair. Check whether another gh on PATH is shadowing it."
 
 step "Checking Chrome for PDF reports"
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
