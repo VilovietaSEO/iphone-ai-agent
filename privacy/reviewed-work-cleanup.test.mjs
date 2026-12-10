@@ -71,6 +71,27 @@ async function fixture(t) {
   return { dir, work, steps, cleanup, stamp, get state() { return state; }, commitWorkerCleanup, claim };
 }
 
+test("forgetting a goal strips its reference from saved daytime review receipts", async t => {
+  const f = await fixture(t);
+  await f.commitWorkerCleanup(state => {
+    state.autonomy.discretionaryReviews = [
+      { slot: at - 1000, outcome: "quiet", reason: "already_handled", completedGoal: { id: goalId, updatedAt: at } },
+      { slot: at, outcome: "quiet", reason: "already_handled", completedGoal: { id: otherGoal, updatedAt: at } },
+    ];
+  });
+  const targets = await f.cleanup.review({ state: f.state, selection: { goal: [goalId] }, stamp: f.stamp });
+  await f.claim(targets);
+  await f.cleanup.apply({ state: f.state, targets, stamp: f.stamp, commitWorkerCleanup: f.commitWorkerCleanup });
+  const [forgotten, unrelated] = f.state.autonomy.discretionaryReviews;
+  assert.equal(forgotten.completedGoal, undefined);
+  assert.deepEqual(unrelated.completedGoal, { id: otherGoal, updatedAt: at });
+  assert.equal((await f.cleanup.verify({ state: f.state, targets, stamp: f.stamp })).complete, true);
+  await f.commitWorkerCleanup(state => {
+    state.autonomy.discretionaryReviews[0].completedGoal = { id: goalId, updatedAt: at };
+  });
+  assert.equal((await f.cleanup.verify({ state: f.state, targets, stamp: f.stamp })).complete, false);
+});
+
 test("reviewed work stops linked producers and clears held copies, preserving unrelated same-name work and the delivery receipt", async t => {
   const f = await fixture(t);
   await f.work.append(goalId, "Reviewed original goal work.");

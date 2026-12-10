@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.6] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews verify work before recording that it was already handled. Review status can name the completed goal that supported the decision.
+
 ## [0.40.5] - 2026-12-10
 
 ### Fixed
