@@ -39,6 +39,7 @@ import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
+import { expenseSplitterSchema, splitExpenses } from "../imessage/expense-splitter.mjs";
 import { readZoomTranscript } from "./read-zoom-transcript.mjs";
 import { runCodeSchema } from "../harness/run-contract.mjs";
 
@@ -61,6 +62,11 @@ const chartTool = {
   name: "make_data_visualization", schema: chartSchema,
   description: "Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. Use verified values and an attributable source.",
 };
+const expenseSplitterTool = {
+  name: "make_expense_splitter", schema: expenseSplitterSchema,
+  description: "Finish with a private editable group expense splitter attached in Messages. Use the owner's named people, currency and actual costs. Leave expenses empty for a blank calculator. Ask if the currency or who shares a cost matters and cannot be determined. The file calculates suggested settlements only.",
+};
+const expenseRequest = /\b(?:expenses?|splitter|owes?|settle up|split.{0,28}(?:cost|bill|tab|rent|check))\b/iu;
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
   description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
@@ -1036,7 +1042,10 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       ]);
     if (inspection) for (const message of previous) identify(message, "recent_conversation", undefined, true);
     const request = identify({ role: "user", content: text }, "owner_request");
-    const terminalTools = () => [documentTool, ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
+    const terminalTools = () => [documentTool,
+      ...(expenseRequest.test(said()) ? [expenseSplitterTool] : []),
+      ...(activeSkills.has("data-viz") ? [chartTool] : []),
+      ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
@@ -1386,6 +1395,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           };
           if (name === chartTool.name) return { title: parsed.title, format: "html", chart: parsed,
             markdown: chartMarkdown(parsed) };
+          if (name === expenseSplitterTool.name) {
+            const encoded = JSON.stringify(parsed);
+            if (withoutSavedValues(encoded) !== encoded) throw new Error("Keep credentials out of an expense file.");
+            const { total, payments } = splitExpenses(parsed.people, parsed.expenses);
+            const money = new Intl.NumberFormat("en-US", { style: "currency", currency: parsed.currency, currencyDisplay: "code" });
+            const scale = 10 ** money.resolvedOptions().maximumFractionDigits;
+            const caption = parsed.expenses.length
+              ? `Here’s the expense splitter for ${money.format(total / scale)} in shared costs.`
+              : "Here’s the expense splitter. Add the costs and choose who shares each one.";
+            const transfers = payments.map(({ from, to, amount }) =>
+              `- ${parsed.people[from]} pays ${parsed.people[to]} ${money.format(amount / scale)}`);
+            return { title: parsed.title, format: "html", expenseSplitter: parsed, caption,
+              markdown: `# ${parsed.title}\n\n${caption}\n\n${transfers.join("\n") || (parsed.expenses.length ? "Everyone is settled up." : "No expenses entered.")}` };
+          }
           const handed = name === fileTool?.name ? await fileTool.run(parsed) : null;
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
