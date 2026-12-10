@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Daytime reviews try another relevant source when a read fails or comes back empty. An empty web extraction cannot by itself trigger a text.
+
 ## [0.37.0] - 2026-12-09
 
 ### Changed
