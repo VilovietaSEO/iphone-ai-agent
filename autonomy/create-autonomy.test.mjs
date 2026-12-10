@@ -145,10 +145,10 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
   } };
   fixture.save = store.save;
   fixture.restart = async () => {
-    const complete = async () => {
+    const complete = async messages => {
       const reply = fixture.script.shift();
       if (!reply || reply instanceof Error) throw reply ?? new Error("Fixture has no model result.");
-      return reply;
+      return typeof reply === "function" ? reply(messages) : reply;
     };
     const autonomy = createAutonomy({ mcp, memoryPort, vault: memoryPort ? "Private" : undefined, zone, dataDir, now, complete, judge,
       log: line => fixture.logs.push(line), discretionaryReviews });
@@ -975,7 +975,7 @@ test("a current-format snapshot restores authorized usable notes with revision-c
   assert.deepEqual(denied.calls, []);
 });
 
-async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers, backgroundComplete } = {}) {
+async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers, backgroundComplete, discretionaryReviews = false } = {}) {
   const mcp = fakeVault();
   if (catalog) Object.assign(mcp, { catalog, instructions });
   if (connections) mcp.connections = connections;
@@ -989,7 +989,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(backgroundComplete ? { complete: backgroundComplete } : learns ? { complete: (...args) => complete(...args) } : {}) });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, discretionaryReviews, ...(backgroundComplete ? { complete: backgroundComplete } : learns ? { complete: (...args) => complete(...args) } : {}) });
   await autonomy.start();
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
@@ -3765,6 +3765,40 @@ test("it notices something he is interested in, looks into it once on its own, t
   assert.equal(state.autonomy.goals.filter(item => item.origin === "inferred").length, 1, "a topic he dropped is not raised again");
 });
 
+test("daytime reviews use learned interests without commissioning a second investigation", async () => {
+  const interest = { title: "Computer purchase timing", quote: "I'm comparing the timing of a computer purchase." };
+  const other = { title: "Home office furniture", quote: "I'm looking at office chairs too." };
+  const declined = { id: "0667648d-4847-4d13-9c2b-96e059c306b4", title: "Old hosting ideas", quote: "I considered switching hosts.",
+    at: morning - 86_400_000, status: "dismissed" };
+  const quiet = () => call("report_discretionary_review", { disposition: "quiet", reason: "no_material_change" });
+  const home = await household({ learns: true, discretionaryReviews: true, seed: state => {
+    state.history = [{ at: morning - 30 * minute, user: interest.quote + " " + other.quote, assistant: "Makes sense." }];
+    state.autonomy = { interests: [declined], settings: { interestsPerDay: 1 } };
+  }, replies: [
+    ...emptyLearning(2),
+    call("save_learned", { items: [], interests: [interest, other] }),
+    ...emptyLearning(1), quiet(), quiet(),
+  ] });
+  await home.worker.tick();
+  await home.worker.autonomyTick();
+  const { state } = await home.store.load();
+  assert.deepEqual(state.autonomy.interests.map(({ title, goalId }) => [title, goalId]), [
+    [declined.title, undefined], [interest.title, undefined],
+  ]);
+  assert.deepEqual(state.autonomy.goals, []);
+  const request = { category: "upkeep", title: "Discretionary daytime review", instruction: "Look for one useful finding.",
+    nextAt: morning + 60 * minute, discretionaryReview: true };
+  assert.deepEqual(await home.assistant.run(state, request), { disposition: "quiet", reason: "no_material_change", sources: [] });
+  const context = () => home.seen.at(-1).messages.map(({ content }) => content).join("\n");
+  assert.match(context(), /Computer purchase timing: available for a daytime review/);
+  assert.match(context(), /Dropped interests to leave alone\n- "Old hosting ideas"/);
+  state.autonomy.settings.interestFollowUps = false;
+  await home.assistant.run(state, request);
+  assert.match(context(), /Interest follow-ups are off/);
+  assert.doesNotMatch(context(), /Computer purchase timing: available for a daytime review/);
+  assert.deepEqual(home.sent, []);
+});
+
 test("a server Alex adds is used through the same search, and is connected only when he asks", async () => {
   const fake = async () => ({ instructions: "Search before you create.", list: async () => [],
     tools: [{ name: "searchPages", description: "Search pages by words.", inputSchema: { type: "object", properties: { query: { type: "string" } } }, annotations: { readOnlyHint: true } }],
@@ -5260,36 +5294,64 @@ test("daytime review status reports its next local slot and respects pause witho
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };
-  const finding = { disposition: "look", evidence: ["source"], eventKey: "fixture changed",
+  const finding = { disposition: "look", evidenceId: "source", eventKey: "fixture changed",
     message: "The benchmark now includes the long-input case.",
     nextStep: "I can run our sample against that baseline." };
+  const benchmark = "https://example.com/benchmark";
+  const upstream = "https://example.com/release-notes";
+  const extracted = { status: "done", result: { url: benchmark, bodyMarkdown: finding.message } };
+  const artifact = "fixture-benchmark-document";
+  const retained = { status: "done", result: { url: benchmark, artifact: { artifactId: artifact, mimeType: "application/json" } } };
+  const failed = { status: "failed", error: "Fixture unavailable" };
   const options = [
-    { name: "quiet after successful read", source: { ok: true, pages: [] }, decision: quiet, outcome: "quiet", reason: "no_material_change" },
-    { name: "unavailable source", source: { ok: false, error: "Fixture unavailable" }, decision: quiet, outcome: "incomplete", reason: "source_unavailable" },
-    { name: "verified offer", source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+    { name: "quiet after successful read", source: extracted, decision: quiet, outcome: "quiet", reason: "no_material_change" },
+    { name: "unavailable source", source: failed, decision: quiet, outcome: "incomplete", reason: "source_unavailable" },
+    { name: "empty extraction cannot substantiate a finding", source: { status: "done", result: { url: benchmark, bodyMarkdown: " " } },
+      decision: finding, finishUnavailable: true, outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a different exact source can substantiate the finding after a failed read", source: extracted, first: failed,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "a completed extraction job supports a verified offer", source: extracted, job: true,
+      decision: finding, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "the saved extract exposes evidence only after reading matching page content", source: retained,
+      artifactText: { artifactId: artifact, text: finding.message }, decision: finding,
+      outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "an artifact response for a different file cannot support a finding", source: retained,
+      artifactText: { artifactId: "wrong-artifact", text: finding.message }, decision: finding,
+      finishUnavailable: true, outcome: "incomplete", reason: "source_unavailable" },
     { name: "uncertain transport does not count as accepted or resend after restart",
-      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      source: extracted,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "unknown" },
     { name: "daily limit batches the finding without a standalone send",
-      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      source: extracted,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "batched" },
-    { name: "new owner text withdraws a queued offer", source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+    { name: "new owner text withdraws a queued offer", source: extracted,
       decision: finding, newerText: true, outcome: "skipped", reason: "new_owner_activity" },
     { name: "an arrival while the review is reading withdraws the proposed text",
-      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      source: extracted,
       decision: finding, ownerArrivalDuringRead: true, outcome: "skipped", reason: "new_owner_activity" },
     { name: "new owner text after the delivery claim withdraws it before dispatch",
-      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      source: extracted,
       decision: finding, ownerTextAtClaim: true, outcome: "skipped", reason: "new_owner_activity" },
   ];
   for (const example of options) await t.test(example.name, async () => {
     const mcp = fakeVault();
     mcp.reads = [{ name: "extract_url", description: "Read the source", inputSchema: {
       type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false,
+    } }, { name: "extract_url_status", description: "Read the completed extraction", inputSchema: {
+      type: "object", properties: { jobId: { type: "string" } }, required: ["jobId"], additionalProperties: false,
+    } }, { name: "report_artifact_read", description: "Read page text from the extraction artifact", inputSchema: {
+      type: "object", properties: { artifactId: { type: "string" } }, required: ["artifactId"], additionalProperties: false,
     } }];
     const priorCall = mcp.call;
-    mcp.call = (name, args) => name === "extract_url" ? Promise.resolve(example.source) : priorCall(name, args);
+    mcp.call = async (name, args) => {
+      if (name === "extract_url") {
+        if (args.url === upstream) return example.first;
+        return example.job ? { status: "queued", jobId: "fixture-extract" } : example.source;
+      }
+      if (name === "extract_url_status" && args.jobId === "fixture-extract") return example.source;
+      if (name === "report_artifact_read" && args.artifactId === artifact) return example.artifactText;
+      return priorCall(name, args);
+    };
     const initial = fresh();
     if (example.delivery === "batched") initial.autonomy = { settings: { dailyTexts: 0 } };
     const fixture = lifecycleFixture({ initial, at: Date.parse("2026-12-09T16:00:00Z"), mail: false, mcp, discretionaryReviews: true });
@@ -5309,7 +5371,22 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
         fixture.pendingOwnerMessage = true;
       }
     };
-    fixture.script.push(call("extract_url", { url: "https://example.com/benchmark" }, "source"), report(example.decision));
+    if (example.first) fixture.script.push(call("extract_url", { url: upstream }, "failed-source"));
+    if (example.job) fixture.script.push(call("extract_url", { url: benchmark }, "start"),
+      call("extract_url_status", { jobId: "fixture-extract" }, "source"));
+    else fixture.script.push(call("extract_url", { url: benchmark }, example.artifactText ? "stored" : "source"));
+    if (example.artifactText) fixture.script.push(messages => {
+      const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "stored").content);
+      assert.equal(handled.data.result.artifact.artifactId, artifact);
+      assert.equal(handled.evidenceId, undefined);
+      return call("report_artifact_read", { artifactId: artifact }, "source");
+    }, messages => {
+      const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "source").content);
+      assert.equal(handled.evidenceId, example.finishUnavailable ? undefined : "source");
+      return report(example.decision);
+    });
+    else fixture.script.push(report(example.decision));
+    if (example.finishUnavailable) fixture.script.push(report({ disposition: "unavailable" }));
     const loop = await fixture.restart();
     await loop.tick();
     await fixture.background;
@@ -5324,6 +5401,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     assert.equal(saved[0].outcome, example.outcome);
     assert.equal(saved[0].reason, example.reason);
     assert.equal(saved[0].delivery, example.delivery);
+    assert.equal(fixture.script.length, 0);
     const projected = (await fixture.status("schedules")).builtIn.find(item => item.what === "Discretionary reviews");
     assert.equal(projected.recent[0].reason, example.reason);
     assert.equal(projected.recent[0].delivery, example.delivery);

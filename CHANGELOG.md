@@ -6,6 +6,24 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.37.2] - 2026-12-09
+
+### Fixed
+
+- Daytime reviews can use page text saved by the web connector. The review cites the read that opened the page content.
+
+## [0.37.1] - 2026-12-09
+
+### Fixed
+
+- Daytime reviews try another relevant source when a read fails or comes back empty. An empty web extraction cannot by itself trigger a text.
+
+## [0.37.0] - 2026-12-09
+
+### Changed
+
+- When daytime reviews are on, newly learned interests inform those reviews. One casual mention no longer starts a separate inferred goal alongside them. Existing follow-ups retain their saved work.
+
 ## [0.36.2] - 2026-12-09
 
 ### Fixed

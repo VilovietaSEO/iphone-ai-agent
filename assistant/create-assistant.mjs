@@ -94,7 +94,7 @@ const discretionaryReviewTool = {
       message: z.string().trim().min(1).max(880).describe("What changed, why it matters to the owner, and the original source link when available."),
       nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
-      evidence: z.array(z.string().min(1).max(160)).min(1).max(8),
+      evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
     }),
   ]),
 };
@@ -492,7 +492,21 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       "artifact_read", "report_artifact_read", "youtube_harvest", "youtube_transcribe",
       "crm_person_search", "crm_person_get", "crm_organization_search", "crm_organization_get", "crm_work_search",
       "gmail_search_messages", "gmail_get_thread", "gmail_get_message", "slack_search_messages", "slack_get_thread"]);
-    const reviewReads = new Map();
+    const reviewReads = new Set();
+    const reviewEvidence = new Set();
+    const reviewPreviews = new Set(["search_serp", "search_serp_status", "news_search", "youtube_harvest",
+      "crm_person_search", "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"]);
+    function hasReviewContent(name, args, result) {
+      if (reviewPreviews.has(name)) return false;
+      if (name === "extract_url" || name === "extract_url_status") {
+        const body = (result.result ?? result).bodyMarkdown;
+        return typeof body === "string" && Boolean(body.trim());
+      }
+      if (artifactReads.has(name)) {
+        return result.artifactId === args.artifactId && typeof result.text === "string" && Boolean(result.text.trim());
+      }
+      return true;
+    }
     let reviewReadIncomplete = false;
     let reviewEvidenceMissing = false;
     const safeReviewArguments = (name, args) => {
@@ -1387,23 +1401,19 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (handed) result = handed;
           else if (name === finish.name) {
             if (review) {
-              const sources = [...new Set(reviewReads.values())];
+              const sources = [...reviewReads];
               if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadIncomplete)) {
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
               if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
-              const finalRead = id => reviewReads.has(id) &&
-                !["search_serp", "search_serp_status", "news_search", "youtube_harvest", "crm_person_search",
-                  "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"].includes(reviewReads.get(id));
-              if (["look", "decide"].includes(parsed.disposition) && parsed.evidence?.length &&
-                  parsed.evidence.every(id => reviewReads.has(id)) && parsed.evidence.some(finalRead)) {
+              if (["look", "decide"].includes(parsed.disposition) && reviewEvidence.has(parsed.evidenceId)) {
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
 ${parsed.nextStep}`), eventKey: parsed.eventKey };
               }
               reviewEvidenceMissing = true;
-              result = { error: "Read an exact source supporting the finding and cite its evidence ID. Report unavailable if you could not check it." };
+              result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
             } else if (resumedContinuation && parsed.waitFor) {
               result = { error: "Automatic continuations cannot schedule a tool lookup. Save the public job ID, set resumeAfterMinutes, and check it with the corresponding allowed status tool on the next step." };
             } else if (parsed.disposition === "deferred" && runRequest?.category !== "watch") {
@@ -1535,7 +1545,8 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
               if (review && !upstreamOnly && scopedConnectorReads.has(tool) && result.partial !== true &&
                   !result.delivery?.artifacts?.length &&
                   !["pending", "queued", "running", "processing", "failed", "unavailable", "error"].includes(result.status)) {
-                reviewReads.set(call.id, name);
+                reviewReads.add(name);
+                if (hasReviewContent(name, parsed, result)) reviewEvidence.add(call.id);
               }
               if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
                 crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);
@@ -1548,7 +1559,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
               if (name === "extract_url" && typeof parsed.url === "string") {
                 verifiedPages.add(new URL(parsed.url).href);
               }
-              result = { evidenceId: call.id, data: result };
+              result = review && !reviewEvidence.has(call.id) ? { data: result } : { evidenceId: call.id, data: result };
             }
             if (meetingMemoryTools.includes(tool) && (result?.matches?.length || result?.recent?.length || result?.exchanges?.length)) {
               meetingEvidence.add(call.id);
@@ -1579,7 +1590,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
         await reportSkills(newlyLoadedSkills);
       }
     }
-    if (review) return { disposition: "unavailable", sources: [...new Set(reviewReads.values())],
+    if (review) return { disposition: "unavailable", sources: [...reviewReads],
       reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadIncomplete ? "source_unavailable" : "decision_missing" };
     if (runRequest) return { disposition: "unavailable" };
     const continued = await continueWhen(continuation?.hasProgress());
