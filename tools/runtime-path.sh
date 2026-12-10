@@ -13,16 +13,33 @@ node_runtime_ready() {
     node -e 'const path = require("node:fs").realpathSync(process.execPath); const supported = /^\/(?:opt\/homebrew|usr\/local)\/Cellar\/node(?:@24)?\/[^/]+\/bin\/node$/.test(path) || path === "/usr/local/bin/node"; process.exit(process.versions.node.startsWith("24.") && supported ? 0 : 1)' >/dev/null 2>&1
 }
 
+node_toolchain_ready() {
+  node_runtime_ready && npm --version >/dev/null 2>&1
+}
+
+repair_homebrew_node() {
+  local brew_path=$1
+  if "$brew_path" list --versions node@24 >/dev/null 2>&1; then
+    "$brew_path" reinstall node@24
+  else
+    "$brew_path" install node@24
+  fi
+}
+
+add_homebrew_node() {
+  local node_prefix
+  node_prefix=$("$1" --prefix node@24) || return
+  [ -x "$node_prefix/bin/node" ] && [ -x "$node_prefix/bin/npm" ] || return 1
+  export PATH="$node_prefix/bin:$PATH"
+  hash -r
+}
+
 add_homebrew_runtime() {
   local brew_path=$1
   local prefix
   prefix=$("$brew_path" --prefix) || return
   export PATH="$PATH:$prefix/bin"
-  if ! node_runtime_ready; then
-    local node_prefix
-    node_prefix=$("$brew_path" --prefix node@24) || return
-    export PATH="$node_prefix/bin:$PATH"
-  fi
+  if ! node_toolchain_ready; then add_homebrew_node "$brew_path" || true; fi
 }
 
 # The worker needs an explicit iMessage-only send path. Probe help without
@@ -35,8 +52,12 @@ imsg_runtime_ready() {
 
 repair_homebrew_imsg() {
   local brew_path=$1
+  local imsg_path=$2
   if "$brew_path" list --versions imsg >/dev/null 2>&1; then
-    "$brew_path" upgrade steipete/tap/imsg
+    if "$brew_path" upgrade steipete/tap/imsg && imsg_runtime_ready "$imsg_path"; then
+      return 0
+    fi
+    "$brew_path" reinstall steipete/tap/imsg
   else
     "$brew_path" install steipete/tap/imsg
   fi

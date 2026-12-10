@@ -92,7 +92,7 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   const brew = join(root, "brew");
   const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
   function run(functionName, path, env = process.env) {
-    return execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, functionName, path], { env, encoding: "utf8" });
+    return execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3" "$4"', "dependency test", runtime, functionName, path, imsg], { env, encoding: "utf8" });
   }
   await writeFile(imsg, '#!/bin/sh\n[ "$*" = "send --help" ] || exit 9\nprintf "  --json\\n"\n', { mode: 0o700 });
   assert.throws(() => run("imsg_runtime_ready", imsg), { status: 1 });
@@ -100,6 +100,9 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   assert.doesNotThrow(() => run("imsg_runtime_ready", imsg));
   await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(), "upgrade steipete/tap/imsg");
+  await writeFile(imsg, '#!/bin/sh\nexit 1\n');
+  assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(),
+    "upgrade steipete/tap/imsg\nreinstall steipete/tap/imsg");
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
 });
 
@@ -120,6 +123,30 @@ test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
   assert.equal(run("repair_homebrew_gh", { FORMULA_STATUS: "1" }).trim(), "install gh");
   await writeFile(gh, '#!/bin/sh\n[ "$1" = --version ]\n');
   assert.doesNotThrow(() => run("github_cli_ready"));
+});
+
+test("a broken npm triggers toolchain recovery even when Node works", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-node-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const npm = join(root, "npm");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", `
+    . "$1"
+    node_runtime_ready() { return 0; }
+    "$2" "$3"
+  `, "dependency test", runtime, action, brew], {
+    env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
+  });
+
+  assert.throws(() => run("node_toolchain_ready"), { status: 127 });
+  await writeFile(npm, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("node_toolchain_ready"), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_node").trim(), "reinstall node@24");
+  assert.equal(run("repair_homebrew_node", { FORMULA_STATUS: "1" }).trim(), "install node@24");
+  await writeFile(npm, '#!/bin/sh\n[ "$1" = --version ]\n');
+  assert.doesNotThrow(() => run("node_toolchain_ready"));
 });
 
 test("the installer and worker use the same native Messages binary and honor an override", async t => {
