@@ -228,4 +228,47 @@ test("the Local Browser skill keeps observation, one exact press and readback in
   });
   assert.equal(mismatch.exitCode, 0, mismatch.diagnostics);
   assert.match(mismatch.frames.at(-1).value.summary, /title did not match/);
+
+  const expectedTitle = "Cedar Desk confirmation";
+  const expected = {
+    ...settings,
+    input: { args: [...settings.input.args, expectedTitle] },
+  };
+  for (const matched of [true, false]) {
+    const navigated = await runGuest(t, expected, (stream, frame) => {
+      switch (frame.sequence) {
+        case 1: reply(stream, frame, { windows: [{ window }] }); break;
+        case 2: reply(stream, frame, found); break;
+        case 3: reply(stream, frame, { frontmost: true }); break;
+        case 4: reply(stream, frame, { ...found, observation: "focused" }); break;
+        case 5:
+          stream.write(JSON.stringify({ kind: "result", sequence: frame.sequence, ok: false,
+            error: "The effect could not be confirmed. Check the source before retrying." }) + "\n");
+          break;
+        case 6:
+          reply(stream, frame, found);
+          break;
+        case 7:
+        case 8:
+          assert.equal(frame.name, "computer.observe");
+          assert.deepEqual(frame.args, { window });
+          reply(stream, frame, { ...found, controls: [
+            { ...title, title: matched ? expectedTitle : "Unrelated page" },
+            { role: "AXStaticText", label: matched ? "Reference CEDAR-CONFIRMED" : "UNRELATED PRIVATE TEXT" },
+          ] });
+          break;
+        default: assert.fail("The skill repeated input or exceeded its readback limit.");
+      }
+    });
+    assert.equal(navigated.exitCode, 0, navigated.diagnostics);
+    assert.equal(navigated.frames.filter(frame => frame.name === "computer.press").length, 1);
+    const { summary } = navigated.frames.at(-1).value;
+    assert.match(summary, /No repeat press was attempted/);
+    if (matched) assert.match(summary, /Fresh page text:[\s\S]*CEDAR-CONFIRMED/);
+    else {
+      assert.match(summary, /did not show the expected result page/);
+      assert.doesNotMatch(summary, /UNRELATED PRIVATE TEXT|Fresh page text/);
+      assert.equal(navigated.frames.filter(frame => frame.name === "computer.observe").length, 5);
+    }
+  }
 });
