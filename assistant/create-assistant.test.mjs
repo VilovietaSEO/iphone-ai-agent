@@ -3269,3 +3269,28 @@ test("direct replies can read an exact web page without sending raw extraction o
     "The venue handles reservations by phone.");
   assert.deepEqual(checked, ["read_source_page"]);
 });
+
+test("a verified URL-free hotel request starts its own goal while unrelated work waits", async () => {
+  const waiting = { id: "c1dcc315-4921-4522-aea7-4d3d259ad843", title: "Vendor quote", asked: "Get a vendor quote.",
+    objective: "Obtain an updated vendor quote.", status: "active", steps: 1, failures: 0,
+    notes: "Waiting on the vendor.", createdAt: instant, updatedAt: instant, resumeAt: instant + 3_600_000 };
+  const prompt = "Get me a hotel in Dallas January 5–10";
+  const { assistant, store, now } = await continuationFixture({
+    familiarChrome: {},
+    state: { ...initialState(), autonomy: { goals: [waiting] } },
+    async complete(_messages, tools) {
+      if (!tools.some(tool => tool.function.name === "start_browser_research")) return { content: "Browser goal unavailable." };
+      return call("start_browser_research", { title: "Dallas hotels", criteria: "Dallas, January 5–10, 2027",
+        acknowledgment: "I’ll check available rooms and compare prices." });
+    },
+  });
+  const unverified = await assistant.reply((await store.load()).state, prompt, { permissionChat: 1, sourceRow: 6 });
+  assert.equal(unverified, "Browser goal unavailable.");
+  const sent = [];
+  const worker = createWorker({ assistant, store, now, send: async text => sent.push(text) });
+  await worker.arrive(6, prompt, { chatId: 1, verifiedOwnerText: true });
+  const { state } = await store.load();
+  assert.deepEqual(state.autonomy.goals[0], waiting);
+  assert.deepEqual(state.autonomy.goals[1].handoff, { sourceRow: 6, browser: { chatId: 1 } });
+  assert.deepEqual(sent, ["I’ll check available rooms and compare prices."]);
+});

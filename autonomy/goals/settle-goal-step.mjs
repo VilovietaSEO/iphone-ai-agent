@@ -1,4 +1,4 @@
-import { askedFor, goalKind, goalOutcome } from "./goal.mjs";
+import { askedFor, goalKind, goalOutcome, hotelResearchSources } from "./goal.mjs";
 import { budgetEnd, usualBudget } from "./goal-pace.mjs";
 import { stepVerdict } from "./goal-step-report.mjs";
 import { beginWait } from "./goal-wait.mjs";
@@ -22,6 +22,10 @@ export function settleGoalStep(goal, report, { at, limits, budgetVerdict, failur
     goal.failures = 0;
     delete goal.trail;
     goal.notes = report.notes;
+    const browser = goal.handoff?.browser;
+    if (browser && hotelResearchSources.includes(report.browserSource)) {
+      browser.tried = [...new Set([...(browser.tried ?? []), report.browserSource])];
+    }
     if (report.status === stepVerdict.blocked) {
       goal.notes = `${report.notes}\nWaiting on Alex: ${report.text}`.slice(-3000);
       queueGoalResult(goal, goalOutcome.needsInput, report.text);

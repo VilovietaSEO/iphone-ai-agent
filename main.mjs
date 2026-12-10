@@ -1266,7 +1266,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
       admit: ({ rowId, text, chatId }, ownerText) => worker.arrive(rowId, text, { chatId, ownerText }),
-      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || (familiarChrome && asksForChrome(text))
+      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || familiarChrome
         ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {
         timer.wake();

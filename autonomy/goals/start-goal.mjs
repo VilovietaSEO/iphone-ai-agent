@@ -95,6 +95,8 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
     const existing = state.autonomy?.goals?.find(goal => goal.handoff?.sourceRow === handoff.sourceRow);
     if (existing) return { started: true, id: existing.id, final: "I already saved this as a background goal." };
     const found = candidates().find(goal => sameCadence(goal, {}) &&
+      Boolean(goal.handoff?.browser) === Boolean(handoff.browser) &&
+      (!handoff.browser || goal.handoff.browser.chatId === handoff.browser.chatId) &&
       normalized(goal.asked) === normalized(text));
     if (found?.status === goalStatus.saved) return { error: "That goal is saved for later. Use goal_update if Alex asked to start it." };
     if (found) return { started: true, reused: true, id: found.id, final: `I already have “${found.title}” saved.` };
@@ -108,7 +110,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
       return { error: "The original request or saved progress cannot be carried into a background goal." };
     }
     const open = intakeCandidates(original, { title, objective });
-    if (open.length && judge) {
+    if (!handoff.browser && open.length && judge) {
       const verdict = await judge(original, { title, objective }, open);
       if (verdict !== "new_work") return { error: "Check the existing goals and answer in the current conversation." };
       if (ownerText() !== original) return { error: "Read Alex’s latest message before starting work." };

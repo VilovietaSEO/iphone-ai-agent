@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ask for a hotel in Messages without giving a link. The Mac searches through Familiar Chrome, carries short findings between sources, and replies in the original chat.
+
 ## [0.40.10] - 2026-12-10
 
 ### Added

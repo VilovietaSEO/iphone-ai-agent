@@ -357,9 +357,9 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     return saved;
   }
 
-  async function dispatchText(route, message, attachment) {
+  async function dispatchText(route, message, attachment, chatId) {
     try {
-      if (await deliver(message, attachment, { reportUnknown: false }) === "accepted") return "accepted";
+      if (await deliver(message, attachment, { reportUnknown: false, ...(chatId ? { chatId } : {}) }) === "accepted") return "accepted";
     } catch {
       // An exception can follow an externally accepted dispatch.
     }
