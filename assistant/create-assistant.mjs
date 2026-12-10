@@ -35,6 +35,7 @@ import { loadSkill, requestedSkills, skillCatalog } from "../skill-system/skills
 import { openPage, openSize } from "../history/open-exchanges.mjs";
 import { previewTools } from "../preview/preview-tool.mjs";
 import { createLargeResultGate } from "./create-large-result-gate.mjs";
+import { createSourcePageTool, sourcePageReady } from "./read-source-page.mjs";
 import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
 import { canReviewInterest, quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
@@ -606,6 +607,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const todoRead = todos.find(tool => tool.name === "todo_list");
     const tools = new Map([...(deferred ? [] : scopedReads(artifacts, resumedContinuation)), ...authoring, ...todos,
       ...(runRequest ? [] : scheduleTools(state, now)), ...(runRequest ? [] : extras)].map(tool => [tool.name, tool]));
+
     if (pilotMail && ((!runRequest && hooks?.permissionChat) || ownersTask || ownerGoal)) {
       tools.set(pilotMail.replies.name, pilotMail.replies);
       if (!runRequest) tools.set(pilotMail.inbox.name, pilotMail.inbox);
@@ -1147,6 +1149,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const expiry = ms => AbortSignal.any([AbortSignal.timeout(ms), ...[hooks?.signal, runRequest?.signal].filter(Boolean)]);
     let signal = expiry(runRequest?.timeoutMs ?? (runRequest?.category === "briefing" ? 900_000
       : runRequest ? 300_000 : harnessScopes.length ? 35 * 60_000 : 480_000));
+    if (!runRequest && sourcePageReady(mcp)) {
+      const readPage = createSourcePageTool({ call: callConnector, artifacts, scrub: withoutSavedValues, signal,
+        allowed: value => reservedPaths.every(path => !value.toLowerCase().includes(path)) });
+      tools.set(readPage.name, readPage);
+    }
     function enableHarness(discovered) {
       if (!harnessOwner || !discovered.length) return;
       const starting = harnessScopes.length === 0;

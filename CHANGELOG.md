@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.2] - 2026-12-10
+
+### Fixed
+
+- Read the text of an exact public source in one assistant tool call. The page read handles extraction progress and report retrieval internally and returns the source link with a short text result.
+
 ## [0.40.1] - 2026-12-10
 
 ### Fixed

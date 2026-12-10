@@ -3215,3 +3215,32 @@ test("a hotel comparison waits for full source reads before preparing the privat
   assert.match(result.markdown, /USD\s540\.00/u);
   assert.equal(result.followUp, guide.followUp);
 });
+
+test("direct replies can read an exact web page without sending raw extraction output to the model", async () => {
+  const source = "https://venue.example.org/contact";
+  const checked = [];
+  const advertised = ["extract_url", "extract_url_status", "report_artifact_read"];
+  let round = 0;
+  const assistant = createAssistant({
+    statePath: "ea/state",
+    mcp: { ...createNullMcpClient(), has: name => advertised.includes(name),
+      async call(name, args) {
+        assert.equal(name, "extract_url");
+        assert.equal(args.url, source);
+        return { status: "done", result: { url: source, bodyMarkdown: "Call the venue for reservations.", bodyHtml: "raw html fixture" } };
+      },
+    },
+    async complete(messages, tools) {
+      if (round++ === 0) {
+        assert.equal(tools.some(tool => tool.function.name === "read_source_page"), true);
+        return call("read_source_page", { url: source });
+      }
+      const evidence = messages.find(message => message.tool_call_id === "read_source_page").content;
+      assert.deepEqual(JSON.parse(evidence), { url: source, bodyMarkdown: "Call the venue for reservations." });
+      return { content: "The venue handles reservations by phone." };
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "How does the venue take reservations?", { onChecked: names => checked.push(...names) }),
+    "The venue handles reservations by phone.");
+  assert.deepEqual(checked, ["read_source_page"]);
+});
