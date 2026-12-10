@@ -274,7 +274,11 @@ globalThis.fetch = async (url, init) => {
     }
     if (config.nativeEffect) {
       const names = body.tools?.map(tool => tool.function?.name) ?? [];
-      if (!names.includes("finish_with_message_effect")) return reject("missing effect tool");
+      const available = names.includes("finish_with_message_effect");
+      if (available !== config.expectNativeEffect) return reject("unexpected effect tool availability");
+      if (!available) {
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: config.nativeEffect.text } }] });
+      }
       record("model-effect");
       return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
         { id: "fixture-native-effect", type: "function", function: {
@@ -487,7 +491,7 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
 const tagged = (seen, event) => seen.filter(item => item.event === event);
 const sent = seen => tagged(seen, "send").length > 0;
 
-test("the CLI carries an assistant-selected effect through native verification", async t => {
+test("the CLI matches assistant-selected effects to native platform support", async t => {
   for (const effect of ["confetti", "loud"]) {
     await t.test(effect, async t => {
       const chatId = 90_014_762;
@@ -528,16 +532,21 @@ db.prepare("INSERT INTO chat_message_join VALUES (12, ?)").run(${chatId});
 db.close();
 appendFileSync(${JSON.stringify(join(fixture.home, "events.jsonl"))}, JSON.stringify({ run: 1, event: "native-dispatch" }) + "\\n");
 `, { mode: 0o700 });
+      const expectNativeEffect = process.platform === "darwin";
       const run = await fixture.start({
         frames: [row(11, "The permit finally came through!")],
         env: { EA_MESSAGE_EFFECT_HELPER: helper },
         nativeEffect,
+        expectNativeEffect,
       });
-      await run.until(seen => tagged(seen, "save").some(event => event.historyReply?.includes("accepted the " + effect + " effect")));
+      await run.until(seen => tagged(seen, "save").some(event => expectNativeEffect
+        ? event.historyReply?.includes("accepted the " + effect + " effect")
+        : event.historyReply === text));
       const { seen } = await run.finish({ stop: true });
-      assert.equal(tagged(seen, "model-effect").length, 1);
-      assert.equal(tagged(seen, "native-dispatch").length, 1);
-      assert.equal(tagged(seen, "send").length, 0);
+      assert.equal(tagged(seen, "model-effect").length, expectNativeEffect ? 1 : 0);
+      assert.equal(tagged(seen, "native-dispatch").length, expectNativeEffect ? 1 : 0);
+      assert.deepEqual(tagged(seen, "send").map(item => item.args.find(arg => arg.startsWith("--text="))),
+        expectNativeEffect ? [] : ["--text=" + text]);
     });
   }
 });
