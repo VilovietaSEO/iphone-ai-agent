@@ -15,3 +15,22 @@ ffmpeg -f lavfi -i "testsrc=duration=5:size=320x180:rate=15" -i said.aiff \
 ```
 
 ffmpeg is only needed to make the file again. The tests do not need it.
+
+## Action Button shortcut
+
+The downloadable shortcut is signed for import by anyone. Rebuild from its
+source on a Mac, then verify the signed copy that will ship. The signing
+command submits the workflow to Apple for validation.
+
+```sh
+work=$(mktemp -d -t iphone-agent-shortcut)
+plutil -convert binary1 -o "$work/Ask iPhone Agent.shortcut" fixtures/action-button/Ask-iPhone-Agent.plist
+shortcuts sign --mode anyone --input "$work/Ask iPhone Agent.shortcut" \
+  --output 'docs/shortcuts/Ask iPhone Agent.shortcut'
+python3 fixtures/action-button/verify.py
+```
+
+The verifier checks the payload against the source, including the compose
+setting and the unconfigured recipient. Import the signed file on iOS to
+check the visible options, then check dictation and the Action Button on
+a physical iPhone.

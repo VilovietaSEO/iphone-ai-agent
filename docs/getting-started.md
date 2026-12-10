@@ -90,6 +90,14 @@ A transcription can mishear a name or a number, so the assistant knows the words
 If a voice message arrives without a transcription (an older phone, or one sent from a Mac), the assistant can send the recording to OpenRouter when an OpenRouter key is set. OpenRouter bills your account at the transcription model's price. Set `EA_VOICE_TRANSCRIBE=0` in your settings file to keep recordings on the Mac, or `EA_VOICE=0` to have it ignore voice messages.
 
 
+## Ask with the iPhone Action Button
+
+On an iPhone with an Action Button, download [Ask iPhone Agent](shortcuts/Ask%20iPhone%20Agent.shortcut) and open the downloaded file from Files. During setup, select the contact or iMessage address you already use to text iPhone Agent. If prompted, allow Speech Recognition and Microphone access.
+
+In Settings, open **Action Button**, swipe to **Shortcut**, then choose **Ask iPhone Agent**. Press and hold the button, speak your request, and review the text and recipient in Messages before tapping Send. The reply arrives in your existing chat. Cancel the draft to leave it unsent. An empty dictation skips the draft. You can also run the shortcut from the Shortcuts app.
+
+To make it yourself, create a shortcut with **Dictate Text**. Add an **If** action that checks whether the dictated text has any value. Inside that branch, add **Send Message**, select the dictated text as the message and your iPhone Agent contact as the recipient, and turn on **Show Compose Sheet** on iPhone or **Show When Run** on Mac.
+
 ## Pictures and videos
 
 Text the assistant a picture or a video, with or without words, and it looks before it answers. A screenshot, a photo of a document, a clip of something on site: send it the way you would send it to a person.

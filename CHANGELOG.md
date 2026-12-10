@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Import Ask iPhone Agent into Shortcuts and use the iPhone Action Button to dictate a request into a Messages draft you can review.
+
 ## [0.39.3] - 2026-12-10
 
 ### Fixed
