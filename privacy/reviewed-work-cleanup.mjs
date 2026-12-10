@@ -254,7 +254,8 @@ export function createReviewedWorkCleanup({ work, steps, taskListFence }) {
       const removedGoals = new Set(entries.filter(entry => entry.kind === "goal").map(entry => entry.id));
       const removedSchedules = new Set(entries.filter(entry => entry.kind === "schedule").map(entry => entry.id));
       const removedOffers = new Set(entries.filter(entry => entry.kind === "offer").map(entry => entry.id));
-      const restoredWork = [...available.interest.values()].some(row => removedGoals.has(row.goalId));
+      const restoredWork = [...available.interest.values()].some(row => removedGoals.has(row.goalId)) ||
+        (state.autonomy?.discretionaryReviews ?? []).some(receipt => removedGoals.has(receipt.completedGoal?.id));
       const restoredCopies = [...available.notice.values(), ...available.receipt.values()].some(row =>
         removedGoals.has(row.interestGoalId) || removedSchedules.has(row.scheduleRun?.id) ||
         row.offerIds?.some(id => removedOffers.has(id)));

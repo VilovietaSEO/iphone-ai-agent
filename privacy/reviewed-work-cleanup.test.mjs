@@ -85,6 +85,11 @@ test("forgetting a goal strips its reference from saved daytime review receipts"
   const [forgotten, unrelated] = f.state.autonomy.discretionaryReviews;
   assert.equal(forgotten.completedGoal, undefined);
   assert.deepEqual(unrelated.completedGoal, { id: otherGoal, updatedAt: at });
+  assert.equal((await f.cleanup.verify({ state: f.state, targets, stamp: f.stamp })).complete, true);
+  await f.commitWorkerCleanup(state => {
+    state.autonomy.discretionaryReviews[0].completedGoal = { id: goalId, updatedAt: at };
+  });
+  assert.equal((await f.cleanup.verify({ state: f.state, targets, stamp: f.stamp })).complete, false);
 });
 
 test("reviewed work stops linked producers and clears held copies, preserving unrelated same-name work and the delivery receipt", async t => {
