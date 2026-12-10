@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-12-09
+
+### Fixed
+
+- Startup repairs missing local runtimes and browser dependencies and restores packages when the checkout lockfile changes.
+
 ## [0.38.1] - 2026-12-09
 
 ### Added

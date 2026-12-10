@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,4 +100,45 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(), "upgrade steipete/tap/imsg");
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
+});
+
+test("launch repairs once with the existing installer and starts only after dependencies pass", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-launch-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prepare = fileURLToPath(new URL("./prepare-launch.sh", import.meta.url));
+  await writeFile(join(root, "install.sh"), `
+    printf '%s %s\n' "$1" "$AA_CONFIG_DIR" >> "$(dirname "$0")/repairs"
+    [ "$REPAIR_MODE" != fail ] || exit 9
+    if [ "$REPAIR_MODE" != incomplete ]; then touch "$(dirname "$0")/ready"; fi
+  `);
+  const run = (mode = "repair") => execFileSync("/bin/bash", ["-c", `
+    . "$1"
+    find_homebrew() { return 1; }
+    launch_dependencies_ready() { [ -f "$1/ready" ]; }
+    prepare_launch "$2" "$2/settings/env"
+  `, "launcher test", prepare, root], { env: { ...process.env, REPAIR_MODE: mode } });
+  assert.throws(() => run("fail"), { status: 9 });
+  assert.throws(() => run("incomplete"), { status: 1 });
+  run();
+  run();
+  assert.deepEqual((await readFile(join(root, "repairs"), "utf8")).trimEnd().split("\n"),
+    Array(3).fill(`--dependencies-only ${root}/settings`));
+});
+
+test("the readiness check rejects a stale transitive package even if the direct dependency is current", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-locked-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const check = fileURLToPath(new URL("./check-locked-packages.mjs", import.meta.url));
+  await mkdir(join(root, "node_modules"));
+  const installed = join(root, "node_modules", ".package-lock.json");
+  const packages = {
+    "node_modules/direct": { version: "1.0.0", integrity: "direct" },
+    "node_modules/nested": { version: "2.0.0", integrity: "nested" },
+  };
+  await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages }));
+  await writeFile(installed, JSON.stringify({ packages: { ...packages, "node_modules/nested": { version: "1.9.0" } } }));
+  const run = () => execFileSync(process.execPath, [check], { cwd: root, stdio: "pipe" });
+  assert.throws(run, { status: 1 });
+  await writeFile(installed, JSON.stringify({ packages }));
+  run();
 });

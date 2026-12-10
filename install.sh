@@ -125,11 +125,7 @@ step "Checking Playwright Chromium for website verification"
 (
   cd "$here"
   browser_ready() {
-    node --input-type=module -e '
-      import { chromium } from "playwright";
-      const browser = await chromium.launch();
-      await browser.close();
-    '
+    node "$here/tools/check-playwright.mjs"
   }
   if ! browser_ready >/dev/null 2>&1; then
     playwright_cli=$(node --input-type=module -e '
