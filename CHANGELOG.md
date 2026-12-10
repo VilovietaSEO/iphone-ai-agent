@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-09
+
+### Fixed
+
+- Install Homebrew when a required package needs it, and verify the local Node and Python sandboxes and desktop helper during Mac setup.
+
 ## [0.35.1] - 2026-12-09
 
 ### Fixed
