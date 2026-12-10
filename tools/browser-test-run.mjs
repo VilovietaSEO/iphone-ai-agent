@@ -128,13 +128,22 @@ export async function runNativeBrowserFixture({ browser, desktop, stillQualified
     if (!observed) throw browserFailure("fixture_page_not_observed");
 
     for (const [index, item] of fixture.cases.entries()) {
+      let denied;
       const reply = await skill.run([browser, item.formTitle, button, item.expectedTitle], driver.tools,
         async ({ name, args, sequence }) => {
-          if (name === "computer.press" && ++presses[index] !== 1) throw browserFailure("fixture_repeated_press");
-          const receipt = await driver.call(name, args);
-          return receipt.status === "confirmed" ? { kind: "result", sequence, ok: true, value: receipt }
-            : { kind: "result", sequence, ok: false, error: receipt.reason };
+          if (!denied) {
+            try {
+              if (name === "computer.press" && ++presses[index] !== 1) throw browserFailure("fixture_repeated_press");
+              const receipt = await driver.call(name, args);
+              return receipt.status === "confirmed" ? { kind: "result", sequence, ok: true, value: receipt }
+                : { kind: "result", sequence, ok: false, error: receipt.reason };
+            } catch (error) {
+              denied = error.browserFailure ? error.message : "fixture_operation_unavailable";
+            }
+          }
+          return { kind: "result", sequence, ok: false, error: denied };
         }, signal);
+      if (denied) throw browserFailure(denied);
       const receipt = fixture.receipts()[index];
       if (presses[index] !== 1 || receipt.attempts !== 1 || receipt.accepted !== 1) {
         throw browserFailure("fixture_submission_count_mismatch");

@@ -189,7 +189,8 @@ test("the browser smoke reuses one window and reports cleanup on failure and suc
       skillFactory: async () => ({
         revision: "fixture-revision",
         async run(args, _tools, dispatch) {
-          await dispatch({ name: "computer.open", args: { app: "safari" }, sequence: 1 });
+          const open = await dispatch({ name: "computer.open", args: { app: "safari" }, sequence: 1 });
+          if (!open.ok) return { summary: "The browser could not be opened." };
           const uri = new URL(fixture.cases[page].url);
           const submission = await fetch(`${uri.href}/submit`, {
             method: "POST", body: new URLSearchParams({ receipt: uri.pathname.slice(1) }),
