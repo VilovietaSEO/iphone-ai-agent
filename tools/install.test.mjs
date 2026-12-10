@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,12 +103,31 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
 });
 
+test("a broken GitHub CLI needs repair even when it is on PATH", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-gh-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gh = join(root, "gh");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  const run = (action, env = {}) => execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, action, brew], {
+    env: { ...process.env, PATH: root, ...env }, encoding: "utf8",
+  });
+  assert.throws(() => run("github_cli_ready"), { status: 127 });
+  await writeFile(gh, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  assert.throws(() => run("github_cli_ready"), { status: 1 });
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_gh").trim(), "reinstall gh");
+  assert.equal(run("repair_homebrew_gh", { FORMULA_STATUS: "1" }).trim(), "install gh");
+  await writeFile(gh, '#!/bin/sh\n[ "$1" = --version ]\n');
+  assert.doesNotThrow(() => run("github_cli_ready"));
+});
+
 test("the installer and worker use the same native Messages binary and honor an override", async t => {
   const root = await mkdtemp(join(tmpdir(), "aa-imsg-choice-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const settings = join(root, "settings.env");
   const entry = fileURLToPath(new URL("../imessage/imsg-binary.mjs", import.meta.url));
-  const run = (value, file = settings) => execFileSync(process.execPath, [entry, file], {
+  const run = (value, file = settings, script = entry) => execFileSync(process.execPath, [script, file], {
     env: { ...process.env, IMSG_BIN: value }, encoding: "utf8",
   });
   assert.equal(configuredImsg({}, "arm64"), "/opt/homebrew/bin/imsg");
@@ -117,6 +136,9 @@ test("the installer and worker use the same native Messages binary and honor an 
   await writeFile(settings, 'IMSG_BIN="/custom tools/imsg"\n');
   assert.equal(run(""), "/custom tools/imsg");
   assert.equal(run("/env/imsg"), configuredImsg({ IMSG_BIN: "/env/imsg" }));
+  const linkedEntry = join(root, "imsg-binary.mjs");
+  await symlink(entry, linkedEntry);
+  assert.equal(run("", settings, linkedEntry), "/custom tools/imsg");
 });
 
 test("launch repairs once with the existing installer and starts only after dependencies pass", async t => {

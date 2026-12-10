@@ -42,6 +42,25 @@ repair_homebrew_imsg() {
   fi
 }
 
+apple_python_ready() {
+  local python
+  python=$(/usr/bin/xcrun --find python3 2>/dev/null) &&
+    "$python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
+}
+
+github_cli_ready() {
+  gh --version >/dev/null 2>&1
+}
+
+repair_homebrew_gh() {
+  local brew_path=$1
+  if "$brew_path" list --versions gh >/dev/null 2>&1; then
+    "$brew_path" reinstall gh
+  else
+    "$brew_path" install gh
+  fi
+}
+
 # Runs from the application root. npm owns the containing tree for a
 # registry install. A source checkout instead has its own lockfile.
 node_packages_ready() {

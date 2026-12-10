@@ -8,10 +8,10 @@ launch_dependencies_ready() (
   node_runtime_ready || return 1
   imsg=$(node imessage/imsg-binary.mjs "$2") || return 1
   command -v npm >/dev/null 2>&1 &&
-    command -v gh >/dev/null 2>&1 &&
+    github_cli_ready &&
     [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ] &&
     /usr/bin/xcode-select -p >/dev/null 2>&1 &&
-    /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info.major != 3)' &&
+    apple_python_ready &&
     imsg_runtime_ready "$imsg" &&
     node_packages_ready &&
     node tools/check-playwright.mjs &&
