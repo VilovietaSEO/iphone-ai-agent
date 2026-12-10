@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.8] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews withdraw a linked follow-up when its saved interest is no longer active, even if it has no goal.
+
 ## [0.39.7] - 2026-12-10
 
 ### Fixed

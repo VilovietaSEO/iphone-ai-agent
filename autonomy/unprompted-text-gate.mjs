@@ -120,10 +120,11 @@ export function settleOffers(state, ids, status, reason) {
   for (const offer of offersFor(state, ids)) Object.assign(offer, { status, ...(reason ? { reason } : {}) });
 }
 
-export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, interestGoalId, scheduleRun, reviewSlot }, { now, zone }) {
+export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, interestGoalId, interestId, scheduleRun, reviewSlot }, { now, zone }) {
   const g = gateOf(state, now, zone);
   if (g.keys.some(told => told.key === key)) return false;
   const item = { id: randomUUID(), key, kind, message: message.trim().slice(0, 1200), urgent, createdAt: now,
+    ...(interestId ? { interestId } : {}),
     ...(expiresAt ? { expiresAt } : {}), ...(interestGoalId ? { interestGoalId } : {}), ...(scheduleRun ? { scheduleRun } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}), ...(reviewSlot === undefined ? {} : { reviewSlot }) };
   const rest = g.outbox.filter(held => held.key !== key);
   while (document && rest.filter(held => held.document).length >= 3) {

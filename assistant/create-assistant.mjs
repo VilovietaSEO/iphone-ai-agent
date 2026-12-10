@@ -37,7 +37,7 @@ import { previewTools } from "../preview/preview-tool.mjs";
 import { createLargeResultGate } from "./create-large-result-gate.mjs";
 import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
-import { quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
+import { canReviewInterest, quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
 import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "../models/model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
@@ -101,6 +101,7 @@ const discretionaryReviewTool = {
       nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
       evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
+      interestId: z.uuid().optional().describe("If this finding is about a saved interest listed in the review context, copy that interest's ID, even if it also has a goal."),
       goalId: z.uuid().optional().describe("If this finding is about an open goal listed in the review context, copy that goal's ID."),
     }),
   ]),
@@ -1434,6 +1435,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
               if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
+              if (parsed.interestId && !canReviewInterest(state, parsed.interestId, now())) {
+                return { disposition: "quiet", reason: "interest_inactive", sources };
+              }
               if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
                 goal.id === parsed.goalId && goalNeedsReview(goal))) {
                 return { disposition: "quiet", reason: "already_handled", sources };
@@ -1442,7 +1446,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
-${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
+${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.interestId ? { interestId: parsed.interestId } : {}), ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
               }
               reviewEvidenceMissing = true;
               result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };

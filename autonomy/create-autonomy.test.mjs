@@ -5399,6 +5399,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };
   const goalId = gateFixtureId(89);
+  const interestId = gateFixtureId(90);
   const finding = { disposition: "look", evidenceId: "source", eventKey: "fixture changed",
     message: "The benchmark now includes the long-input case.",
     nextStep: "I can run our sample against that baseline." };
@@ -5409,6 +5410,14 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
   const retained = { status: "done", result: { url: benchmark, artifact: { artifactId: artifact, mimeType: "application/json" } } };
   const failed = { status: "failed", error: "Fixture unavailable" };
   const options = [
+    { name: "an active saved interest without a goal can receive a useful text",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "an interest dismissed during the source check is skipped before queueing",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissDuringRead: true, outcome: "skipped", reason: "interest_inactive" },
+    { name: "a saved queued finding drops after restart when the interest is dismissed",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissAfterQueue: true, outcome: "skipped", reason: "interest_inactive" },
+    { name: "dismissing an interest at the delivery claim returns the text's budget",
+      source: extracted, decision: { ...finding, interestId }, linkedInterest: true, dismissAtClaim: true, outcome: "skipped", reason: "interest_inactive" },
     { name: "quiet after successful read", source: extracted, decision: quiet, outcome: "quiet", reason: "no_material_change" },
     { name: "unavailable source", source: failed, decision: quiet, outcome: "incomplete", reason: "source_unavailable" },
     { name: "a marked source error cannot substantiate a text even when a body is returned",
@@ -5490,7 +5499,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
     const reviewTime = Date.parse("2026-12-09T16:00:00Z");
     const priorSend = reviewTime - 50 * minute;
-    if (example.ownerTextAtClaim || example.closeAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
+    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
       keys: [{ key: eventKey("previously sent"), at: priorSend }] } };
     if (example.linkedGoal) {
       initial.autonomy ??= {};
@@ -5498,12 +5507,32 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
         objective: "Evaluate the current benchmark", status: "saved", notes: "", steps: 0, failures: 0,
         createdAt: priorSend, updatedAt: priorSend }];
     }
+    if (example.linkedInterest) {
+      initial.autonomy ??= {};
+      initial.autonomy.interests = [{ id: interestId, title: "Long-input benchmarks",
+        quote: "I'd like to see how it handles longer input.", status: "inferred", at: priorSend }];
+    }
     const fixture = lifecycleFixture({ initial, at: reviewTime, mail: false, mcp, discretionaryReviews: true });
     async function closeGoal() {
       const { state, revision } = await fixture.read();
       state.autonomy.goals[0].status = "done";
       await fixture.save(state, revision);
     }
+    async function dismissInterest() {
+      const { state, revision } = await fixture.read();
+      state.autonomy.interests[0].status = "dismissed";
+      await fixture.save(state, revision);
+    }
+    if (example.dismissDuringRead) {
+      const fetch = mcp.call;
+      mcp.call = async (name, args) => {
+        if (name === "extract_url") await dismissInterest();
+        return fetch(name, args);
+      };
+    }
+    if (example.dismissAtClaim) fixture.beforeSave = state => {
+      if (state.autonomy?.discretionaryReviews?.[0]?.delivery === "attempted") state.autonomy.interests[0].status = "dismissed";
+    };
     if (example.closeDuringRead) {
       const fetch = mcp.call;
       mcp.call = async (name, args) => {
@@ -5551,11 +5580,22 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       }))), "the review sees the goal ID it is expected to cite");
       return report(example.decision);
     });
+    else if (example.linkedInterest) fixture.script.push(messages => {
+      assert.ok(messages.some(message => message.content?.includes(`interestId ${interestId}`)));
+      return report(example.decision);
+    });
     else fixture.script.push(report(example.decision));
     if (example.finishUnavailable) fixture.script.push(report({ disposition: "unavailable" }));
-    const loop = await fixture.restart();
+    let loop = await fixture.restart();
     await loop.tick();
     await fixture.background;
+    if (example.dismissAfterQueue) {
+      const { state } = await fixture.read();
+      assert.equal(state.autonomy.gate.outbox[0].interestId, interestId);
+      assert.equal(state.autonomy.discretionaryReviews[0].outcome, "queued");
+      await dismissInterest();
+      loop = await fixture.restart();
+    }
     if (example.closeAfterQueue) {
       assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
       await closeGoal();
@@ -5586,7 +5626,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       const nextMorning = structuredClone((await fixture.read()).state);
       assert.deepEqual(takeRollup(nextMorning, { now: fixture.at + 24 * 60 * minute, zone }), []);
     }
-    if (example.ownerTextAtClaim || example.closeAtClaim) {
+    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) {
       const { state } = await fixture.read();
       const gate = state.autonomy.gate;
       assert.equal(gate.sent, 1, "the pre-dispatch cancellation returns only the canceled text's budget");
