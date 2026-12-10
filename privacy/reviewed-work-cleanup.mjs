@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
-const prefixes = { goal: "10", schedule: "11", interest: "12", todo: "13", notice: "14", receipt: "15", file: "16", offer: "17", rundown: "18", reply: "19" };
-const category = { goal: "work", schedule: "work", interest: "work", todo: "work", notice: "derived", receipt: "derived", file: "created", offer: "work", rundown: "derived", reply: "work" };
+const prefixes = { goal: "10", schedule: "11", interest: "12", todo: "13", notice: "14", receipt: "15", file: "16", offer: "17", rundown: "18", reply: "19", location: "20" };
+const category = { goal: "work", schedule: "work", interest: "work", todo: "work", notice: "derived", receipt: "derived", file: "created", offer: "work", rundown: "derived", reply: "work", location: "work" };
 const kinds = new Map(Object.entries(prefixes).map(([kind, prefix]) => [prefix, kind]));
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 const live = new Set(["active", "blocked", "ready", "saved"]);
@@ -36,14 +36,14 @@ const records = (state, stamp) => {
   return {
     goal: byId(a.goals ?? []), schedule: byId(state.tasks ?? []),
     interest: byId(a.interests ?? []), offer: byId(a.offers ?? []), todo: byId(state.todos ?? []), notice: byId(gate.outbox ?? []),
-    reply: byId(a.replies ?? []),
+    reply: byId(a.replies ?? []), location: byId(state.locationReminders ?? []),
     rundown: new Map((gate.rollup ?? []).map(line => [identifyRundownLine(line, stamp), line])),
     receipt: new Map((gate.log ?? []).filter(row => row.deliveryKey).map(row => [row.deliveryKey, row])),
   };
 };
 
 const sealed = (kind, id, row, stamp) => {
-  const stops = kind === "goal" && live.has(row.status) || kind === "schedule" && row.enabled ||
+  const stops = kind === "goal" && live.has(row.status) || kind === "schedule" && row.enabled || kind === "location" ||
     kind === "reply" && !row.doneAt || kind === "offer" && ["queued", "offered"].includes(row.status);
   const action = kind === "receipt" ? "rewrite" : stops ? "stop" : "remove";
   const version = stamp([kind, id, row]);
@@ -63,6 +63,7 @@ function dropReviewedState(state, entries, stamp) {
   }
   const without = (rows, kind) => rows.filter(row => !removed.get(kind)?.has(row.id));
   if (removed.has("schedule")) state.tasks = without(state.tasks, "schedule");
+  if (removed.has("location")) state.locationReminders = without(state.locationReminders, "location");
   if (removed.has("offer")) state.autonomy.offers = without(state.autonomy.offers, "offer");
   if (removed.has("todo")) state.todos = without(state.todos, "todo");
   if (removed.has("goal")) state.autonomy.goals = without(state.autonomy.goals, "goal");
@@ -118,6 +119,7 @@ export function workVisibleDuringCleanup(state) {
     workUnderCleanup(state, "schedule", item.scheduleRun?.id) || item.offerIds?.some(id => workUnderCleanup(state, "offer", id));
   return {
     ...state, tasks: keep(state.tasks, "schedule"), todos: keep(state.todos, "todo"),
+    ...(state.locationReminders ? { locationReminders: keep(state.locationReminders, "location") } : {}),
     ...(a ? { autonomy: {
       ...a, goals: keep(a.goals, "goal"), offers: keep(a.offers, "offer"),
       replies: keep(a.replies, "reply"),
@@ -223,7 +225,7 @@ export function createReviewedWorkCleanup({ work, steps, taskListFence }) {
           throw new Error("The reviewed work scope changed.");
         }
         for (const { kind, id } of entries) {
-          if (["goal", "schedule", "offer", "rundown", "reply"].includes(kind) && !workUnderCleanup(latest, kind, id)) {
+          if (["goal", "schedule", "offer", "rundown", "reply", "location"].includes(kind) && !workUnderCleanup(latest, kind, id)) {
             throw new Error("The work cleanup claim is unavailable.");
           }
         }

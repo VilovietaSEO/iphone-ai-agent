@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Arm one-time arrival and departure reminders through an owner’s iPhone Shortcut. The iPhone keeps the area boundary, and the agent ignores stale, replayed or canceled events.
+
 ## [0.40.4] - 2026-12-10
 
 ### Fixed

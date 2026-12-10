@@ -1,4 +1,5 @@
 import { workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
+import { consumeLocationReminder, isLocationEventText, parseLocationEvent } from "../autonomy/location-reminders.mjs";
 import { forgetCommand, forgetPreviewReply } from "../privacy/forget-plan.mjs";
 import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
@@ -771,7 +772,7 @@ ${link}`);
           sharesActiveTurn(other, originChat))
           .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
         react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
-        sourceRow: rowid, permissionChat: originChat, harnessTurn: turn.harnessOrigin,
+        sourceRow: rowid, permissionChat: originChat, verifiedDirectChat: origin.verifiedDirectChat === true, harnessTurn: turn.harnessOrigin,
         readPermissionState: async () => (await store.load()).state,
         canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
@@ -1025,6 +1026,22 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
+    if (isLocationEventText(text)) return serial(async () => {
+      const { state, revision } = await store.load();
+      if (ownerRowSettled(state, rowid)) {
+        pendingOwnerRows.delete(rowid);
+        return;
+      }
+      const direct = origin.verifiedOwnerText === true && Number.isSafeInteger(origin.chatId) && origin.chatId > 0;
+      const reminder = direct && !pendingForgetChanges.size && consumeLocationReminder(state, parseLocationEvent(text), {
+        chatId: origin.chatId, now: now(),
+      });
+      await commitOwnerState(state, revision, [rowid]);
+      if (reminder && !closing && !pendingForgetChanges.size) {
+        const outcome = await deliver(reminder, undefined, { chatId: origin.chatId });
+        log(`Location reminder delivery: ${outcome}.`);
+      }
+    });
     latestOwnerArrival = Math.max(latestOwnerArrival ?? 0, now());
     const credential = credentialIntake && credentialEntry(text);
     if (credential) return serial(async () => {

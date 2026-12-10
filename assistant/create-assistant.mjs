@@ -24,6 +24,7 @@ import { z } from "zod";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
 import { ownerContextPath } from "../adapters/memory-store.mjs";
 import { scheduleTools } from "../autonomy/schedules.mjs";
+import { locationReminderTools } from "../autonomy/location-reminders.mjs";
 import { ageLimit, rewriteOwnerWords } from "../history/compaction.mjs";
 import { filterAvailablePlaybooks } from "../packets/filter-available-playbooks.mjs";
 import { describeRunMode, plainSystemText, playbooks } from "../packets/plain-prompt.mjs";
@@ -607,6 +608,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const todoRead = todos.find(tool => tool.name === "todo_list");
     const tools = new Map([...(deferred ? [] : scopedReads(artifacts, resumedContinuation)), ...authoring, ...todos,
       ...(runRequest ? [] : scheduleTools(state, now)), ...(runRequest ? [] : extras)].map(tool => [tool.name, tool]));
+    if (!runRequest && hooks?.verifiedDirectChat && hooks.permissionChat &&
+        (state.locationReminders?.length || /\b(?:arriv(?:e|al|ing)|leav(?:e|ing)|depart(?:ure|ing)?|location reminders?|get (?:to|home|back)|head out)\b/iu.test(text))) {
+      for (const tool of locationReminderTools(state, { chatId: hooks.permissionChat, now, scrub: withoutSavedValues })) {
+        tools.set(tool.name, tool);
+      }
+    }
 
     if (pilotMail && ((!runRequest && hooks?.permissionChat) || ownersTask || ownerGoal)) {
       tools.set(pilotMail.replies.name, pilotMail.replies);
