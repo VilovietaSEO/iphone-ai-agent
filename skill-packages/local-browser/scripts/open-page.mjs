@@ -40,7 +40,9 @@ async function observeResult(window, title) {
   for (const delay of [0, 250, 500]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     const result = await callTool("computer.observe", { window });
-    if (result.pageAccessibilityExposed === true && hasNamedPage(result.controls, title)) return result;
+    const [root] = result.controls;
+    if (result.pageAccessibilityExposed === true && root?.role === "AXWindow" &&
+        root.path?.length === 0 && root.title?.trim() === title) return result;
   }
   throw new Error("The selected browser window did not show the expected result page.");
 }

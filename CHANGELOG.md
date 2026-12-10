@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.8] - 2026-12-10
+
+### Fixed
+
+- Local Browser verifies a named form result against the browser window's title. Page headings and embedded frames cannot pass the result check.
+
 ## [0.40.7] - 2026-12-10
 
 ### Fixed
