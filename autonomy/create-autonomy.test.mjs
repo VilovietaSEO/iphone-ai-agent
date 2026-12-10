@@ -5333,6 +5333,72 @@ test("daytime review status reports its next local slot and respects pause witho
   assert.equal(paused.recent[0].outcome, "quiet");
 });
 
+test("daytime review status explains a live hold and distinguishes it from a saved delivery", async () => {
+  const initial = fresh();
+  const slot = Date.parse("2026-12-10T16:00:00Z");
+  const at = slot + 25 * minute;
+  const autonomy = autonomyOf(initial);
+  autonomy.discretionaryReviews = [
+    { slot: slot - 120 * minute, outcome: "queued", reason: "useful_finding" },
+    { slot, outcome: "queued", reason: "useful_finding" },
+    { slot: slot - 240 * minute, outcome: "queued", reason: "useful_finding", delivery: "accepted", deliveryAt: slot - 235 * minute },
+  ].sort((left, right) => left.slot - right.slot);
+  autonomy.gate.lastOwnerAt = at - 2 * minute;
+  submit(initial, { kind: "look", message: "Private fixture draft", key: eventKey("fixture-queued"),
+    reviewSlot: slot, expiresAt: slot + 60 * minute }, { now: at - minute, zone });
+
+  const fixture = lifecycleFixture({ initial, at, mail: false, discretionaryReviews: true });
+  await fixture.restart();
+  const current = async () => (await fixture.status("reviews")).recent;
+  const [accepted, legacy, queued] = await current();
+  assert.equal(accepted.delivery, "accepted");
+  assert.equal(accepted.queue, undefined);
+  assert.deepEqual(legacy.queue, { status: "missing_queue_record" });
+  assert.equal(queued.reason, "useful_finding");
+  assert.deepEqual(queued.queue, { status: "held", reason: "just talked" });
+  assert.doesNotMatch(JSON.stringify(queued), /Private fixture draft/u);
+  assert.deepEqual(fixture.deliveries, []);
+  assert.equal(fixture.saves.length, 0);
+
+  let saved = await fixture.read();
+  saved.state.autonomy.gate.lastOwnerAt = at;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "awaiting_queue_cleanup", reason: "new_owner_activity" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastOwnerAt = undefined;
+  saved.state.autonomy.gate.sent = 3;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "daily budget" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.day = "2026-12-09";
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "queued" });
+  assert.equal((await fixture.read()).state.autonomy.gate.day, "2026-12-09");
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastSentAt = at - 9 * minute;
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "spacing" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.gate.lastSentAt = undefined;
+  saved.state.autonomy.gate.meetings = [{ start: at - minute, end: at + 10 * minute }];
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "in a meeting" });
+
+  saved = await fixture.read();
+  saved.state.autonomy.settings = { deliverFrom: "10:00" };
+  await fixture.save(saved.state, saved.revision);
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "outside hours" });
+
+  fixture.at = slot + 60 * minute;
+  assert.deepEqual((await current()).at(-1).queue, { status: "awaiting_queue_cleanup", reason: "window_expired" });
+  assert.equal((await fixture.read()).state.autonomy.gate.outbox.length, 1);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
 test("daytime review retries an unsaved claim once it can read current state again", async () => {
   const slot = Date.parse("2026-12-09T16:00:00Z");
   const fixture = lifecycleFixture({ at: slot, mail: false, discretionaryReviews: true });

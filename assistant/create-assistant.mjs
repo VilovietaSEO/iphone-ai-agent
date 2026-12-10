@@ -454,7 +454,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       { role: "system", content: [
         "Write a brief, natural message for Alex using the supplied saved daytime review receipts.",
         "Answer only when the entire request is about the saved receipts or the timing of these reviews. If it asks for a new check, a change, or any other work, return exactly " + useNormalAssistant + ".",
-        "Translate the reason into ordinary words. A quiet review sent no text. A queued review is not evidence of a send. Use the next time exactly as supplied and never infer a delivery or source read.",
+        "Translate reasons into ordinary words. The review reason says why the review stayed quiet or chose a finding. The queue reason says what is currently holding a text, such as the cooldown after we talked, spacing since another text, or the daily text budget.",
+        "If the queue is awaiting cleanup, explain why that finding should be withdrawn. The cleanup still has to settle.",
+        "A quiet review sent no text. A queued or missing queue record does not establish whether Messages ever accepted a send. Only the saved delivery receipt establishes its outcome. Use the next time as supplied and never infer a delivery or source read.",
       ].join("\n") },
       { role: "user", content: withoutSavedValues(JSON.stringify({ request: text, timeZone: state.zone, receipt })) },
     ];

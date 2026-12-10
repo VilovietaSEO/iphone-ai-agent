@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Daytime review status explains when recent conversation, delivery hours, message spacing, a meeting, or the daily text budget is holding a queued follow-up.
+
 ## [0.39.9] - 2026-12-10
 
 ### Fixed

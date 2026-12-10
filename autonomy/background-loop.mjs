@@ -2,7 +2,7 @@ import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-
 import { addOffers, offersFor, readOfferSources, renderOfferText } from "./offers/proactive-offers.mjs";
 import { randomUUID } from "node:crypto";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
-import { autonomyOf, calendarCoverageMs, canReviewInterest, liveInterests, settingsOf } from "./autonomy-state.mjs";
+import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
   calendarAccountKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
@@ -11,14 +11,14 @@ import {
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
   assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
-  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, noticeUnderCleanup, withdrawGateAdmissions,
+  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, noticeUnderCleanup, staleReviewNotice, staleReviewSubject, withdrawGateAdmissions,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
 import { openTodos } from "./todos.mjs";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { discretionaryReviewSlot, wallTime } from "./schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
-import { goalNeedsReview, goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
+import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
@@ -378,11 +378,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
 
   function skipStaleReview(state, item) {
     if (item.reviewSlot === undefined) return false;
-    const lastOwnerAt = Math.max(state.autonomy?.gate?.lastOwnerAt ?? 0,
-      latestOwnerMessageAt() ?? 0, state.history?.at(-1)?.at ?? 0);
-    const reason = item.expiresAt <= now() ? "window_expired"
-      : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity"
-      : staleReviewSubject(state, item.interestGoalId, item.interestId, now());
+    const reason = staleReviewNotice(state, item, { now: now(),
+      observedOwnerAt: latestOwnerMessageAt() ?? 0, pendingOwnerMessages: hasPendingOwnerMessages() });
     if (!reason) return false;
     const receipt = reviewReceipt(state, item);
     if (receipt) {
@@ -391,13 +388,6 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       delete receipt.deliveryAt;
     }
     return true;
-  }
-
-  function staleReviewSubject(state, goalId, interestId, at) {
-    if (interestId && !canReviewInterest(state, interestId, at)) return "interest_inactive";
-    if (goalId && (workUnderCleanup(state, "goal", goalId) ||
-        !state.autonomy?.goals?.some(goal => goal.id === goalId && goalNeedsReview(goal)))) return "already_handled";
-    return null;
   }
 
   async function flush(source, revision) {

@@ -3034,6 +3034,30 @@ test("a daytime review question uses the saved receipts in one short model reque
   assert.match(await assistant.reply(state, "Why was there no text after the 5 p.m. proactive review? When is the next one?"), /already handled.*7 p.m./u);
 });
 
+test("a queued daytime review explains its cooldown without claiming a delivery", async () => {
+  const at = Date.parse("2026-12-10T00:20:00Z");
+  const slot = Date.parse("2026-12-10T00:00:00Z");
+  const mcp = { ...createNullMcpClient(), async call() { assert.fail("A delivery status needs no connector"); } };
+  const state = initialState();
+  state.autonomy = {
+    discretionaryReviews: [{ slot, outcome: "queued", reason: "useful_finding" }],
+    gate: { lastOwnerAt: at - 60_000, day: "2026-12-09", keys: [], outbox: [{
+      reviewSlot: slot, kind: "look", message: "Private draft contents", urgent: false,
+      createdAt: at - 30_000, expiresAt: slot + 60 * 60_000,
+    }] },
+  };
+  const autonomy = createAutonomy({ mcp, zone, now: () => at, discretionaryReviews: true });
+  const assistant = createAssistant({ mcp, autonomy, zone, statePath: "fixture/state", async complete(messages, tools) {
+    assert.deepEqual(tools, []);
+    const { receipt } = JSON.parse(messages[1].content);
+    assert.deepEqual(receipt.recent[0].queue, { status: "held", reason: "just talked" });
+    assert.equal(receipt.recent[0].delivery, undefined);
+    assert.doesNotMatch(messages[1].content, /Private draft contents/u);
+    return { content: "I found a follow-up and it is waiting because we just talked." };
+  } });
+  assert.match(await assistant.reply(state, "Why was there no text after the last daytime review?"), /waiting because we just talked/u);
+});
+
 test("a mixed request about daytime reviews returns to normal tool-driven handling", async () => {
   let short = 0;
   let regular = 0;
