@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.4] - 2026-12-10
+
 ### Fixed
 
 - Mac startup checks whether GitHub CLI actually runs and repairs missing or broken Homebrew installs before starting. Setup and startup check the same Apple Python interpreter.
