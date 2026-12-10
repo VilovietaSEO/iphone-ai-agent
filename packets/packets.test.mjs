@@ -39,6 +39,7 @@ test("both system prompts use the unified recall rule exactly once with scoped s
     assert.equal(prompt.split(verificationRule).length - 1, 1);
   }
   assert.match(verificationRule, /narrowest relevant read that the current request and its permissions allow, even when Alex did not name an app/);
+  assert.match(verificationRule, /Once you have enough to identify it, go to the live source for the missing fact/);
   assert.match(verificationRule, /fully grounded in what Alex supplied or in settled facts already available, use that material directly/);
 });
 
