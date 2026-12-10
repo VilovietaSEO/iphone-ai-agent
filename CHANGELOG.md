@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.9] - 2026-12-10
+
 ### Fixed
 
 - Mac setup checks that Chrome can run and that every declared Node package loads. It repairs missing or broken dependencies in checkout installs and can reinstall a broken Homebrew copy of Chrome.

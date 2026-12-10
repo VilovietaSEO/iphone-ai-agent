@@ -104,7 +104,8 @@ step "Checking the assistant's packages"
   if node_packages_ready >/dev/null 2>&1; then exit 0; fi
   if [ ! -f package-lock.json ] && [ ! -f npm-shrinkwrap.json ]; then
     version=$(node -p 'require("./package.json").version')
-    fail "The npm-managed installation is incomplete. Run npm install -g iphone-ai-agent@$version to repair it."
+    archive="https://github.com/VilovietaSEO/iphone-ai-agent/archive/refs/tags/v$version.tar.gz"
+    fail "The npm-managed installation is incomplete. For a public release, run npm install -g --ignore-scripts $archive. For a custom build, reinstall the original package."
   fi
   npm ci --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
