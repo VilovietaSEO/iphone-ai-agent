@@ -332,6 +332,12 @@ tailscale funnel status
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
 
+## Get help with a restaurant reservation
+
+Give iPhone Agent the venue or area, date, time and party size. For an existing booking, the original confirmation helps identify the exact reservation. The assistant can look for the venue’s own booking options and check any deposit or cancellation terms it can verify.
+
+OpenTable requires provider-approved access for AI automation. If that access is unavailable, iPhone Agent can check for an eligible direct venue route or point you to the official place to finish yourself. If an OpenTable reservation already exists, use the management option in your confirmation or account. [OpenTable guest help](https://help.opentable.com/s/article/What-can-a-restaurant-help-me-with?language=en_US) · [OpenTable use restrictions](https://www.opentable.com/c/legal/terms-and-conditions/)
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep restaurant reservations pending until the provider confirms them. Offer an eligible direct venue route when automated booking is unavailable.
+
 ## [0.39.13] - 2026-12-10
 
 ### Fixed
