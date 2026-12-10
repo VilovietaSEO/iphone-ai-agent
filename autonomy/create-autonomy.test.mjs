@@ -31,7 +31,7 @@ import { createServers, serverTools, withServers } from "../adapters/mcp-servers
 import { buildTail } from "../packets/extra-context.mjs";
 import { prefetchConnectedContext, rosterMatches } from "../adapters/contact-prefetch.mjs";
 import { describeGoalStep } from "./goals/describe-goal-step.mjs";
-import { deliveryWindow, eventKey, gateLimits, ownerSpoke, release, settleGateDelivery, submit, takeRollup } from "./unprompted-text-gate.mjs";
+import { deliveryWindow, eventKey, gateLimits, localDay, ownerSpoke, release, settleGateDelivery, submit, takeRollup, withdrawGateAdmissions } from "./unprompted-text-gate.mjs";
 import { applyEdit } from "../packets/apply-packet-edit.mjs";
 import { authorized } from "../packets/check-packet-usable.mjs";
 import { lintLine } from "../packets/lint-packet-line.mjs";
@@ -316,6 +316,34 @@ test("an evicted review is recorded without carrying its old text into a rundown
   assert.deepEqual(state.autonomy.discretionaryReviews, [{ slot: now, outcome: "skipped", reason: "queue_full" }]);
   assert.equal(state.autonomy.gate.outbox.length, 12);
   assert.deepEqual(takeRollup(state, { now: now + 24 * 60 * minute, zone }), []);
+});
+
+test("a withdrawn admission restores history capacity and preserves an uncertain send from the same batch", () => {
+  const now = morning;
+  const at = { now, zone };
+  const prior = now - 45 * minute;
+  const history = Array.from({ length: 30 }, (_, index) => ({ at: prior, kind: "look", summary: "Previous " + index }));
+  const keys = Array.from({ length: 120 }, (_, index) => ({ at: prior, key: eventKey("Example " + index) }));
+  const state = fresh();
+  state.autonomy = { gate: { day: localDay(now, zone), sent: 1, lastSentAt: prior, keys, log: history } };
+  submit(state, { kind: "alert", urgent: true, message: "Urgent update", key: eventKey("urgent") }, at);
+  submit(state, { kind: "prepared", urgent: true, message: "Withdrawn brief", key: eventKey("brief") }, at);
+  const previous = { ...state.autonomy.gate };
+  const due = release(state, at);
+  const [alert, brief] = due;
+  assert.equal(alert.kind, "alert");
+  assert.equal(brief.kind, "prepared");
+  assert.equal(settleGateDelivery(state, alert.id, "unknown", now), true);
+  const gate = state.autonomy.gate;
+  withdrawGateAdmissions(gate, { due, withdrawn: new Set([brief.id]), admittedAt: now, previous });
+  assert.equal(gate.sent, 1);
+  assert.equal(gate.prepared, 0);
+  assert.equal(gate.lastSentAt, now);
+  assert.deepEqual(gate.keys, [...keys.slice(1), { key: alert.key, at: now }]);
+  assert.deepEqual(gate.log.slice(0, -1), history.slice(1));
+  assert.equal(gate.log.at(-1).deliveryOutcome, "unknown");
+  assert.equal(submit(state, { kind: "prepared", message: "Fresh brief", key: brief.key }, at), true);
+  assert.equal(submit(state, { kind: "alert", message: "Retry of uncertain alert", key: alert.key }, at), false);
 });
 
 const gateStatePath = "fixture/gate-state";
@@ -5368,7 +5396,11 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     };
     const initial = fresh();
     if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
-    const fixture = lifecycleFixture({ initial, at: Date.parse("2026-12-09T16:00:00Z"), mail: false, mcp, discretionaryReviews: true });
+    const reviewTime = Date.parse("2026-12-09T16:00:00Z");
+    const priorSend = reviewTime - 50 * minute;
+    if (example.ownerTextAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
+      keys: [{ key: eventKey("previously sent"), at: priorSend }] } };
+    const fixture = lifecycleFixture({ initial, at: reviewTime, mail: false, mcp, discretionaryReviews: true });
     if (example.delivery === "unknown") fixture.deliver = async () => "unknown";
     if (example.ownerArrivalDuringRead) {
       const fetch = mcp.call;
@@ -5429,6 +5461,16 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.budgetReached) {
       const nextMorning = structuredClone((await fixture.read()).state);
       assert.deepEqual(takeRollup(nextMorning, { now: fixture.at + 24 * 60 * minute, zone }), []);
+    }
+    if (example.ownerTextAtClaim) {
+      const { state } = await fixture.read();
+      const gate = state.autonomy.gate;
+      assert.equal(gate.sent, 1, "the pre-dispatch cancellation returns only the canceled text's budget");
+      assert.equal(gate.lastSentAt, priorSend);
+      assert.deepEqual(gate.keys, [{ key: eventKey("previously sent"), at: priorSend }]);
+      const restarted = await fixture.restart();
+      await restarted.tick();
+      assert.equal(fixture.deliveries.length, 0);
     }
     const standalone = ["accepted", "unknown"].includes(example.delivery);
     assert.deepEqual(fixture.deliveries.map(item => item.text), standalone

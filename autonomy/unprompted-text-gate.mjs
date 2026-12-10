@@ -190,6 +190,25 @@ export function settleGateDelivery(state, deliveryKey, outcome, at) {
   return true;
 }
 
+export function withdrawGateAdmissions(gate, { due, withdrawn, admittedAt, previous }) {
+  if (!withdrawn.size) return;
+  const canceled = due.filter(item => withdrawn.has(item.id));
+  const kept = due.filter(item => !withdrawn.has(item.id));
+  const keptIds = new Set(kept.map(item => item.id));
+  const keptKeys = new Set(kept.map(item => item.key));
+
+  const routine = canceled.filter(item => item.kind !== "prepared" && !item.urgent).length;
+  const prepared = canceled.filter(item => item.kind === "prepared").length;
+  if (routine) gate.sent -= routine;
+  if (prepared) gate.prepared -= prepared;
+  if (!kept.length) gate.lastSentAt = previous.lastSentAt;
+
+  // Reclaim room taken by the withdrawn reservations in the bounded history.
+  gate.keys = [...(previous.keys ?? []).filter(item => item.at >= admittedAt - 7 * day),
+    ...gate.keys.filter(item => keptKeys.has(item.key))].slice(-120);
+  gate.log = [...(previous.log ?? []), ...gate.log.filter(item => keptIds.has(item.deliveryKey))].slice(-30);
+}
+
 export function ownerSpoke(state, { now, zone, at = now }) {
   const g = gateOf(state, now, zone);
   g.lastOwnerAt = Math.max(g.lastOwnerAt ?? 0, at);

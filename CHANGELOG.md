@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A proactive text canceled before it sends gives back its place in the daily budget. A later review can bring up the same finding after verifying it again.
+
 ## [0.37.4] - 2026-12-09
 
 ### Fixed
