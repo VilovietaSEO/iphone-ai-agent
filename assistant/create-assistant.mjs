@@ -6,6 +6,7 @@ import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
+import { goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
 import { createConnectedRecall } from "./create-connected-recall.mjs";
@@ -98,6 +99,7 @@ const discretionaryReviewTool = {
       nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
       evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
+      goalId: z.uuid().optional().describe("If this finding is about an open goal listed in the review context, copy that goal's ID."),
     }),
   ]),
 };
@@ -1362,7 +1364,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (continued) return continued;
           signal.throwIfAborted();
         }
-        let result;
+        let result, reviewSourceResult;
         let upstreamOnly = false;
         try {
           if (position >= atOnce) throw new Error("Too many tools in one step.");
@@ -1429,11 +1431,15 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
               if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
+              if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
+                goal.id === parsed.goalId && goalNeedsReview(goal))) {
+                return { disposition: "quiet", reason: "already_handled", sources };
+              }
               if (["look", "decide"].includes(parsed.disposition) && reviewEvidence.has(parsed.evidenceId)) {
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
-${parsed.nextStep}`), eventKey: parsed.eventKey };
+${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
               }
               reviewEvidenceMissing = true;
               result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
@@ -1576,7 +1582,8 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                 : `Saved “${result.title}”. Next run ${localTime}.`;
               if (localTime && !result.deleted) result = { ...result, nextRunLocal: localTime };
             }
-            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
+            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false &&
+                result.isError !== true && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
               if (review && !upstreamOnly && scopedConnectorReads.has(tool) && result.partial !== true &&
                   !result.delivery?.artifacts?.length &&
@@ -1595,6 +1602,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
               if (name === "extract_url" && typeof parsed.url === "string") {
                 verifiedPages.add(new URL(parsed.url).href);
               }
+              if (review && reviewSources.has(name)) reviewSourceResult = result;
               result = review && !reviewEvidence.has(call.id) ? { data: result } : { evidenceId: call.id, data: result };
             }
             if (meetingMemoryTools.includes(tool) && (result?.matches?.length || result?.recent?.length || result?.exchanges?.length)) {
@@ -1612,8 +1620,13 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
           const metadata = result && typeof result === "object" && !Array.isArray(result) ? result : { data: result };
           result = { ...metadata, argumentValidation: "upstream-only" };
         }
-        if (review && reviewSources.has(call.function.name) && (result?.error || result?.ok === false || result?.success === false ||
-            result?.delivery?.sourceIsError === true || result?.partial === true || ["failed", "unavailable", "error"].includes(result?.status))) reviewReadIncomplete = true;
+        if (review && reviewSources.has(call.function.name)) {
+          const source = reviewSourceResult ?? result;
+          if (source?.error || source?.ok === false || source?.success === false || source?.isError === true ||
+              source?.delivery?.sourceIsError === true || source?.partial === true || ["failed", "unavailable", "error"].includes(source?.status)) {
+            reviewReadIncomplete = true;
+          }
+        }
         if (call.function.name === "run_code") {
           call.function.arguments = JSON.stringify({ code: "The original code was handled by the private run workspace." });
         }

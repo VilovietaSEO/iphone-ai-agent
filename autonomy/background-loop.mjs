@@ -18,7 +18,7 @@ import { openTodos } from "./todos.mjs";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { discretionaryReviewSlot, wallTime } from "./schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
-import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
+import { goalNeedsReview, goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
@@ -381,7 +381,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const lastOwnerAt = Math.max(state.autonomy?.gate?.lastOwnerAt ?? 0,
       latestOwnerMessageAt() ?? 0, state.history?.at(-1)?.at ?? 0);
     const reason = item.expiresAt <= now() ? "window_expired"
-      : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity" : null;
+      : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity"
+      : reviewGoalClosed(state, item.interestGoalId) ? "already_handled" : null;
     if (!reason) return false;
     const receipt = reviewReceipt(state, item);
     if (receipt) {
@@ -390,6 +391,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       delete receipt.deliveryAt;
     }
     return true;
+  }
+
+  function reviewGoalClosed(state, id) {
+    return Boolean(id && (workUnderCleanup(state, "goal", id) ||
+      !state.autonomy?.goals?.some(goal => goal.id === id && goalNeedsReview(goal))));
   }
 
   async function flush(source, revision) {
@@ -701,9 +707,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
           receipt.outcome = "skipped";
           if (at >= expiresAt) receipt.reason = "window_expired";
           else if (recentOwnerText || (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages()) receipt.reason = "new_owner_activity";
+          else if (reviewGoalClosed(state, result.goalId)) receipt.reason = "already_handled";
           else if ((a.gate?.outbox?.length ?? 0) >= 12) receipt.reason = "queue_full";
           else if (submit(state, { kind: result.disposition, message: result.message,
-            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot }, { now: at, zone })) {
+            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot, interestGoalId: result.goalId }, { now: at, zone })) {
             receipt.outcome = "queued";
             receipt.reason = "useful_finding";
           } else receipt.reason = "already_sent";
