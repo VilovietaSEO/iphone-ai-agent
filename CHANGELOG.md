@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-10
+
+### Fixed
+
+- Check the venue’s own reservation page for a verified direct contact or booking link when automated booking is unavailable. Keep the requested time and party size with the handoff and report a reservation as confirmed only after the provider confirms it.
+
 ## [0.40.0] - 2026-12-10
 
 ### Added
