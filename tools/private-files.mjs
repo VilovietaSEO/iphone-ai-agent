@@ -3,32 +3,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createShareServer } from "../files/share-server.mjs";
 import { openShareStore } from "../files/share-store.mjs";
-import { readShareFile } from "../files/share-input.mjs";
+import { readShareFile, shareOrigin } from "../files/share-input.mjs";
 import { sentExpenseAttachment } from "../files/messages-source.mjs";
 
 const usage = `Usage:
+  iphone-ai-agent files init
   iphone-ai-agent files share <generated-expense.html> <UTC-expiration> <HTTPS-origin>
   iphone-ai-agent files share-message <chat-rowid> <exact-file-name.html> <UTC-expiration> <HTTPS-origin>
   iphone-ai-agent files revoke <grant-id>
   iphone-ai-agent files export <file-id> <output.html>
   iphone-ai-agent files serve <loopback-port>`;
 
-function originOf(value) {
-  const url = new URL(value);
-  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!(url.protocol === "https:" || (isLoopback && url.protocol === "http:")) ||
-      url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("Choose a bare HTTPS origin, or HTTP localhost for a local test.");
-  }
-  return url.origin;
-}
-
 async function main([command, ...args]) {
-  const expected = { share: 3, "share-message": 4, revoke: 1, export: 2, serve: 1 };
+  const expected = { init: 0, share: 3, "share-message": 4, revoke: 1, export: 2, serve: 1 };
   if (!Object.hasOwn(expected, command) || args.length !== expected[command]) throw new Error(usage);
   const dataDir = process.env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
   const creating = command === "share" || command === "share-message";
-  if (creating) await mkdir(dataDir, { mode: 0o700, recursive: true });
+  if (creating || command === "init") await mkdir(dataDir, { mode: 0o700, recursive: true });
   const store = openShareStore({ dataDir, readOnly: command === "serve" || command === "export" });
   if (command === "serve") {
     const port = Number(args[0]);
@@ -43,9 +34,11 @@ async function main([command, ...args]) {
     return;
   }
   try {
-    if (creating) {
+    if (command === "init") {
+      console.log("Private Files store ready.");
+    } else if (creating) {
       const [until, destination] = args.slice(-2);
-      const origin = originOf(destination);
+      const origin = shareOrigin(destination, { local: true });
       if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(until)) throw new Error("Enter the expiration in UTC, including seconds and Z.");
       const expiresAt = Date.parse(until);
       if (!Number.isFinite(expiresAt) || new Date(expiresAt).toISOString() !== until.replace(/Z$/u, ".000Z")) {

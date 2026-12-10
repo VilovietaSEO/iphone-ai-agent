@@ -1,3 +1,5 @@
+import { createShareApproval } from "./files/share-approval.mjs";
+import { shareOrigin } from "./files/share-input.mjs";
 import { createForgetService } from "./privacy/create-forget-service.mjs";
 import { createPacketCleanupFence, packetCleanupPath } from "./packets/packet-cleanup-fence.mjs";
 import { createPilotMail, pilotMailConfig } from "./adapters/pilot-mail.mjs";
@@ -903,8 +905,13 @@ function readRuntimeConfig(env, argv) {
       throw new SetupError("Pilot mail needs its own address and Mailgun read key. The separate Mailgun sending key is optional.");
     }
   }
+  let fileShareOrigin;
+  if (env.EA_FILE_SHARE_ORIGIN) {
+    try { fileShareOrigin = shareOrigin(env.EA_FILE_SHARE_ORIGIN); }
+    catch { throw new SetupError("EA_FILE_SHARE_ORIGIN must be the bare HTTPS origin of the private Files gateway."); }
+  }
   return {
-    ...state, pilotMail, modelConfig, inspectReplyContext: env.EA_INSPECT_REPLY_CONTEXT === "1", directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
+    ...state, pilotMail, fileShareOrigin, modelConfig, inspectReplyContext: env.EA_INSPECT_REPLY_CONTEXT === "1", directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     harness: mode === "run" ? harnessConfiguration(env, state.dataDir) : undefined,
     binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
@@ -1182,9 +1189,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       harness = await createProductionHarness({ config: input, ownerStore: store, mcp, zone, scrub, log, registeredOperations: operations });
     }
     const pilotMail = createPilotMail({ config: config.pilotMail });
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter,
+    const expenseShare = createShareApproval({ origin: config.fileShareOrigin, dataDir });
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
+    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {

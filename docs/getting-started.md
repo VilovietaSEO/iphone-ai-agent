@@ -306,9 +306,11 @@ iphone-ai-agent files share ~/Downloads/Trip.html 2027-01-10T20:00:00Z http://12
 iphone-ai-agent files serve 9400
 ```
 
-Use the loopback origin above to test on that Mac. For a recipient on another device, pass your configured HTTPS origin to `files share`. Set a future expiration. Send only the returned link to your recipient and keep the grant and file IDs. Anyone you give the link to can open it until expiration or revocation. The browser checks the grant on each new fetch. Revocation cannot retrieve an already downloaded copy.
+Run `iphone-ai-agent files init` before bringing up the gateway on a fresh installation. Use the loopback origin above to test on that Mac. For a recipient on another device, pass your configured HTTPS origin to `files share`. Set a future expiration. Send only the returned link to your recipient and keep the grant and file IDs. Anyone you give the link to can open it until expiration or revocation. The browser checks the grant on each new fetch. Revocation cannot retrieve an already downloaded copy.
 
 If you already sent the file through iPhone Agent, use `files share-message <chat-rowid> <exact-file-name.html> <UTC-expiration> <HTTPS-origin>` on the sending Mac. It looks for that name in the 500 most recent messages of the chosen direct iMessage chat. If two files have the same name, give the intended file a unique name before sending it again.
+
+To ask for a share link in Messages, first configure the Files gateway on a dedicated HTTPS origin and point `EA_FILE_SHARE_ORIGIN` at it. In your direct iMessage chat, ask the assistant for a link to the sent expense file and give it an expiration. Review the exact file and expiration in the preview. Say yes to send the link back to your chat. To revoke it, use the link ID with `files revoke`.
 
 ```sh
 iphone-ai-agent files revoke <grant-id>

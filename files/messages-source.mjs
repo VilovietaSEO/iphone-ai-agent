@@ -5,7 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { verifyExpenseSplitterFile } from "../imessage/expense-splitter.mjs";
 import { readShareFile } from "./share-input.mjs";
 
+export class ExpenseAttachmentError extends Error {}
+
 // Restrict each lookup to the 500 most recent turns of the selected direct iMessage chat.
+export const expenseAttachmentName = /^[^/\\\x00-\x1f]{1,65}\.html$/u;
 const directChatStyle = 45;
 const sentByName = `
   WITH recent AS MATERIALIZED (
@@ -28,8 +31,8 @@ function inside(root, file) {
 }
 
 export async function sentExpenseAttachment({ chatId, name, home = homedir(), database = join(home, "Library/Messages/chat.db") }) {
-  if (!Number.isSafeInteger(chatId) || chatId < 1 || typeof name !== "string" || !/^[^/\\\x00-\x1f]{1,65}\.html$/u.test(name)) {
-    throw new Error("Choose a direct Messages chat and the exact HTML attachment name.");
+  if (!Number.isSafeInteger(chatId) || chatId < 1 || typeof name !== "string" || !expenseAttachmentName.test(name)) {
+    throw new ExpenseAttachmentError("Choose a direct Messages chat and the exact HTML attachment name.");
   }
 
   let db;
@@ -40,23 +43,23 @@ export async function sentExpenseAttachment({ chatId, name, home = homedir(), da
     const chat = db.prepare("SELECT style, service_name FROM chat WHERE rowid = ?").get(chatId);
     rows = chat?.style === directChatStyle && chat.service_name === "iMessage" ? db.prepare(sentByName).all(chatId, name) : [];
   } catch {
-    throw new Error("The Mac could not read the Messages attachment history.");
+    throw new ExpenseAttachmentError("The Mac could not read the Messages attachment history.");
   } finally {
     db?.close();
   }
-  if (!rows.length) throw new Error("No sent attachment matches that name in the recent direct Messages chat.");
-  if (rows.length > 1) throw new Error("More than one sent attachment has that name. Give the intended file a unique name and send it again.");
+  if (!rows.length) throw new ExpenseAttachmentError("No sent attachment matches that name in the recent direct Messages chat.");
+  if (rows.length > 1) throw new ExpenseAttachmentError("More than one sent attachment has that name. Give the intended file a unique name and send it again.");
 
   const { filename, message_id: messageId } = rows[0];
   const original = filename.startsWith("~/") ? join(home, filename.slice(2)) : filename;
   const attachments = join(home, "Library/Messages/Attachments");
   try {
     const [root, resolved] = await Promise.all([realpath(attachments), realpath(original)]);
-    if (!inside(root, resolved)) throw new Error("Attachment outside Messages storage.");
+    if (!inside(root, resolved)) throw new ExpenseAttachmentError("Attachment outside Messages storage.");
     // Open the original path without following a symlink in its final component.
     const body = verifyExpenseSplitterFile(await readShareFile(original));
     return { body, messageId };
   } catch {
-    throw new Error("The selected attachment is unavailable or is not an original expense splitter.");
+    throw new ExpenseAttachmentError("The selected attachment is unavailable or is not an original expense splitter.");
   }
 }

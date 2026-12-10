@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
-import { tokenPattern } from "./share-store.mjs";
+import { shareDigest, tokenPattern } from "./share-store.mjs";
+
+export const shareGatewayHeader = "x-iphone-agent-file-gateway";
 
 const headers = {
   "Cache-Control": "private, no-store",
@@ -61,10 +63,10 @@ function reply(res, status, type, body, rules = headers) {
 export function createShareServer(store) {
   return createServer((req, res) => {
     if (req.method === "GET" && req.url === "/share") {
-      reply(res, 200, "text/html; charset=utf-8", page);
+      reply(res, 200, "text/html; charset=utf-8", page, { ...headers, [shareGatewayHeader]: "1" });
       return;
     }
-    if (req.method === "GET" && req.url === "/file") {
+    if ((req.method === "GET" || req.method === "HEAD") && req.url === "/file") {
       const authorization = req.headers.authorization;
       const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
       if (tokenPattern.test(token)) {
@@ -74,6 +76,10 @@ export function createShareServer(store) {
           return;
         }
         if (body !== undefined) {
+          if (req.method === "HEAD") {
+            reply(res, 200, "text/html; charset=utf-8", "", { ...headers, "ETag": `"${shareDigest(body)}"` });
+            return;
+          }
           reply(res, 200, "text/html; charset=utf-8", body, {
             ...headers,
             "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

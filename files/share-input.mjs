@@ -18,3 +18,13 @@ export async function readShareFile(file) {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, position));
   } finally { await handle.close(); }
 }
+
+export function shareOrigin(value, { local = false } = {}) {
+  const url = new URL(value);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!(url.protocol === "https:" || (local && loopback && url.protocol === "http:")) ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error(local ? "Choose a bare HTTPS origin, or HTTP localhost for a local test." : "Choose a bare HTTPS origin.");
+  }
+  return url.origin;
+}

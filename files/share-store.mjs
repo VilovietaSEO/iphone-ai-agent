@@ -6,7 +6,7 @@ import { verifyExpenseSplitterFile } from "../imessage/expense-splitter.mjs";
 
 export const maxShareBytes = 128_000;
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
-const digest = text => createHash("sha256").update(text).digest("hex");
+export const shareDigest = text => createHash("sha256").update(text).digest("hex");
 const version = 1;
 
 const schema = `
@@ -72,12 +72,12 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
       SELECT f.body, f.body_digest FROM file_grants g JOIN shared_files f ON f.file_id = g.file_id
       WHERE g.token_digest = ? AND g.revoked_at IS NULL AND g.expires_at > ?
     `);
-    const verified = row => row && digest(row.body) === row.body_digest ? row.body : undefined;
+    const verified = row => row && shareDigest(row.body) === row.body_digest ? row.body : undefined;
     const selectFile = db.prepare("SELECT body, body_digest FROM shared_files WHERE file_id = ?");
     const reader = {
       close: () => db.close(),
       guestRead: token => typeof token === "string" && tokenPattern.test(token)
-        ? verified(selectGrant.get(digest(token), now())) : undefined,
+        ? verified(selectGrant.get(shareDigest(token), now())) : undefined,
       ownerRead: fileId => verified(selectFile.get(fileId)),
     };
     if (readOnly) return reader;
@@ -96,8 +96,8 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
         const token = randomBytes(32).toString("base64url");
         db.exec("BEGIN IMMEDIATE");
         try {
-          addFile.run(fileId, body, digest(body), createdAt);
-          addGrant.run(grantId, fileId, digest(token), createdAt, expiresAt);
+          addFile.run(fileId, body, shareDigest(body), createdAt);
+          addGrant.run(grantId, fileId, shareDigest(token), createdAt, expiresAt);
           db.exec("COMMIT");
         } catch (error) {
           db.exec("ROLLBACK");
