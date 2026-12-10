@@ -19,6 +19,11 @@ const deliveryLabels = {
   unknown: "Transport outcome unknown",
 };
 const deliveryLabel = receipt => deliveryLabels[receipt.deliveryOutcome] ?? "Legacy entry without a transport receipt";
+function interestStatus(item) {
+  if (item.status === "inferred") return item.goalId ? "follow-up already assigned" : "available for a daytime review";
+  if (item.status === "investigated") return "a prior follow-up already investigated it";
+  return "he came back to it, so it is his to steer";
+}
 
 const hour = value => `${value % 12 || 12} ${value < 12 ? "AM" : "PM"}`;
 export const describeSettings = (settings, paused) => [
@@ -68,6 +73,8 @@ export function runHeader(runRequest, state) {
     return [
       `${h1}Discretionary daytime review`,
       "The owner authorized read-only research to help with active decisions and current work. Choose one useful open question from recent conversation, interests or goals. If evidence already settles it, or there is no actionable question, finish quietly.",
+      "An interest is context for choosing a question. Look for a specific current decision, meaningful change, or advanced example that would improve the owner's approach. Do not repeat an investigation already in progress or reopen a dropped interest from older conversation.",
+      ...(!settingsOf(state).interestFollowUps ? ["Interest follow-ups are off. Use current work and active decisions. Leave inferred interests alone, even if recent conversation mentions them."] : []),
       "Use local context to identify the person or project first. Read an exact connected record only when a missing, ambiguous or changing fact can change the answer. For public research, use only public search terms. Use original sources where possible. A price, supply update or useful technical example matters only when it could change the owner's timing, approach or next action.",
       "Keep the check small. Skip generic advice, repeated findings, closed work and guesses. Take no external action. If a source is blocked or coverage is incomplete, say so in the private report. Report quiet when there is no verified reason to interrupt.",
       "Finish with report_discretionary_review. For a useful finding, choose look or decide with a stable event key, evidence IDs, and a short text explaining what changed and why it matters. Cite the original source and qualify numbers to the workload or conditions in that source. Give one specific next step. A relevant headline without an actionable implication can stay quiet. If a material source cannot be checked, finish unavailable. A review has no text quota.",
@@ -118,6 +125,7 @@ export function buildTail({ state, now, zone, task: runRequest, records = [], co
   const a = autonomyOf(state);
   const g = a.gate;
   const settings = settingsOf(state);
+  const interests = liveInterests(a, now).toSorted((left, right) => (right.movedAt ?? right.at) - (left.movedAt ?? left.at));
   const routineAdmissions = g.day === localDay(now, zone) ? g.sent ?? 0 : 0;
   const todos = openTodos(state);
   const tasks = (state.tasks ?? []).filter(item => item.enabled).sort((x, y) => x.nextAt - y.nextAt);
@@ -137,8 +145,10 @@ export function buildTail({ state, now, zone, task: runRequest, records = [], co
     section("active_work", block("Work you are tracking in the background. It is current: where the summary of older conversation disagrees with it, it is right", renderOngoingWork(ongoingWork(state, now).filter(item => item.kind === "goal" || item.kind === "loop"), { zone, format: moment }))),
     block(`Open TODOs (${todos.length})`, todos.slice(0, 10).map(item =>
       [item.title, item.due && `due ${item.due}`, item.note?.slice(0, 130), `id ${item.id}`].filter(Boolean).join(" · "))),
-    block("Things he said he is interested in", liveInterests(a, now).filter(item => item.status !== "dismissed").slice(0, 8).map(item =>
-      `${item.title}: ${item.status === "inferred" ? "you are looking into it" : item.status === "investigated" ? "you looked into it once and told him" : "he came back to it, so it is his to steer"}. He said: “${item.quote.slice(0, 160)}”`)),
+    (!runRequest?.discretionaryReview || settings.interestFollowUps) ? block("Things he said he is interested in", interests.filter(item => item.status !== "dismissed").slice(0, 8).map(item =>
+      `${item.title}: ${interestStatus(item)}. He said: “${item.quote.slice(0, 160)}”`)) : null,
+    runRequest?.discretionaryReview ? block("Dropped interests to leave alone", interests.filter(item => item.status === "dismissed").slice(-8)
+      .map(item => JSON.stringify(item.title))) : null,
     block(`People waiting on Alex's reply (${openReplies(a.replies).filter(item => !item.kind).length})`, openReplies(a.replies).filter(item => !item.kind).slice(0, 14).map(item =>
       [item.who, item.about, `${item.level.replace("_", " ")}: ${levelMeaning[item.level]}`, `waiting since ${moment(item.since, zone)}`,
         `next reminder ${moment(item.nextAt, zone)}`, item.draft && "draft saved", `id ${item.id}`].filter(Boolean).join(" · "))),

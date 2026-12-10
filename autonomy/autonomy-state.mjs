@@ -53,7 +53,7 @@ export const settingsSchema = z.strictObject({
   meetingPrep: z.boolean().optional().describe("Whether to prepare a brief before each meeting with other people."),
   meetingDebrief: z.boolean().optional().describe("Whether to follow up after each meeting: record what was promised, update the CRM and draft the follow-up."),
   interestFollowUps: z.boolean().optional().describe("Whether to look into something he says he is interested in, once, without being asked."),
-  interestsPerDay: z.number().int().min(0).max(5).optional().describe("How many such follow-ups you may start in a day."),
+  interestsPerDay: z.number().int().min(0).max(5).optional().describe("How many inferred interests you may add in a day."),
   goalCheckInEvery: z.number().int().min(4).max(96).optional().describe("How many steps of background work pass between the short updates you text him about it. 24 when he has not said."),
   goalStepsPerDay: z.number().int().min(4).max(1000).optional().describe("The most steps of background work you may run in one day, across all goals. This is the guard on what long work costs. Raise it when he says to go harder, lower it when he says to slow down."),
   models: modelsSchema.optional(),
