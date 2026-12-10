@@ -6,6 +6,12 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.38.2] - 2026-12-09
+
+### Fixed
+
+- Startup repairs missing local runtimes and browser dependencies and restores packages when the checkout lockfile changes.
+
 ## [0.38.1] - 2026-12-09
 
 ### Added

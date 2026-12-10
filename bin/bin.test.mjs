@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -29,12 +29,18 @@ test("an unknown command exits with 2 and shows the usage", () => {
 test("start reads the settings written for this install", () => {
   const directory = mkdtempSync(join(tmpdir(), "iphone-agent-bin-"));
   try {
+    mkdirSync(join(directory, "bin"));
+    mkdirSync(join(directory, "tools"));
+    copyFileSync(bin, join(directory, "bin", "iphone-ai-agent.mjs"));
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ version }));
+    writeFileSync(join(directory, "tools", "prepare-launch.sh"), 'prepare_launch() { [ -f "$2" ]; }');
+    writeFileSync(join(directory, "main.mjs"), 'console.log(process.env.EA_PROVIDER, process.argv[2]);');
     const env = { ...process.env, AA_CONFIG_DIR: directory };
     delete env.EA_PROVIDER;
-    writeFileSync(join(directory, "env"), "EA_PROVIDER=invalid\n");
-    const run = spawnSync(process.execPath, [bin, "start"], { encoding: "utf8", env });
-    assert.notEqual(run.status, 0);
-    assert.match(run.stdout + run.stderr, /EA_PROVIDER must be openrouter, venice or xfield/);
+    writeFileSync(join(directory, "env"), "EA_PROVIDER=fixture-provider\n");
+    const run = spawnSync(process.execPath, [join(directory, "bin", "iphone-ai-agent.mjs"), "start"], { encoding: "utf8", env });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout.trim(), "fixture-provider run");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -58,4 +64,7 @@ test("the packed files include no test file", () => {
   assert.ok(files.includes("packets/render-packets.mjs"));
   assert.ok(files.includes("providers/create-completion-client.mjs"));
   assert.ok(files.includes("permission/create-choice-judge.mjs"));
+  assert.ok(files.includes("tools/prepare-launch.sh"));
+  assert.ok(files.includes("tools/check-playwright.mjs"));
+  assert.ok(files.includes("tools/check-locked-packages.mjs"));
 });
