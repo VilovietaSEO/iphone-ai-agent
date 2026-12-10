@@ -59,7 +59,7 @@ function allowedUrl(raw) {
 
 export function createFamiliarChromePort({ start } = {}) {
   const launch = start ?? (async signal => {
-    await verify("/usr/bin/codesign", ["--verify", "--strict", "-R", signingRequirement, helper],
+    await verify("/usr/bin/codesign", ["--verify", "--strict", "-R", "=" + signingRequirement, helper],
       { signal, timeout: 5000, env: {} });
     signal?.throwIfAborted();
     const settings = await verify(helper, ["settings"], { signal, timeout: 3000, maxBuffer: 4096, env: {} })
