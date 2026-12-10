@@ -2969,6 +2969,89 @@ test("a saved Tapback preference also suppresses the opening reaction", async ()
   assert.deepEqual(sent, ["I’ll check.", "Done."]);
 });
 
+test("the assistant can choose a native effect only when the transport offers it", async () => {
+  const assistant = createAssistant({
+    mcp: createNullMcpClient(), statePath: "ea/state",
+    async complete(_messages, tools) {
+      if (!tools.some(tool => tool.function.name === "finish_with_message_effect")) return { content: "You did it!" };
+      return call("finish_with_message_effect", { effect: "confetti", text: "You did it!" });
+    },
+  });
+  const prompt = "I finished my first marathon.";
+  assert.equal(await assistant.reply(initialState(), prompt, {}), "You did it!");
+  assert.deepEqual(await assistant.reply(initialState(), prompt, { messageEffects: true }), {
+    messageEffect: { effect: "confetti", text: "You did it!" },
+  });
+});
+
+test("native effect delivery falls back only when the transport confirms no dispatch", async t => {
+  for (const [enabled, outcome, expected] of [
+    [true, "accepted", []], [true, "not-sent", ["You did it!"]], [true, "unknown", []],
+    [false, "not-sent", ["You did it!"]],
+  ]) await t.test(enabled ? outcome : "disabled independently of Tapbacks", async () => {
+    const state = initialState();
+    state.autonomy = { settings: { tapbacks: false, messageEffects: enabled } };
+    const store = ownerReplayStore(state);
+    const sent = [];
+    let effects = 0;
+    const worker = createWorker({ store, initialOwnerSettlement: state,
+      assistant: { async reply(_state, _text, hooks) {
+        assert.equal(hooks.messageEffects, enabled);
+        return { messageEffect: { effect: "confetti", text: "You did it!" } };
+      } },
+      send: async text => { sent.push(text); },
+      sendEffect: async ({ chatId, rowid, text, effect }) => {
+        ++effects;
+        assert.deepEqual({ chatId, rowid, text, effect }, { chatId: 14, rowid: 6, text: "You did it!", effect: "confetti" });
+        assert.equal((await store.load()).state.cursor, 6);
+        return outcome;
+      },
+    });
+    await worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+    await worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+    assert.equal(effects, enabled ? 1 : 0);
+    assert.deepEqual(sent, expected);
+    const history = (await store.load()).state.history.at(-1).assistant;
+    assert.equal(history.includes("receipt unknown"), outcome === "unknown");
+    assert.equal(history.includes("accepted the confetti effect"), outcome === "accepted");
+  });
+});
+
+test("the native effect waits for typing cleanup and checks the preference again", { timeout: 2000 }, async () => {
+  const state = initialState();
+  state.autonomy = { settings: { tapbacks: false, messageEffects: true } };
+  const store = ownerReplayStore(state);
+  const cleaning = Promise.withResolvers();
+  const cleaned = Promise.withResolvers();
+  const sent = [];
+  const effects = [];
+  const worker = createWorker({
+    store, initialOwnerSettlement: state,
+    assistant: { async reply() { return { messageEffect: { effect: "confetti", text: "You did it!" } }; } },
+    presence: {
+      async noticeOwnerText() {},
+      async stopTyping() { cleaning.resolve(); await cleaned.promise; },
+    },
+    send: async text => { sent.push(text); },
+    sendEffect: async effect => { effects.push(effect); return "accepted"; },
+  });
+  const turn = worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+  try {
+    await cleaning.promise;
+    await setImmediate();
+    assert.deepEqual(effects, []);
+    assert.deepEqual(sent, []);
+    const current = await store.load();
+    current.state.autonomy.settings.messageEffects = false;
+    await store.save(current.state, current.revision);
+  } finally {
+    cleaned.resolve();
+    await turn;
+  }
+  assert.deepEqual(effects, []);
+  assert.deepEqual(sent, ["You did it!"]);
+});
+
 test("a relevant payment request exposes only a read-only Link handoff", async () => {
   const calls = [];
   const assistant = createAssistant({
@@ -3130,6 +3213,34 @@ test("reply context inspection matches dispatched inputs after personalization a
   assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
 
+test("the opening model sees whether native effects are available alongside Tapbacks", async () => {
+  for (const enabled of [true, false]) {
+    const state = initialState();
+    state.autonomy = { settings: { tapbacks: true, messageEffects: enabled } };
+    const opening = Promise.withResolvers();
+    const assistant = createAssistant({
+      mcp: createNullMcpClient(), statePath: "ea/state",
+      async complete(messages) {
+        const context = JSON.parse(messages.at(-1).content);
+        opening.resolve({ messageEffects: context.messageEffects, canReact: context.canReact,
+          instructions: messages[0].content });
+        return call("choose_check_in", { text: null });
+      },
+    });
+    const worker = createWorker({
+      store: ownerReplayStore(state), initialOwnerSettlement: state,
+      writeCheckIn: assistant.checkIn, sendEffect: async () => "accepted",
+      react: async () => true, send: async () => {},
+      assistant: { async reply() { await opening.promise; return "Nice work."; } },
+    });
+    await worker.arrive(6, "I just won my first recorded race.", { chatId: 14 });
+    const context = await opening.promise;
+    assert.equal(context.messageEffects, enabled);
+    assert.equal(context.canReact, true);
+    assert.match(context.instructions, /leave that expressive reply to the assistant/u);
+  }
+});
+
 test("a request for a group expense splitter returns the private interactive attachment", async () => {
   const assistant = createAssistant({
     mcp: createNullMcpClient(), statePath: "ea/state",
@@ -3186,6 +3297,7 @@ test("a hotel comparison waits for full source reads before preparing the privat
     },
     async complete(messages, tools) {
       assert.ok(tools.some(tool => tool.function.name === "make_hotel_guide"));
+      assert.ok(tools.some(tool => tool.function.name === "finish_with_message_effect"));
       round++;
       if (round === 1) return call("make_hotel_guide", guide, "no-reads");
       if (round === 2) {
@@ -3209,7 +3321,8 @@ test("a hotel comparison waits for full source reads before preparing the privat
     },
   });
 
-  const result = await assistant.reply(initialState(), "Where should we stay near the station? Compare a few options for those dates.");
+  const result = await assistant.reply(initialState(), "Where should we stay near the station? Compare a few options for those dates.",
+    { messageEffects: true });
   assert.equal(result.format, "html");
   assert.deepEqual(result.hotelGuide, guide);
   assert.match(result.markdown, /USD\s540\.00/u);

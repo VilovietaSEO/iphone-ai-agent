@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { writeMessageAttachment } from "./write-message-attachment.mjs";
+import { effectText } from "./message-effect.mjs";
+import { createNativeMessageEffectSender } from "./native-message-effect.mjs";
 
 import {
   directSendArgs, executiveTextPrefix, imessagePhonePattern,
@@ -73,7 +75,7 @@ export function tapbackFailureReason(failure) {
   return "the Messages tool reported an error";
 }
 
-export function macMessages(binary, owner, { intakeSignal, effectSignal, log = () => {} } = {}) {
+export function macMessages(binary, owner, { intakeSignal, effectSignal, nativeEffectHelper, sendNativeEffect, log = () => {} } = {}) {
   if (!imessagePhonePattern.test(owner)) throw new Error("Invalid assistant owner number.");
   const pending = new Set();
 
@@ -120,14 +122,55 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
     }
   }
 
+  async function directChat(chatId, signal) {
+    const { stdout } = await runCommand(["group", "--chat-id", String(chatId), "--json"], 10_000, signal);
+    const chat = JSON.parse(stdout);
+    if (!isRecord(chat) || typeof chat.service !== "string" || typeof chat.is_group !== "boolean") {
+      throw new Error("Messages chat verification returned an invalid response.");
+    }
+    return chat.service === "iMessage" && chat.is_group === false;
+  }
+
+  async function latestIsOwnerMessage(chatId, rowid, signal) {
+    const latest = await runCommand(["history", "--chat-id", String(chatId), "--limit", "1", "--no-contacts", "--json"], 4_000, signal);
+    const candidate = JSON.parse(latest.stdout.trim());
+    return candidate.id === rowid && candidate.chat_id === chatId && candidate.is_from_me === false &&
+      candidate.is_group === false && candidate.sender === owner;
+  }
+
+  const nativeEffect = sendNativeEffect ?? (nativeEffectHelper ? createNativeMessageEffectSender({
+    helper: nativeEffectHelper,
+    async readHistory(chatId, signal) {
+      const result = await runCommand(["history", "--chat-id", String(chatId), "--limit", "12", "--no-contacts", "--json"], 3_000, signal);
+      return result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+    },
+  }) : undefined);
+
   return {
+    ...(typeof nativeEffect === "function" ? {
+      async sendEffect({ chatId, rowid, text, effect, signal }) {
+        const composed = effectText({ text, effect });
+        if (!isRowId(chatId) || !isRowId(rowid) || !composed) return "not-sent";
+        const signals = [effectSignal, signal].filter(Boolean);
+        const deadline = signals.length ? AbortSignal.any(signals) : undefined;
+        try {
+          if (deadline?.aborted || !await directChat(chatId, deadline) ||
+              !await latestIsOwnerMessage(chatId, rowid, deadline) || deadline?.aborted) return "not-sent";
+        } catch {
+          return "not-sent";
+        }
+        try {
+          const result = await track(Promise.resolve(nativeEffect({ ...composed, owner, chatId, rowid, signal: deadline })));
+          return result === "accepted" || result === "not-sent" ? result : "unknown";
+        } catch {
+          return "unknown";
+        }
+      },
+    } : {}),
     async react(chatId, reaction, rowid) {
       if (!isRowId(chatId) || !isRowId(rowid) || !tapbacks.includes(reaction)) return false;
       try {
-        const latest = await runCommand(["history", "--chat-id", String(chatId), "--limit", "1", "--no-contacts", "--json"], 4_000, effectSignal);
-        const candidate = JSON.parse(latest.stdout.trim());
-        if (candidate.id !== rowid || candidate.chat_id !== chatId || candidate.is_from_me !== false ||
-            candidate.is_group !== false || candidate.sender !== owner) return "unavailable";
+        if (!await latestIsOwnerMessage(chatId, rowid, effectSignal)) return "unavailable";
         await runCommand(["react", "--chat-id", String(chatId), "--reaction", reaction, "--json"], 20_000, effectSignal);
         return true;
       } catch (tapbackFailure) {
@@ -136,12 +179,7 @@ export function macMessages(binary, owner, { intakeSignal, effectSignal, log = (
       }
     },
     async verifyChat(id) {
-      const { stdout } = await runCommand(["group", "--chat-id", String(id), "--json"], 10_000, intakeSignal);
-      const chat = JSON.parse(stdout);
-      if (!isRecord(chat) || typeof chat.service !== "string" || typeof chat.is_group !== "boolean") {
-        throw new Error("Messages chat verification returned an invalid response.");
-      }
-      return chat.service === "iMessage" && chat.is_group === false;
+      return directChat(id, intakeSignal);
     },
     async send(text, attachment, { chatId } = {}) {
       effectSignal?.throwIfAborted();

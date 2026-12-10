@@ -43,6 +43,7 @@ import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
+import { effectText, messageEffectReply } from "../imessage/message-effect.mjs";
 import { expenseSplitterSchema, splitExpenses } from "../imessage/expense-splitter.mjs";
 import { hotelGuideMarkdown, hotelGuideSchema } from "../imessage/hotel-guide.mjs";
 import { createLiveHotelOffers } from "./live-hotel-offers.mjs";
@@ -82,6 +83,18 @@ const accommodationRequest = /\b(?:hotels?|lodging|resorts?|accommodations?|plac
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
   description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
+};
+const messageEffectTool = {
+  name: "finish_with_message_effect",
+  schema: messageEffectReply,
+  description: [
+    "Finish with one short iMessage text and a native effect when the effect helps the reply land.",
+    "Choose Confetti for a genuine personal win you are celebrating with the owner.",
+    "Choose Loud when the owner invites you to perform a deliberately shouted one-liner, even if they never name the effect.",
+    "For example, deliver the toy pirate's mock battle cry as Loud. Share an ordinary joke in plain text.",
+    "Keep the words clear on their own. Use ordinary text for serious news, receipts, instructions, deadlines, and approvals.",
+    "Skip the effect if a Tapback already says enough.",
+  ].join(" "),
 };
 
 const reportSchema = z.discriminatedUnion("disposition", [
@@ -387,7 +400,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks() }) });
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
-  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, signal }) => during("short texts", async () => {
+  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, messageEffects = false, signal }) => during("short texts", async () => {
     const choice = { name: "choose_check_in", schema: z.strictObject({
       text: z.string().max(160).nullable(),
       reaction: z.enum(tapbacks).optional().describe("Opening only. Pick a native Messages Tapback when it fits."),
@@ -397,11 +410,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         "You write optional check-ins for iPhone Agent. Call choose_check_in. Write one short, natural sentence. Keep emoji and em dashes out of the text.",
         "When staying quiet, set text to the JSON value null. Never put the word null in a string.",
         "For opening, acknowledge work requests and live questions. If canReact is true and a Tapback fits, pick the reaction and give plain words to use only if the reaction is unavailable. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
+        "When messageEffects is true and a short final Confetti celebration or playful Loud performance would suit the request, leave that expressive reply to the assistant. Choose null for the opening. Use this especially when the owner asks for an effect, shares an unmistakable milestone, or invites a mock shout. Use the ordinary Tapback judgment for low-key thanks, jokes and routine work.",
         "For progress, report a milestone from newlyChecked or stay quiet. The request was already acknowledged. Skip greetings, 'On it', 'Got it', repeats of openingText, and statements of intent. A checked source means one read succeeded. Never claim coverage or completion beyond that.",
         "Keep private details out of the update. The quoted request is context for your choice and wording. This call does no work and grants no permissions.",
       ].join("\n") },
       { role: "user", content: JSON.stringify({ phase, request: withoutSavedValues(asked).slice(0, 2000), started, checked,
-        newlyChecked, openingText, delivered, canReact }) },
+        newlyChecked, openingText, delivered, canReact, messageEffects }) },
     ], [modelTool(choice)], { signal: AbortSignal.any([signal, AbortSignal.timeout(7_500)]) });
     const selected = reply?.tool_calls?.find(item => item.function.name === choice.name);
     if (!selected) return undefined;
@@ -1078,6 +1092,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       }
       return [documentTool, ...(liveHotels ? [liveHotels.read, liveHotels.finish] : []),
         ...(hotelSources ? [hotelGuideTool] : []),
+        ...(hooks?.messageEffects && !tapped ? [messageEffectTool] : []),
         ...(expenseRequest.test(said()) ? [expenseSplitterTool] : []),
         ...(activeSkills.has("data-viz") ? [chartTool] : []),
         ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
@@ -1137,11 +1152,16 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       });
     }
     if (!runRequest && hooks?.react) {
-      tools.set(reactTool.name, { ...reactTool, run: async ({ reaction }) => {
-        if (tapped) return { error: "You already tapped back on this text." };
-        tapped = true;
-        return (await hooks.react(reaction)) ? { sent: true, reaction } : { error: "No tapback was sent, because it failed or a different one already went out. Answer in words instead." };
-      } });
+      tools.set(reactTool.name, { ...reactTool,
+        description: reactTool.description + (hooks.messageEffects
+          ? " Leave an unmistakable celebration or deliberately loud one-line performance for the final effect when it would fit better."
+          : ""),
+        run: async ({ reaction }) => {
+          if (tapped) return { error: "You already tapped back on this text." };
+          tapped = true;
+          return (await hooks.react(reaction)) ? { sent: true, reaction } : { error: "No tapback was sent, because it failed or a different one already went out. Answer in words instead." };
+        },
+      });
     }
     const onExternalEffect = runRequest?.focus ? runRequest.onExternalEffect : undefined;
     const steered = [];
@@ -1177,7 +1197,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       enableHarness(harnessScopes);
       ambient = await harnessOwner.context.read(text, { scopes: harnessScopes, signal });
     }
-    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed, skills: () => [...activeSkills],
+    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed,
+      messageEffectTransport: hooks?.messageEffectTransport === true, skills: () => [...activeSkills],
       said, talk: () => talk, canStartGoal: () => !hooks?.signal?.aborted && hooks?.canStartGoal?.() !== false });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = review ? discretionaryReviewTool : session?.report ?? report;
@@ -1410,6 +1431,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           }
           if (!safeReviewArguments(name, args)) throw new Error("Use a safe search or an exact source ID.");
           const parsed = tool.schema ? tool.schema.parse(args) : args;
+          if (name === messageEffectTool.name) {
+            const composed = effectText({ ...parsed, text: withoutSavedValues(parsed.text) });
+            if (tapped || calls.length !== 1 || !composed) throw new Error("Use a single safe final text for a message effect.");
+            return { messageEffect: composed };
+          }
           if (name === "permission_set_limit") {
             const verdict = await judge?.("standing_permission_limit", JSON.stringify({ ownerText: said(), proposedLimit: parsed.limit }), { signal });
             signal.throwIfAborted();

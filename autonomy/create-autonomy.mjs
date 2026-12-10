@@ -561,7 +561,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return { confirmed: modelReference(choice) };
   }
 
-  function session({ state, text, task, supported, crmEvidence, onExternalEffect, mayProceed, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
+  function session({ state, text, task, supported, crmEvidence, onExternalEffect, mayProceed, messageEffectTransport, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
     const packetSource = packetGeneration;
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
@@ -872,10 +872,15 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           return { saved: true, ...usualModelState() };
         },
       }, { name: "autonomy_settings", schema: settingsChange,
-        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, Tapbacks on or off when Alex asks to enable or disable message reactions, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
+        description: "Read or change how you run yourself when Alex asks: pause or resume, sweeps and learning on or off, Tapbacks on or off for message reactions, native message effects on or off independently of Tapbacks, how often and during which hours you sweep, the hours you may text him, how many unprompted texts a day, the waits between them, how many steps of background work pass between your updates on it, and how many steps of it you may run in a day. Send only the fields to change. Send no fields to read the current settings.",
         run: async ({ paused: pause, ...changes }) => {
           const changing = pause !== undefined || Object.keys(changes).length > 0;
-          if (Object.hasOwn(changes, "tapbacks") && task) return { error: "Change Tapbacks only in an owner conversation." };
+          if (task && (Object.hasOwn(changes, "tapbacks") || Object.hasOwn(changes, "messageEffects"))) {
+            return { error: "Change Tapbacks and message effects only in an owner conversation." };
+          }
+          if (changes.messageEffects === true && !messageEffectTransport) {
+            return { error: "Native message effects are unavailable on this installation." };
+          }
           if (changing && !await mayGoAhead(`Change how the assistant runs itself: ${JSON.stringify({ ...(pause === undefined ? {} : { paused: pause }), ...changes })}`)) return { error: notAsked };
           const merged = { ...settingsOf(state), ...changes };
           if (merged.sweepStartHour >= merged.sweepEndHour) return { error: "The sweep must start before it ends." };
@@ -886,7 +891,11 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
               const a = autonomyOf(target);
               if (pause === true) a.paused = true;
               if (pause === false) delete a.paused;
-              if (Object.keys(changes).length) a.settings = { ...(a.settings ?? {}), ...changes };
+              if (Object.keys(changes).length) {
+                a.settings = { ...(a.settings ?? {}), ...changes };
+                // Default-off settings must remain readable by the earlier worker after a rollback.
+                if (changes.messageEffects === false) delete a.settings.messageEffects;
+              }
             });
           }
           return { ...(changing ? { saved: true } : {}), paused: paused(), ...settingsOf(state) };

@@ -2,6 +2,7 @@ import { workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { forgetCommand, forgetPreviewReply } from "../privacy/forget-plan.mjs";
 import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
+import { effectText } from "./message-effect.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
@@ -67,6 +68,7 @@ function closingQuestion(markdown) {
 }
 
 export function formatDelivery(body) {
+  if (body?.messageEffect) return [{ text: effectText(body.messageEffect)?.text ?? "" }];
   if (typeof body !== "string") {
     const followUp = body.followUp?.trim() ?? (body.format === "markdown" && body.markdown?.length > 24_000 ? closingQuestion(body.markdown) : undefined);
     return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body },
@@ -116,7 +118,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, forgetPlan, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, sendEffect, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, forgetPlan, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -137,6 +139,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let retryCompactionAt = 0;
   let tapbackFailures = 0;
   let tapbackPreference = true;
+  let effectsPreference = false;
   let tapbacksOffUntil = 0;
   let presenceCleanup;
   let condensing;
@@ -197,6 +200,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   function rememberOwnerSettlement({ cursor, settledOwnerRows, autonomy, forgetSourceRevision: sourceRevision }) {
     forgetSourceRevision = sourceRevision;
     tapbackPreference = autonomy?.settings?.tapbacks !== false;
+    effectsPreference = autonomy?.settings?.messageEffects === true;
     tapbacksOffUntil = autonomy?.tapbackOffUntil ?? 0;
     highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
     ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
@@ -316,7 +320,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     });
   }
 
-  async function deliver(body, attachment, { reportUnknown = true, chatId, previewCode, promptCode, promptRow = highestOfferedOwnerRow } = {}) {
+  async function deliver(body, attachment, { reportUnknown = true, chatId, previewCode, promptCode, promptRow = highestOfferedOwnerRow, effect, effectRow } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
       const text = replyStyle(body ?? "");
@@ -325,6 +329,11 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       const delivery = ++messageDelivery;
       approvalFocus = undefined;
       forgetPreviewFocus = undefined;
+      if (effect && !attachment && !promptCode && !previewCode && effectRow === highestOfferedOwnerRow && typeof sendEffect === "function") {
+        const outcome = await sendEffect({ chatId, rowid: effectRow, text, effect, signal: deadline.signal });
+        if (outcome === "accepted") return "effect-accepted";
+        if (outcome !== "not-sent") throw new Error("Native Messages effect acceptance unknown.");
+      }
       if (chatId === undefined) await send(text, attachment);
       else await send(text, attachment, { chatId });
       if (messageDelivery === delivery && highestOfferedOwnerRow === promptRow) {
@@ -339,16 +348,18 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt, canSend = () => true) {
+  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt, effectOptions, canSend = () => true) {
     const accepted = [];
     for (const part of parts) {
       if (!canSend()) break;
       const receipt = await deliver(part.text, part.attachment, {
         chatId, ...(accepted.length === parts.length - 1 ? permissionPrompt : {}),
+        ...(parts.length === 1 ? effectOptions : {}),
       });
-      if (receipt !== "accepted") break;
+      if (receipt !== "accepted" && receipt !== "effect-accepted") break;
       // The attachment formatter can change the caption when it falls back to Markdown.
-      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text));
+      const text = part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text);
+      accepted.push(receipt === "effect-accepted" ? `${text}\n[Messages accepted the ${effectOptions.effect} effect.]` : text);
     }
     const acceptedParts = accepted.length;
     const totalParts = parts.length;
@@ -445,6 +456,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       await reaction;
       await presence.stopTyping();
     }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
+    return presenceCleanup;
   }
 
   function publishHarnessApproval({ actor, name, args, signal }, origin) {
@@ -707,6 +719,8 @@ ${link}`);
     const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), checkIns, inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
     const originChat = Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined;
+    const messageEffectTransport = Boolean(originChat && typeof sendEffect === "function");
+    const messageEffects = visualPresence && messageEffectTransport && workerState.autonomy?.settings?.messageEffects === true;
     if (harnessContinuation && originChat) {
       turn.harnessWaits = 0;
       turn.harnessReply = Promise.withResolvers();
@@ -756,7 +770,7 @@ ${link}`);
     };
     timing.modelStarted = performance.now();
     try {
-      answer = await assistant.reply(proposedWorkerState, text, { onProgress,
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress, messageEffects, messageEffectTransport,
         deliveredMessages: checkIns.delivered,
         skillsLoaded: (names, revisions) => {
           let announced = skillNotices.get(originChat);
@@ -909,7 +923,7 @@ ${link}`);
     }
     let observed = committed.state;
     await checkIns.settled();
-    clearPresence(rowid, reactionDispatched ? gesture.sent : undefined);
+    const retiringPresence = clearPresence(rowid, reactionDispatched ? gesture.sent : undefined) ?? presenceCleanup;
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
@@ -919,7 +933,14 @@ ${link}`);
       : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
       const current = () => committed.state.forgetSourceRevision === forgetSourceRevision;
-      const delivery = await deliverAnswer(answer, undefined, permissionChat, permissionPrompt, current);
+      const pick = effectText(answer?.messageEffect);
+      const canTryEffect = current() && pick && messageEffects && !reactionDispatched && !earlier.some(item => item.reaction) &&
+        !absorbed.length && !permissionPrompt && !continuation;
+      if (canTryEffect) await retiringPresence;
+      const freshAllowsEffect = canTryEffect && rowid === highestOfferedOwnerRow &&
+        await store.load().then(({ state }) => state.autonomy?.settings?.messageEffects === true, () => false);
+      const delivery = await deliverAnswer(answer, undefined, pick ? originChat : permissionChat, permissionPrompt,
+        freshAllowsEffect ? { effect: pick.effect, effectRow: rowid } : undefined, current);
       timing.sent = performance.now();
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
@@ -1070,7 +1091,11 @@ ${link}`);
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     // Opening Messages for typing, read receipts or a Tapback would steal focus from the desktop target.
     const visualPresence = !approval && !permission && !forgetting && !preservesDesktop(text);
-    const checkIns = startTurnCheckIns({ asked: text, write: approval || permission || forgetting ? undefined : writeCheckIn,
+    const writeOpening = !approval && !permission && !forgetting && writeCheckIn
+      ? input => writeCheckIn({ ...input, messageEffects: visualPresence && effectsPreference &&
+        Number.isSafeInteger(origin.chatId) && origin.chatId > 0 && typeof sendEffect === "function" })
+      : undefined;
+    const checkIns = startTurnCheckIns({ asked: text, write: writeOpening,
       react: visualPresence && react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
           !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
         if (!current() || !tapbackPreference || tapbacksOffUntil > now() || tapbackFailures) return false;

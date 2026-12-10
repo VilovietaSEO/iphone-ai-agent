@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,6 +215,32 @@ test("launch repairs once with the existing installer and starts only after depe
   run();
   assert.deepEqual((await readFile(join(root, "repairs"), "utf8")).trimEnd().split("\n"),
     Array(3).fill(`--dependencies-only ${root}/settings/custom.env`));
+});
+
+test("native effects readiness is independent and their absence keeps normal startup available", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-effects-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const entry = fileURLToPath(new URL("./check-local-capabilities.mjs", import.meta.url));
+  const helper = join(root, "message-effect");
+  const probe = effect => spawnSync(process.execPath, [entry, join(root, "settings.env"), "--enabled-only"], {
+    env: { ...process.env, EA_CODE_HARNESS: "0", EA_MESSAGE_EFFECTS: effect,
+      EA_MESSAGE_EFFECT_HELPER: effect === "1" ? helper : "" }, encoding: "utf8",
+  });
+  const missing = probe("1");
+  assert.equal(missing.status, 0);
+  assert.match(missing.stderr, /Native Messages effects are unavailable/);
+  assert.doesNotMatch(missing.stdout + missing.stderr, /local sandbox/);
+  const disabled = probe("0");
+  assert.equal(disabled.status, 0);
+  assert.doesNotMatch(disabled.stdout + disabled.stderr, /Native Messages|local sandbox/);
+
+  if (process.platform !== "darwin") return;
+  await writeFile(helper, '#!/bin/sh\ncase "$1" in\n--worker) printf "blocked_before_send invalid_request\\n"; exit 2;;\n--readiness) printf "desktop_ready\\n";;\n*) exit 1;;\nesac\n', { mode: 0o700 });
+  const available = probe("1");
+  assert.equal(available.status, 0);
+  assert.match(available.stdout, /Native Messages effect helper passed its startup check/);
+  assert.match(available.stdout, /Messages desktop can be checked/);
+  assert.doesNotMatch(available.stdout + available.stderr, /local sandbox/);
 });
 
 test("the readiness check rejects a stale transitive package even if the direct dependency is current", async t => {
