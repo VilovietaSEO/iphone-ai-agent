@@ -1,3 +1,4 @@
+import { workUnderCleanup } from "../../privacy/reviewed-work-cleanup.mjs";
 import { z } from "zod";
 import { durableTextIsSafe } from "../../durable-memory/check-durable-text.mjs";
 import { readOfferSources } from "./proactive-offers.mjs";
@@ -8,7 +9,7 @@ const startWords = new Set(["start", "start it", "draft it", "build it", "yes", 
 const hideWords = new Set(["hide", "hide it", "dismiss it"]);
 
 function resolveOffer(state, text, choice, at) {
-  const active = (state.autonomy?.offers ?? []).filter(item => item.status === "offered" && item.expiresAt > at);
+  const active = (state.autonomy?.offers ?? []).filter(item => item.status === "offered" && item.expiresAt > at && !workUnderCleanup(state, "offer", item.id));
   const said = normalized(text);
   const exact = active.filter(item => [
     `${choice} ${normalized(item.title)}`,
@@ -33,8 +34,9 @@ export function respondToOfferTool({ state, now, mutate, ownerText, mcp, complet
       const offer = resolveOffer(state, said, choice, now());
       if (!offer || offer.id !== id) return { error: "The reply does not identify one current offer. Ask which offer they mean." };
       const stillActive = () => !signal?.aborted && canStart?.() !== false && ownerText() === said &&
-        state.autonomy?.offers?.some(item => item.id === id && item.status === "offered" && item.expiresAt > now());
+        !workUnderCleanup(state, "offer", id) && state.autonomy?.offers?.some(item => item.id === id && item.status === "offered" && item.expiresAt > now());
       const save = (status, reason) => mutate(target => {
+        if (workUnderCleanup(target, "offer", id)) return;
         const saved = target.autonomy?.offers?.find(item => item.id === id && item.status === "offered" && item.expiresAt > now());
         if (saved) Object.assign(saved, { status, ...(reason ? { reason } : {}) });
       });

@@ -39,7 +39,7 @@ export async function distillDurableFacts({
     }
 
     checkCurrent();
-    const ownerWords = () => exchanges.map(({ seq, at, user }) => {
+    const ownerWords = () => exchanges.filter(turn => !turn.excludeFromLearning).map(({ seq, at, user }) => {
       const clean = scrub(user);
       return { seq, at, user: clean === user ? ownerEvidenceText(user) : "" };
     });

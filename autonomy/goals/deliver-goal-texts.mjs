@@ -1,3 +1,4 @@
+import { workUnderCleanup } from "../../privacy/reviewed-work-cleanup.mjs";
 import { wallTime } from "../schedules.mjs";
 import { goalDelivery, goalOutcome, goalReady, goalRevision, goalStatus } from "./goal.mjs";
 
@@ -12,7 +13,7 @@ export function createGoalDelivery({ store, serial, work, gate, zone, now, log, 
     await serial(async () => {
       const { state, revision } = await store.load();
       if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
-      const waiting = (state.autonomy?.goals ?? []).filter(updateWaiting);
+      const waiting = (state.autonomy?.goals ?? []).filter(goal => updateWaiting(goal) && !workUnderCleanup(state, "goal", goal.id));
       if (!waiting.length) return;
       const updates = new Map(waiting.map(goal => [goal.id, goal.update]));
       for (const goal of waiting) delete goal.update;
@@ -41,7 +42,7 @@ async function deliver() {
   await serial(async () => {
     const { state, revision } = await store.load();
     if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
-    const ready = (state.autonomy?.goals ?? []).filter(goalReady);
+    const ready = (state.autonomy?.goals ?? []).filter(goal => goalReady(goal) && !workUnderCleanup(state, "goal", goal.id));
     for (const id of attachmentRetryAt.keys()) {
       if (!ready.some(goal => goal.id === id)) attachmentRetryAt.delete(id);
     }

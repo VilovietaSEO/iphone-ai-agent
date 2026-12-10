@@ -6,7 +6,7 @@ import { createDurableStore } from "./create-durable-store.mjs";
 import { createRecentMemoryCapture } from "./create-recent-memory-capture.mjs";
 import { distillDurableFacts } from "./distill-durable-facts.mjs";
 
-export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkillFor, scrub, signal, log = () => {}, timeoutSignal }) {
+export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkillFor, scrub, signal, log = () => {}, timeoutSignal, ownerTurnIsCurrent }) {
   let database;
   let store;
   try {
@@ -31,6 +31,7 @@ export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkil
   let closed = false;
   let closing;
   let discarding;
+  let reviewedSourceCleanup = false;
 
   function track(job) {
     const tracked = job.finally(() => jobs.delete(tracked));
@@ -70,7 +71,7 @@ export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkil
     if (!pendingRedactions.length) return;
     const deleted = store.forget(text => pendingRedactions.reduce((value, rewrite) => rewrite(value), text));
     pendingRedactions = [];
-    generation = newGeneration();
+    if (!reviewedSourceCleanup) generation = newGeneration();
     return track(exporter.refresh({ forget: forget || deleted > 0 }));
   }
 
@@ -135,7 +136,12 @@ export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkil
       return through;
     },
     captureOwnerTurn(turn, callerSignal) {
-      return track(admit(callerSignal).capture.captureOwnerTurn(turn, callerSignal));
+      const admitted = admit(callerSignal);
+      return track(Promise.resolve().then(async () => {
+        if (admitted.scope.aborted || callerSignal?.aborted) return { status: "failed", added: 0, superseded: 0, dropped: 0 };
+        if (ownerTurnIsCurrent && !await ownerTurnIsCurrent(turn)) return { status: "deferred", added: 0, superseded: 0, dropped: 0 };
+        return admitted.capture.captureOwnerTurn(turn, callerSignal);
+      }));
     },
     captureRecentMemory(readRecent) {
       return track(admit().capture.captureRecentMemory(readRecent));
@@ -164,6 +170,40 @@ export function createDurableMemory({ dataDir, notesDatabase, complete, loadSkil
           if (!scope.aborted && !closed) await exporter.refresh();
         }
       });
+    },
+    async fenceReviewedSources(cleanup) {
+      if (closed || pendingRedactions.length || reviewedSourceCleanup) throw new Error("Durable memory is unavailable for reviewed cleanup.");
+      reviewedSourceCleanup = true;
+      generation.controller.abort();
+      try {
+        return await cleanup();
+      } finally {
+        reviewedSourceCleanup = false;
+        if (!closed && !pendingRedactions.length) generation = newGeneration();
+      }
+    },
+    async verifyReviewedFacts(targets) {
+      if (closed || pendingRedactions.length || !targets.length || !await exporter.verify().catch(() => false)) {
+        return { complete: false, targets: [] };
+      }
+      const clean = store.verifyReviewedFacts(targets);
+      return { complete: clean.length === targets.length, targets: clean };
+    },
+    async removeReviewedFacts(targets, stamp) {
+      if (closed || pendingRedactions.length) throw new Error("Durable memory is unavailable for reviewed cleanup.");
+      // The coordinator must fence the source turns and other writers before calling this owner.
+      const removed = store.removeReviewedFacts(targets, stamp);
+      generation.controller.abort();
+      exportGeneration++;
+      try {
+        await track(exporter.refresh({ forget: true }));
+      } catch (error) {
+        await discardExport();
+        throw error;
+      } finally {
+        if (!closed && !reviewedSourceCleanup) generation = newGeneration();
+      }
+      return removed;
     },
     async forget(rewrite) {
       if (closed) return;

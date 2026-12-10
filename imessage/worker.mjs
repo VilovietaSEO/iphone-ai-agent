@@ -1,3 +1,5 @@
+import { workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
+import { forgetCommand, forgetPreviewReply } from "../privacy/forget-plan.mjs";
 import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
@@ -114,7 +116,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, forgetPlan, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -144,6 +146,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   const pendingApprovalRevocations = new Set();
   let highestOfferedOwnerRow = 0;
   let approvalFocus;
+  let forgetPreviewFocus;
+  const pendingForgetChanges = new Map();
+  let forgetSourceRevision;
   let messageDelivery = 0;
   let activePresence;
   let ownerSettlement;
@@ -189,11 +194,15 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return shutdownPromise;
   }
 
-  function rememberOwnerSettlement({ cursor, settledOwnerRows, autonomy }) {
+  function rememberOwnerSettlement({ cursor, settledOwnerRows, autonomy, forgetSourceRevision: sourceRevision }) {
+    forgetSourceRevision = sourceRevision;
     tapbackPreference = autonomy?.settings?.tapbacks !== false;
     tapbacksOffUntil = autonomy?.tapbackOffUntil ?? 0;
     highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
     ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
+    for (const rowid of pendingForgetChanges.keys()) {
+      if (ownerRowSettled(ownerSettlement, rowid)) pendingForgetChanges.delete(rowid);
+    }
   }
   if (initialOwnerSettlement) rememberOwnerSettlement(initialOwnerSettlement);
 
@@ -209,6 +218,9 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
         else delete state.settledOwnerRows;
       }
       const saved = await store.save(state, revision);
+      if (saved.state.forgetSourceRevision !== forgetSourceRevision) {
+        for (const turn of ownerTurns.values()) turn.checkIns.close();
+      }
       rememberOwnerSettlement(saved.state);
       for (const rowid of rows ?? []) pendingOwnerRows.delete(rowid);
       harnessContinuation?.permissionChanged(saved.state);
@@ -304,7 +316,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     });
   }
 
-  async function deliver(body, attachment, { reportUnknown = true, chatId, promptCode, promptRow = highestOfferedOwnerRow } = {}) {
+  async function deliver(body, attachment, { reportUnknown = true, chatId, previewCode, promptCode, promptRow = highestOfferedOwnerRow } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
       const text = replyStyle(body ?? "");
@@ -312,10 +324,12 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       // A later outbound message removes focus, even if its delivery is uncertain.
       const delivery = ++messageDelivery;
       approvalFocus = undefined;
+      forgetPreviewFocus = undefined;
       if (chatId === undefined) await send(text, attachment);
       else await send(text, attachment, { chatId });
-      if (promptCode && messageDelivery === delivery && highestOfferedOwnerRow === promptRow) {
-        approvalFocus = { code: promptCode, chatId, ownerRow: promptRow };
+      if (messageDelivery === delivery && highestOfferedOwnerRow === promptRow) {
+        if (previewCode) forgetPreviewFocus = { code: previewCode, chatId, ownerRow: promptRow };
+        if (promptCode) approvalFocus = { code: promptCode, chatId, ownerRow: promptRow };
       }
       return "accepted";
     } catch {
@@ -325,9 +339,10 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt) {
+  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt, canSend = () => true) {
     const accepted = [];
     for (const part of parts) {
+      if (!canSend()) break;
       const receipt = await deliver(part.text, part.attachment, {
         chatId, ...(accepted.length === parts.length - 1 ? permissionPrompt : {}),
       });
@@ -484,11 +499,11 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return track((async () => {
       const canProceed = async () => {
         const { state } = await store.load();
-        return !closing && !pendingApprovalRevocations.size && permissionRouter.canDispatch(state, request);
+        return !closing && !pendingApprovalRevocations.size && !pendingForgetChanges.size && permissionRouter.canDispatch(state, request);
       };
       const canRetain = async () => {
         const { state } = await store.load();
-        return !closing && !pendingApprovalRevocations.size && permissionRouter.canRetainSession(state, request);
+        return !closing && !pendingApprovalRevocations.size && !pendingForgetChanges.size && permissionRouter.canRetainSession(state, request);
       };
       const result = await canProceed()
         ? await permissionRouter.execute(request, deadline.signal, canProceed, canRetain)
@@ -512,7 +527,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     })().catch(() => log("Permission action settlement became unavailable.")));
   }
 
-  async function receive(rowid, text, origin, timing, checkIns, visualPresence, permission) {
+  async function receive(rowid, text, origin, timing, checkIns, visualPresence, permission, forgetting) {
     const readVersion = serialRunning ? null : serialVersion;
     const { state: workerState, revision } = await store.load();
     const readSerialVersion = !serialRunning && readVersion === serialVersion ? readVersion : null;
@@ -520,6 +535,19 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     deadline.signal.throwIfAborted();
     if (ownerRowSettled(workerState, rowid)) {
       pendingOwnerRows.delete(rowid);
+      return;
+    }
+    if (forgetting) {
+      await forgetPlan({ command: forgetting, state: workerState, revision, rowid, chatId: origin.chatId,
+        commit: async (...args) => {
+          const saved = await commitOwnerState(...args);
+          loop?.observe(saved.state);
+          return saved;
+        },
+        load: () => store.load(),
+        send: (body, options) => deliver(body, undefined, { ...options, chatId: origin.chatId, promptRow: rowid }),
+        signal: deadline.signal,
+        revoked: () => [...pendingForgetChanges].some(([newerRow, chatId]) => newerRow > rowid && chatId === origin.chatId) });
       return;
     }
     const approval = ownerApprovalCommand(text);
@@ -539,7 +567,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
         await permissionRouter.prepare(permission.adapter, {}, { signal: deadline.signal });
       const result = permission.action === "check"
         ? proposal
-          ? permissionRouter.route(workerState, proposal, origin.chatId, undefined, "ask")
+          ? permissionRouter.route(workerState, proposal, origin.chatId, workerState.forgetSourceRevision, "ask")
           : { text: "The local permission check is unavailable." }
         : permissionRouter.command(workerState, permission, origin.chatId);
       const saved = await commitOwnerState(workerState, revision, [rowid]);
@@ -663,7 +691,7 @@ ${link}`);
       return gesture.sent;
     } : undefined;
     const onProgress = names => { steps.push(...names); checkIns.onProgress(names); };
-    const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
+    const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), checkIns, inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
     const originChat = Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined;
     if (harnessContinuation && originChat) {
@@ -789,6 +817,7 @@ ${link}`);
     turn.working = false;
     const absorbed = [...turn.taken, ...turn.stops];
     const said = [text, ...absorbed.map(item => item.text)].join("\n");
+    let archivedUser = said;
     let tapbackText = answer.tapback ? `[You answered with a ${answer.tapback} tapback and no text.]` : "";
     const pending = "[Messages receipt pending. Acceptance is unknown until recorded.]";
     const receivedAt = timing.receivedAt;
@@ -809,14 +838,17 @@ ${link}`);
       if (parallelRequests && (readSerialVersion === null || version !== readSerialVersion + 1)) {
         const latest = await store.load();
         expected = latest.revision;
+        const privacyChanged = originalWorkerState.forgetSourceRevision !== latest.state.forgetSourceRevision;
         const merged = mergeOwnerTurn(originalWorkerState, proposedWorkerState, latest.state);
         const valid = stateSchema.safeParse(merged.state);
-        state = valid.success ? valid.data : latest.state;
-        if (merged.conflict || !valid.success) {
+        state = privacyChanged || !valid.success ? latest.state : valid.data;
+        if (privacyChanged || merged.conflict || !valid.success) {
           continuation = undefined;
-          answer = "Another request changed the same saved information while I was working. I kept the current version.";
+          answer = privacyChanged ? "A Forget request changed the information I was using. I stopped this reply."
+            : "Another request changed the same saved information while I was working. I kept the current version.";
+          if (privacyChanged) archivedUser = "[Request preceded a Forget cleanup.]";
           tapbackText = "";
-          Object.assign(pair, historyPair(receivedAt, pair.user, pending));
+          Object.assign(pair, historyPair(receivedAt, privacyChanged ? archivedUser : pair.user, pending));
         }
       }
       if (answer?.standingGrantLimitChange && permissionRouter) {
@@ -830,7 +862,7 @@ ${link}`);
       }
       if (answer?.permissionReview && permissionRouter) {
         const mode = pendingApprovalRevocations.size ? "ask" : ownerApprovalMode(state);
-        const result = permissionRouter.route(state, answer.permissionReview, origin.chatId, undefined, mode);
+        const result = permissionRouter.route(state, answer.permissionReview, origin.chatId, originalWorkerState.forgetSourceRevision, mode);
         permissionDispatch = result.dispatch;
         if (result.promptCode) permissionPrompt = { promptCode: result.promptCode, promptRow: rowid };
         permissionChat = origin.chatId;
@@ -868,12 +900,13 @@ ${link}`);
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
-    const earlier = checkIns.delivered();
+    const earlier = archivedUser === said ? checkIns.delivered() : [];
     const earlierText = earlier.map(item => item.reaction
       ? `[At ${item.at}, Messages accepted the ${item.reaction} Tapback.]`
       : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
-      const delivery = await deliverAnswer(answer, undefined, permissionChat, permissionPrompt);
+      const current = () => committed.state.forgetSourceRevision === forgetSourceRevision;
+      const delivery = await deliverAnswer(answer, undefined, permissionChat, permissionPrompt, current);
       timing.sent = performance.now();
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;
@@ -888,7 +921,7 @@ ${link}`);
         const readback = parallelRequests && version !== committed.version + 1 ? await store.load() : committed;
         const finalState = structuredClone(readback.state);
         const row = parallelRequests ? finalState.history.find(item => item.sourceRow === rowid) : finalState.history.at(-1);
-        if (!row || row.assistant !== pending) return null;
+        if (!row || row.assistant !== pending || finalState.forgetSourceRevision !== committed.state.forgetSourceRevision) return null;
         row.assistant = sentText;
         boundHistory(finalState, receivedAt);
         return store.save(finalState, readback.revision);
@@ -906,9 +939,12 @@ ${link}`);
       }
     } else if (earlierText) transcriptText = earlierText;
     loop?.observe(observed);
-    const persistedTurn = await transcript?.append({ at: receivedAt, user: said, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed);
+    const appendTranscript = async () => committed.state.forgetSourceRevision === forgetSourceRevision
+      ? await transcript?.append({ at: receivedAt, user: archivedUser, tools: steps, assistant: transcriptText }).catch(transcriptWriteFailed)
+      : null;
+    const persistedTurn = transcript ? await (parallelRequests ? serial(appendTranscript) : appendTranscript()) : null;
     const { seq, at, user } = persistedTurn ?? {};
-    if (captureOwnerTurn && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
+    if (captureOwnerTurn && archivedUser === said && !closing && Number.isSafeInteger(seq) && seq > 0 && Number.isSafeInteger(at) && typeof user === "string") {
       void track(Promise.resolve().then(() => {
         if (!captureShutdown.signal.aborted) return captureOwnerTurn({ seq, at, user }, captureShutdown.signal);
       }).catch(() => log("Explicit durable memory capture did not finish.")));
@@ -994,12 +1030,18 @@ ${link}`);
     const approval = ownerApprovalCommand(text);
     const intent = approvalFocus && approvalFocus.chatId === origin.chatId && approvalFocus.ownerRow === previousOwnerRow &&
       rowid > previousOwnerRow ? naturalPermissionIntent(text) : null;
-    const permission = permissionRouter && (permissionCommand(text) ?? (intent && { ...intent, code: approvalFocus.code }));
+    const ownerText = origin.ownerText === undefined ? text : origin.ownerText;
+    const forgetting = forgetPlan && typeof ownerText === "string" && (forgetCommand(ownerText) ??
+      forgetPreviewReply(ownerText, forgetPreviewFocus, origin.chatId, previousOwnerRow, rowid));
+    const permission = !forgetting && permissionRouter && (permissionCommand(text) ?? (intent && { ...intent, code: approvalFocus.code }));
+    if ((forgetting?.action === "withdraw" || forgetting?.action === "preview") && Number.isSafeInteger(origin.chatId)) {
+      pendingForgetChanges.set(rowid, origin.chatId);
+    }
     const trimmed = text.trim();
     if ((approval?.mode === "ask" || permission?.action === "revoke") && (!ownerSettlement || !ownerRowSettled(ownerSettlement, rowid))) {
       pendingApprovalRevocations.add(rowid);
     }
-    const exclusive = approval || permission || publishSite && publishRequest.test(trimmed) ||
+    const exclusive = approval || permission || forgetting || publishSite && publishRequest.test(trimmed) ||
       countGmail && gmailStatusRequest.test(trimmed) ||
       connectGmail && (gmailConnectRequest.test(trimmed) || gmailLinkRequest.test(trimmed)) ||
       !autonomy && (preferenceCommand.test(trimmed) || standingNoticeFeedback.test(trimmed) || preferenceStatus.test(trimmed));
@@ -1014,8 +1056,8 @@ ${link}`);
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     // Opening Messages for typing, read receipts or a Tapback would steal focus from the desktop target.
-    const visualPresence = !approval && !permission && !preservesDesktop(text);
-    const checkIns = startTurnCheckIns({ asked: text, write: approval || permission ? undefined : writeCheckIn,
+    const visualPresence = !approval && !permission && !forgetting && !preservesDesktop(text);
+    const checkIns = startTurnCheckIns({ asked: text, write: approval || permission || forgetting ? undefined : writeCheckIn,
       react: visualPresence && react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
           !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
         if (!current() || !tapbackPreference || tapbacksOffUntil > now() || tapbackFailures) return false;
@@ -1051,7 +1093,7 @@ ${link}`);
         if (!pendingOwnerRows.has(rowid)) return;
         if (steered && parallelRequests) notice();
         timing.started = performance.now();
-        completion = await receive(rowid, text, origin, timing, checkIns, visualPresence, permission);
+        completion = await receive(rowid, text, origin, timing, checkIns, visualPresence, permission, forgetting);
         return completion;
       } finally {
         checkIns.close();
@@ -1099,7 +1141,7 @@ ${link}`);
   }
 
   const activeSchedules = state => state.tasks
-    .filter(task => task.enabled && !(task.origin === "self" && state.autonomy?.paused))
+    .filter(task => task.enabled && !workUnderCleanup(state, "schedule", task.id) && !(task.origin === "self" && state.autonomy?.paused))
     .sort((a, b) => a.nextAt - b.nextAt);
 
   function scheduledTick() {
@@ -1127,11 +1169,12 @@ ${link}`);
     const { original, task } = selected;
     const expectedAt = task.nextAt;
     const firedAt = now();
-    const isCurrent = state => isDeepStrictEqual(task, activeSchedules(state).find(item => item.id === task.id));
+    const isCurrent = state => original.forgetSourceRevision === state.forgetSourceRevision &&
+      isDeepStrictEqual(task, activeSchedules(state).find(item => item.id === task.id));
     const checkCurrent = async () => {
       deadline.signal.throwIfAborted();
       const { state } = await store.load();
-      return !closing && isCurrent(state);
+      return !closing && !pendingForgetChanges.size && isCurrent(state);
     };
     const runState = structuredClone(original);
     let result;
@@ -1189,7 +1232,7 @@ ${link}`);
       if (notice && body) scheduledTask.recentNotices = [...(scheduledTask.recentNotices ?? []).slice(-15), notice];
       if (body) recordActivity(state, firedAt, `Scheduled update — ${scheduledTask.title}`);
       const gated = Boolean(body && loop && scheduledTask.origin === "self");
-      if (gated) loop.propose(state, { kind: "watch", message: body, key: notice ?? eventKey(`${scheduledTask.id}:${firedAt}`) });
+      if (gated) loop.propose(state, { kind: "watch", message: body, scheduleRun: { id: scheduledTask.id, at: firedAt }, key: notice ?? eventKey(`${scheduledTask.id}:${firedAt}`) });
       deadline.signal.throwIfAborted();
       const committed = await store.save(state, revision);
       deadline.signal.throwIfAborted();

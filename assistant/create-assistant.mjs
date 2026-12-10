@@ -1,3 +1,4 @@
+import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { createHash } from "node:crypto";
 import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
@@ -991,16 +992,17 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         } };
       tools.set(searchTools.name, searchTools);
     }
-    const working = workingContext(state, now());
+    const working = workingContext(workVisibleDuringCleanup(state), now());
     const context = () => {
       const workerStateCheckpoint = state.checkpoint;
+      const ownerContextText = typeof ownerContext === "function" ? ownerContext() : ownerContext;
       return {
         ...(Object.keys(ambient).length ? { relevantLocalContext: ambient } : {}),
         label: promptRunRole ? `AA runtime context data for this ${promptRunRole}` : "AA runtime context data",
         time: new Date(now()).toISOString(),
         timeZone: state.zone,
         ...(!runRequest && session?.usualModelState ? { modelSettings: session.usualModelState() } : {}),
-        ...(ownerContext ? { reviewedOwnerContext: ownerContext } : {}),
+        ...(ownerContextText ? { reviewedOwnerContext: ownerContextText } : {}),
         ...(working ? { workingContext: working } : {}),
         ...(transcriptView?.recentRequestTimes?.length ? {
           recentRequestTimes: transcriptView.recentRequestTimes,
