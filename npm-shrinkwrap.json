@@ -1,12 +1,12 @@
 {
   "name": "iphone-ai-agent",
-  "version": "0.40.4",
+  "version": "0.40.5",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "iphone-ai-agent",
-      "version": "0.40.4",
+      "version": "0.40.5",
       "license": "SEE LICENSE IN LICENSE",
       "dependencies": {
         "docx": "9.16.2",

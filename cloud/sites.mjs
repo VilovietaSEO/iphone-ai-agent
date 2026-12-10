@@ -29,7 +29,7 @@ const service = z.string().min(1).max(40);
 const records = ".records";
 const general = "general";
 const reserved = [general, "workbench"];
-const npmInstall = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"];
+const npmInstall = ["ci", "--include=dev", "--include=optional", "--ignore-scripts", "--no-audit", "--no-fund"];
 const missingNpmLock = "A package-lock.json or npm-shrinkwrap.json is needed for a reproducible npm install.";
 
 async function hasNpmLock(directory) {
@@ -555,7 +555,7 @@ export function createSites({
       const projectTask = { name: "site_project_task",
         schema: z.strictObject({ project, task: z.enum(["install", "build", "test", "lint", "typecheck"]),
           timeoutSeconds: z.number().int().min(10).max(600).optional() }),
-        description: "Run npm ci from the lockfile with lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. Uses Proceed mode for owner-requested work or a standing local-project-build permission. Keeps service tokens out of the build environment.",
+        description: "Install locked project packages, including development and optional dependencies, with npm lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. Uses Proceed mode for owner-requested work or a standing local-project-build permission. Keeps service tokens out of the build environment.",
         run: safely(async ({ project: name, task, timeoutSeconds = 120 }) => {
           const place = await folder(name, named());
           if (!place) return { error: noProject };
