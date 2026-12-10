@@ -5294,7 +5294,7 @@ test("daytime review status reports its next local slot and respects pause witho
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };
-  const finding = { disposition: "look", evidence: ["source"], eventKey: "fixture changed",
+  const finding = { disposition: "look", evidenceId: "source", eventKey: "fixture changed",
     message: "The benchmark now includes the long-input case.",
     nextStep: "I can run our sample against that baseline." };
   const benchmark = "https://example.com/benchmark";

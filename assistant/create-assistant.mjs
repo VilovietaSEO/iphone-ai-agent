@@ -88,8 +88,7 @@ const discretionaryReviewTool = {
       message: z.string().trim().min(1).max(880).describe("What changed, why it matters to the owner, and the original source link when available."),
       nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
-      evidence: z.array(z.string().min(1).max(160).describe("Copy the exact evidenceId field returned with a source read."))
-        .min(1).max(8).describe("JSON array of evidenceId strings. Put URLs and explanations in message."),
+      evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
     }),
   ]),
 };
@@ -1385,8 +1384,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
               const finalRead = id => reviewReads.has(id) && !reviewEmptyExtracts.has(id) &&
                 !["search_serp", "search_serp_status", "news_search", "youtube_harvest", "crm_person_search",
                   "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"].includes(reviewReads.get(id));
-              if (["look", "decide"].includes(parsed.disposition) && parsed.evidence?.length &&
-                  parsed.evidence.every(id => reviewReads.has(id)) && parsed.evidence.some(finalRead)) {
+              if (["look", "decide"].includes(parsed.disposition) && finalRead(parsed.evidenceId)) {
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
