@@ -31,7 +31,7 @@ import { prefetchConnectedContext } from "../adapters/contact-prefetch.mjs";
 import { buildTail, compose, describeSettings, runHeader } from "../packets/extra-context.mjs";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { goAheadKind, goAheadVerdict, standingRules } from "../permission/create-go-ahead.mjs";
-import { availabilityMeetings, deliveryWindow, eventKey, localDay, rollUp, submit } from "./unprompted-text-gate.mjs";
+import { availabilityMeetings, deliveryWindow, eventKey, localDay, queuedReviewDelivery, rollUp, submit } from "./unprompted-text-gate.mjs";
 import { discretionaryReviewSlot, isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, nextDiscretionaryReviewSlot, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
 import { recordActivity } from "./todos.mjs";
 import { canDraftSkills, draftSkill, skillDraftSchema } from "../skill-system/skills.mjs";
@@ -417,12 +417,16 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         status: !discretionaryReviews ? "disabled" : a.paused ? "paused" : "enabled",
         next: enabled ? when(nextDiscretionaryReviewSlot(at, zone)) : null,
         due: enabled && due !== null && (latest?.slot ?? -1) < due ? when(due) : null,
-        recent: recent.slice(-6).map(item => ({
-          slot: when(item.slot), outcome: item.outcome, finished: when(item.finishedAt), sources: item.sources ?? [],
-          ...(item.reason ? { reason: item.reason } : {}),
-          ...(item.delivery ? { delivery: item.delivery, deliveryAt: when(item.deliveryAt) } : {}),
-        })),
-        receiptMeaning: "A queued review is not proof of delivery. Accepted means Messages accepted the send.",
+        recent: recent.slice(-6).map(item => {
+          const queue = queuedReviewDelivery(state, item, { now: at, zone });
+          return {
+            slot: when(item.slot), outcome: item.outcome, finished: when(item.finishedAt), sources: item.sources ?? [],
+            ...(item.reason ? { reason: item.reason } : {}),
+            ...(item.delivery ? { delivery: item.delivery, deliveryAt: when(item.deliveryAt) } : {}),
+            ...(queue ? { queue } : {}),
+          };
+        }),
+        receiptMeaning: "Queue status reflects current saved delivery rules. Accepted means Messages accepted the send.",
       };
     }
     if (section === "reviews") return reviewStatus();
