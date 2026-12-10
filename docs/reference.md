@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 135 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 137 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -162,6 +162,8 @@ When each one is offered differs, so the last column says.
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
 | `make_expense_splitter` | Finish with a private editable group expense splitter attached in Messages. | In a conversation about shared expenses. |
 | `share_expense_file` | Prepare a revocable guest link to an editable expense HTML attachment already sent in this direct chat. | In a conversation only, never in background work. Needs `EA_FILE_SHARE_ORIGIN`. |
+| `list_expense_file_links` | Find active expense-file links issued in this chat. | In a conversation only, never in background work. |
+| `revoke_expense_file_link` | Preview revoking one active expense-file link issued in this chat. | In a conversation only, never in background work. |
 | `recall_search` | Look up current durable memory, saved chats and ongoing or recently completed work. | In a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |

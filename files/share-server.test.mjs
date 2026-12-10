@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expenseSplitterHtml } from "../imessage/expense-splitter.mjs";
 import { createShareServer } from "./share-server.mjs";
-import { openShareStore } from "./share-store.mjs";
+import { openShareStore, shareDigest } from "./share-store.mjs";
 
 const fixture = expenseSplitterHtml({
   title: "Controlled cabin split",
@@ -108,4 +109,49 @@ test("an ordinary browser opens the fragment link and loses access on reopening 
   const exported = join(dataDir, "still-private.html");
   run("export", result.fileId, exported);
   assert.equal(await readFile(exported, "utf8"), fixture);
+});
+
+test("version-one links remain live and CLI-owned after the chat binding migration", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "iphone-share-upgrade-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const dir = join(dataDir, "private-files");
+  await mkdir(dir, { mode: 0o700 });
+  const file = join(dir, "shares.sqlite3");
+  await writeFile(file, "", { mode: 0o600, flag: "wx" });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE shared_files (
+      file_id TEXT PRIMARY KEY, body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 128000),
+      body_digest TEXT NOT NULL CHECK(length(body_digest) = 64), created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE file_grants (
+      grant_id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES shared_files(file_id) ON DELETE RESTRICT,
+      token_digest TEXT NOT NULL UNIQUE CHECK(length(token_digest) = 64), created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL CHECK(expires_at > created_at), revoked_at INTEGER CHECK(revoked_at >= created_at)
+    ) STRICT;
+    PRAGMA journal_mode = WAL;
+    PRAGMA user_version = 1;
+  `);
+  const token = "z".repeat(43);
+  db.prepare("INSERT INTO shared_files VALUES (?, ?, ?, ?)").run("file", fixture, shareDigest(fixture), 10);
+  db.prepare("INSERT INTO file_grants VALUES (?, ?, ?, ?, ?, NULL)").run("grant", "file", shareDigest(token), 10, 50);
+  db.close();
+  const now = () => 20;
+  const listener = openShareStore({ dataDir, readOnly: true, now });
+  const migrated = openShareStore({ dataDir, now });
+  try {
+    assert.equal(listener.guestRead(token), fixture);
+    assert.equal(migrated.ownerRead("file"), fixture);
+    assert.equal(migrated.revokeForChat("grant", 11), false);
+    assert.deepEqual(migrated.linksForChat(11), { links: [], hasMore: false });
+    const scoped = migrated.share(fixture, 50, { chatId: 11, fileName: "Old and new.html" });
+    assert.equal(listener.guestRead(scoped.token), fixture);
+    assert.equal(migrated.revokeForChat(scoped.grantId, 11), true);
+    assert.equal(listener.guestRead(scoped.token), undefined);
+    assert.equal(migrated.revoke("grant"), true);
+    assert.equal(listener.guestRead(token), undefined);
+  } finally {
+    migrated.close();
+    listener.close();
+  }
 });

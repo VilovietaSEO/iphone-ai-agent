@@ -1,3 +1,4 @@
+import { revokeExpenseLinkTool } from "../files/manage-share.mjs";
 import { shareExpenseTool } from "../files/share-approval.mjs";
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -124,8 +125,8 @@ async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tai
     offered = tools.map(({ function: { name, description } }) => ({ name, description }));
     throw new Captured();
   };
-  const fileShareCheck = { supports: name => name === shareExpenseTool.name };
-  const assistant = createAssistant({ complete, expenseSharing, permissionRouter: fileShareCheck, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
+  const fileShareCheck = { supports: name => [shareExpenseTool.name, revokeExpenseLinkTool.name].includes(name) };
+  const assistant = createAssistant({ complete, expenseSharing, expenseShareManagement: { list: refuse }, permissionRouter: fileShareCheck, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const focus = kind === "meetingPrep" ? { kind: "prep", event: { title: "Acme renewal", start: 0, end: 1, who: ["Sample Attendee"] } } : undefined;
   const work = kind === "conversation" ? assistant.reply(freshState(), [request, ...inUse.map(name => `/${name}`)].join(" "), { ...hooks, permissionChat: 1 })
@@ -159,7 +160,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
     { id: "research", title: "Research helpers", tools: ["view_image", "reddit_threads_find", "reddit_threads_read"],
       about: "Looks at an image, and finds and opens Reddit threads, for the research skills." },
-    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "make_expense_splitter", "share_expense_file", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
+    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "make_expense_splitter", "share_expense_file", "list_expense_file_links", "revoke_expense_file_link", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
       about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request." },
     { id: "todos", title: "To-do list", tools: names(todoTools(freshState(), Date.now, true)),
       about: "The list of things you asked the assistant to keep track of." },

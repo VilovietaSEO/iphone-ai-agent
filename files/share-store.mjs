@@ -7,7 +7,7 @@ import { verifyExpenseSplitterFile } from "../imessage/expense-splitter.mjs";
 export const maxShareBytes = 128_000;
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 export const shareDigest = text => createHash("sha256").update(text).digest("hex");
-const version = 1;
+const version = 2;
 
 const schema = `
   CREATE TABLE shared_files (
@@ -26,6 +26,15 @@ const schema = `
   ) STRICT;
 `;
 
+const messagesSchema = `
+  CREATE TABLE message_file_grants (
+    grant_id TEXT PRIMARY KEY REFERENCES file_grants(grant_id) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL CHECK(chat_id > 0),
+    file_name TEXT NOT NULL CHECK(length(file_name) BETWEEN 6 AND 70)
+  ) STRICT;
+  CREATE INDEX message_file_grants_chat_name_idx ON message_file_grants(chat_id, file_name, grant_id);
+`;
+
 function assertPrivate(stat, directory = false) {
   const rightType = directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1;
   if (!rightType || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) {
@@ -37,8 +46,9 @@ function initialize(db) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const { user_version: current } = db.prepare("PRAGMA user_version").get();
-    if (current === 0) db.exec(`${schema} PRAGMA user_version = ${version}`);
-    else if (current !== version) throw new Error("Unsupported private Files database version.");
+    if (![0, 1, version].includes(current)) throw new Error("Unsupported private Files database version.");
+    if (current === 0) db.exec(schema);
+    if (current < version) db.exec(`${messagesSchema} PRAGMA user_version = ${version}`);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -61,9 +71,10 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
   const db = new DatabaseSync(file, { readOnly, allowExtension: false });
   try {
     db.exec("PRAGMA busy_timeout = 1500; PRAGMA foreign_keys = ON");
+    let readVersion = version;
     if (readOnly) {
-      const { user_version: current } = db.prepare("PRAGMA user_version").get();
-      if (current !== version) throw new Error("Initialize private Files before starting the share listener.");
+      readVersion = db.prepare("PRAGMA user_version").get().user_version;
+      if (![1, version].includes(readVersion)) throw new Error("Initialize private Files before starting the share listener.");
     } else {
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON");
       initialize(db);
@@ -80,13 +91,42 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
         ? verified(selectGrant.get(shareDigest(token), now())) : undefined,
       ownerRead: fileId => verified(selectFile.get(fileId)),
     };
-    if (readOnly) return reader;
+    if (readVersion === 1) return { ...reader, linksForChat: () => ({ links: [], hasMore: false }), grantForChat: () => undefined };
+    const listSql = nameClause => `
+      SELECT g.grant_id AS grantId, m.file_name AS fileName, g.expires_at AS expiresAt
+      FROM message_file_grants m JOIN file_grants g ON g.grant_id = m.grant_id
+      WHERE m.chat_id = ? AND g.revoked_at IS NULL AND g.expires_at > ?
+        ${nameClause}
+      ORDER BY m.file_name, m.grant_id LIMIT 26
+    `;
+    const sharesForChat = db.prepare(listSql(""));
+    const sharesForChatByName = db.prepare(listSql("AND m.file_name = ?"));
+    const grantForChat = db.prepare(`
+      SELECT g.grant_id AS grantId, m.file_name AS fileName, g.expires_at AS expiresAt, g.revoked_at AS revokedAt
+      FROM message_file_grants m JOIN file_grants g ON g.grant_id = m.grant_id
+      WHERE m.grant_id = ? AND m.chat_id = ?
+    `);
+    const owner = {
+      ...reader,
+      linksForChat(chatId, fileName = null) {
+        const results = fileName === null ? sharesForChat.all(chatId, now()) : sharesForChatByName.all(chatId, now(), fileName);
+        return { links: results.slice(0, 25), hasMore: results.length > 25 };
+      },
+      grantForChat: (grantId, chatId) => grantForChat.get(grantId, chatId),
+    };
+    if (readOnly) return owner;
+    const addMessageGrant = db.prepare("INSERT INTO message_file_grants VALUES (?, ?, ?)");
     const addFile = db.prepare("INSERT INTO shared_files VALUES (?, ?, ?, ?)");
     const addGrant = db.prepare("INSERT INTO file_grants VALUES (?, ?, ?, ?, ?, NULL)");
+    const dropMessageGrant = db.prepare(`
+      UPDATE file_grants SET revoked_at = max(created_at, ?)
+      WHERE grant_id = ? AND revoked_at IS NULL AND expires_at > ?
+        AND EXISTS (SELECT 1 FROM message_file_grants WHERE grant_id = file_grants.grant_id AND chat_id = ?)
+    `);
     const dropGrant = db.prepare("UPDATE file_grants SET revoked_at = max(created_at, ?) WHERE grant_id = ? AND revoked_at IS NULL");
     return {
-      ...reader,
-      share(body, expiresAt) {
+      ...owner,
+      share(body, expiresAt, message) {
         if (typeof body !== "string" || Buffer.byteLength(body) > maxShareBytes) throw new Error("File is too large.");
         body = verifyExpenseSplitterFile(body);
         const createdAt = now();
@@ -98,12 +138,17 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
         try {
           addFile.run(fileId, body, shareDigest(body), createdAt);
           addGrant.run(grantId, fileId, shareDigest(token), createdAt, expiresAt);
+          if (message) addMessageGrant.run(grantId, message.chatId, message.fileName);
           db.exec("COMMIT");
         } catch (error) {
           db.exec("ROLLBACK");
           throw error;
         }
         return { fileId, grantId, token, expiresAt };
+      },
+      revokeForChat(grantId, chatId) {
+        const at = now();
+        return dropMessageGrant.run(at, grantId, at, chatId).changes === 1;
       },
       revoke: grantId => dropGrant.run(now(), grantId).changes === 1,
     };

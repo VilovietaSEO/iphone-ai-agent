@@ -77,7 +77,7 @@ export function createShareApproval({ origin: configured, dataDir, now = Date.no
       if (!await canProceed() || signal?.aborted || until <= now()) return changed;
       const store = openShareStore({ dataDir, now });
       let grant;
-      try { grant = store.share(attachment.body, until); } finally { store.close(); }
+      try { grant = store.share(attachment.body, until, { chatId, fileName }); } finally { store.close(); }
       let verified = false;
       try {
         verified = await verifyGrant(grant.token, attachment.body, signal) && await canProceed() && !signal?.aborted;

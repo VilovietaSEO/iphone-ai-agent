@@ -10,6 +10,7 @@ import { createAssistant } from "../assistant/create-assistant.mjs";
 import { expenseSplitterHtml } from "../imessage/expense-splitter.mjs";
 import { createWorker } from "../imessage/worker.mjs";
 import { createPermissionRouter } from "../permission/permission-router.mjs";
+import { createShareManagement, listExpenseLinksTool, revokeExpenseLinkTool } from "./manage-share.mjs";
 import { createShareApproval, shareExpenseTool } from "./share-approval.mjs";
 import { createShareServer } from "./share-server.mjs";
 import { openShareStore } from "./share-store.mjs";
@@ -54,7 +55,8 @@ async function setup(t, { loseDelivery = false } = {}) {
     }
     return fetch(loopback + new URL(url).pathname, options);
   } });
-  const routing = createPermissionRouter({ adapters: [adapter], now });
+  const management = createShareManagement({ dataDir, now });
+  const routing = createPermissionRouter({ adapters: [adapter, management.revoke], now });
   const history = [];
   let note;
   let revision = 0;
@@ -66,15 +68,23 @@ async function setup(t, { loseDelivery = false } = {}) {
     note = { path: args.path + ".md", content: args.content, revision: ++revision };
     return { ok: true, note: { path: note.path, revision } };
   } }, { vault: "Fixture", path: "ea/state", owner: "+15551230000", zone: "UTC" });
-  const assistant = createAssistant({ mcp, statePath: "ea/state", permissionRouter: routing, expenseSharing: true, now,
+  const assistant = createAssistant({ mcp, statePath: "ea/state", permissionRouter: routing, expenseSharing: true, expenseShareManagement: management, now,
     async complete(messages, tools) {
       assert.doesNotMatch(JSON.stringify(messages), /\/share#[A-Za-z0-9_-]{43}/u);
       if (!tools.some(({ function: entry }) => entry.name === shareExpenseTool.name)) return { content: "No share tool." };
+      const makeCall = (id, name, args) => ({ tool_calls: [{ id, type: "function", function: {
+        name, arguments: JSON.stringify(args),
+      } }] });
       const failure = messages.find(item => item.tool_call_id === "share");
       if (failure) return { content: JSON.parse(failure.content).error };
-      return { tool_calls: [{ id: "share", type: "function", function: {
-        name: shareExpenseTool.name, arguments: JSON.stringify({ fileName: expectedName, expiresAt }),
-      } }] };
+      const list = messages.find(item => item.tool_call_id === "list-links");
+      if (list) {
+        const { links } = JSON.parse(list.content);
+        if (links.length !== 1) return { content: "I could not identify one matching link." };
+        return makeCall("revoke", revokeExpenseLinkTool.name, { grantId: links[0].grantId });
+      }
+      if (messages.at(-1).content.includes("Stop sharing")) return makeCall("list-links", listExpenseLinksTool.name, { fileName: expectedName });
+      return makeCall("share", shareExpenseTool.name, { fileName: expectedName, expiresAt });
     } });
   const sent = [];
   let next;
@@ -88,7 +98,7 @@ async function setup(t, { loseDelivery = false } = {}) {
     } });
   t.after(() => worker.shutdown());
   await store.provision(5);
-  return { worker, assistant, history, sent, store, dataDir, adapter, routing,
+  return { worker, assistant, history, sent, store, dataDir, adapter, management, routing,
     next: () => (next = Promise.withResolvers()).promise,
     select: (title, messageId) => { selected = attachment(title, messageId); },
     unavailable: () => { gateway = false; },
@@ -163,4 +173,33 @@ test("a gateway pointed at another store cannot return a share link", { timeout:
   assert.match(f.observedToken(), /^[A-Za-z0-9_-]{43}$/u);
   const reader = openShareStore({ dataDir: f.dataDir, readOnly: true, now });
   try { assert.equal(reader.guestRead(f.observedToken()), undefined); } finally { reader.close(); }
+});
+
+test("the owner can find and revoke one link by filename in its own chat", { timeout: 5000 }, async t => {
+  const f = await setup(t);
+  const owner = openShareStore({ dataDir: f.dataDir, now });
+  const expires = Date.parse(expiresAt);
+  const active = owner.share(attachment().body, expires, { chatId: 12, fileName: expectedName });
+  const otherChat = owner.share(attachment().body, expires, { chatId: 99, fileName: expectedName });
+  const cli = owner.share(attachment().body, expires);
+  owner.close();
+  assert.deepEqual(f.management.list({ chatId: 12, fileName: expectedName }).links.map(link => link.grantId), [active.grantId]);
+  assert.equal(await f.routing.prepare(revokeExpenseLinkTool.name, { chatId: 12, grantId: otherChat.grantId }), null);
+  assert.equal(await f.routing.prepare(revokeExpenseLinkTool.name, { chatId: 12, grantId: cli.grantId }), null);
+  await f.worker.arrive(6, "Stop sharing Weekend.html.", { chatId: 12 });
+  assert.match(f.sent.at(-1).text, /Revoke link .* for “Weekend\.html”/u);
+  assert.ok(f.management.list({ chatId: 12 }).links.length);
+  const next = f.next();
+  await f.worker.arrive(7, "Go ahead.", { chatId: 12 });
+  await next;
+  await f.worker.shutdown();
+  assert.match(f.sent.at(-1).text, /I revoked link/u);
+  const reopened = openShareStore({ dataDir: f.dataDir, now, readOnly: true });
+  try {
+    assert.equal(reopened.guestRead(active.token), undefined);
+    assert.equal(reopened.ownerRead(active.fileId), attachment().body);
+    assert.equal(reopened.guestRead(otherChat.token), attachment().body);
+    assert.equal(reopened.guestRead(cli.token), attachment().body);
+    assert.deepEqual(reopened.linksForChat(12), { links: [], hasMore: false });
+  } finally { reopened.close(); }
 });

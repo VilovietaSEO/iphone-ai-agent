@@ -1,3 +1,4 @@
+import { createShareManagement } from "./files/manage-share.mjs";
 import { createShareApproval } from "./files/share-approval.mjs";
 import { shareOrigin } from "./files/share-input.mjs";
 import { createForgetService } from "./privacy/create-forget-service.mjs";
@@ -1190,9 +1191,10 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     }
     const pilotMail = createPilotMail({ config: config.pilotMail });
     const expenseShare = createShareApproval({ origin: config.fileShareOrigin, dataDir });
-    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare,
+    const expenseShareManagement = createShareManagement({ dataDir });
+    const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare, expenseShareManagement.revoke,
       createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
+    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
