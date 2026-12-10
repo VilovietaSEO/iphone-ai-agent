@@ -6,6 +6,7 @@ import { activitySchema, todoSchema } from "./todos.mjs";
 import { autonomySchema, selfTaskFields } from "./autonomy-state.mjs";
 import { approvalModes } from "../permission/owner-approval.mjs";
 import { forgetPlanSchema } from "../privacy/forget-plan.mjs";
+import { locationRemindersSchema } from "./location-reminders.mjs";
 
 const epoch = z.number().int().nonnegative();
 export const maxSettledOwnerRows = 256;
@@ -43,6 +44,7 @@ export const stateSchema = z.strictObject({
   settledOwnerRows: z.array(z.number().int().positive()).max(maxSettledOwnerRows)
     .refine(rows => new Set(rows).size === rows.length, "Owner row IDs must be unique.").optional(),
   tasks: z.array(scheduledTaskSchema).max(maxScheduledTasks),
+  locationReminders: locationRemindersSchema.optional(),
   todos: z.array(todoSchema).max(60).optional(),
   activity: z.array(activitySchema).max(12).optional(),
   seeded: z.array(z.string().max(40)).max(8).optional(),

@@ -335,6 +335,14 @@ tailscale funnel status
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
 
+## Set an arrival or departure reminder
+
+In the agent’s direct Messages chat, ask for a one-time reminder when you arrive or leave. For example, ask it to remind you to collect a package when you get home today. The reply provides the reminder ID, its expiration, and a message template for Shortcuts.
+
+In Shortcuts on the iPhone, create a personal automation using **Arrive** or **Leave** and choose the area on that device. Add **Current Date**, **Format Date** set to ISO 8601, and **Send Message** to your iPhone Agent address. Use the template and replace the bracketed timestamp with the formatted date variable. Enable automatic execution and turn off the compose screen for the automation you chose.
+
+The automation sends a reminder ID and time without sending the area or coordinates. Messages retains the event text. After a fresh signal from your verified chat, the agent consumes the reminder and sends one text. Ask the agent to list or cancel location reminders in the same chat, and turn off the corresponding automation in Shortcuts when you no longer need it.
+
 ## Compare hotels for a trip
 
 Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. The guide labels current room rates, current starting totals, and recorded prices separately. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.

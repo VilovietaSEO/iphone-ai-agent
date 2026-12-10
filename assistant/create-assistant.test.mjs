@@ -32,6 +32,31 @@ const reminder = {
 };
 const call = (name, args, id = name) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 
+test("location reminders are armed from the verified owner conversation", async () => {
+  let allowSetup = false;
+  let routed;
+  const assistant = createAssistant({ mcp: createNullMcpClient(), statePath: "ea/state", now: () => instant,
+    complete: async (messages, listed) => {
+      const arm = listed.some(tool => tool.function.name === "location_reminder_arm");
+      assert.equal(arm, allowSetup);
+      const outcome = messages.find(message => message.role === "tool");
+      if (arm && !outcome) return call("location_reminder_arm", {
+        event: "arrive", reminder: "Pick up the parcel.", expiresAt: new Date(instant + 3600_000).toISOString(),
+      });
+      if (outcome) routed = JSON.parse(outcome.content);
+      return { content: "Reminder setup checked." };
+    },
+  });
+  const state = initialState();
+  const text = "When I get home, remind me to pick up the parcel.";
+  await assistant.reply(state, text, { permissionChat: 8 });
+  assert.equal(state.locationReminders, undefined);
+  allowSetup = true;
+  await assistant.reply(state, text, { permissionChat: 8, verifiedDirectChat: true });
+  assert.equal(state.locationReminders[0].chatId, 8);
+  assert.match(routed.shortcutMessage, /^iPhone Agent location event:/);
+});
+
 test("a direct live-publish follow-up starts with the existing site tools available", async () => {
   const observed = [];
   const sites = { tools: () => ["site_project_list", "site_file_list", "site_command"].map(name => ({
