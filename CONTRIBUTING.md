@@ -33,6 +33,10 @@ Preflight checks account identity, the active console, Accessibility and
 browser availability, and reports how many windows it opened. Readiness
 checks should report zero. Run it from the native graphical session.
 
+On that dedicated account, omit `--preflight` to exercise the two loopback
+form cases in one window. The report requires an independent submit receipt
+for each case and confirmation that the window and server closed.
+
 ## Before you open a pull request
 
 - Open an issue first for anything larger than a small fix, so we can agree on the shape.

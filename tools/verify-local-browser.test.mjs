@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createComputerUse } from "../harness/computer-use.mjs";
 import { startBrowserTestFixture } from "./browser-test-fixture.mjs";
+import { runNativeBrowserFixture } from "./browser-test-run.mjs";
+import { ownBrowserProcess } from "./browser-test-window.mjs";
 import { readLabMarker, verifyBrowserPreflight } from "./verify-local-browser.mjs";
 
 const lab = { account: "fixture-lab", purpose: "iphone-agent-browser-test" };
@@ -118,4 +121,103 @@ test("the loopback fixture rejects repeats and records each case independently",
   ]);
   await fixture.close();
   await assert.rejects(fetch(fixture.cases[0].url), { name: "TypeError" });
+});
+
+test("the browser lifecycle waits for the owned child to report closure on stdin EOF", async () => {
+  const child = spawn(process.execPath, ["-e", `
+    console.log(JSON.stringify({status:"launched"}));
+    process.stdin.resume();
+    process.stdin.on("end", () => console.log(JSON.stringify({status:"closed"})));
+  `], { stdio: ["pipe", "pipe", "ignore"] });
+  const window = ownBrowserProcess(child);
+  assert.deepEqual(await window.ready(), { status: "launched" });
+  assert.deepEqual(await window.close(), { status: "closed" });
+  assert.deepEqual(await window.close(), { status: "closed" });
+});
+
+test("the browser smoke reuses one window and reports cleanup on failure and success", async () => {
+  for (const scenario of ["pass", "two-windows", "wrong-result", "uncertain-cleanup", "revoked", "replaced-process"]) {
+    const counts = { opened: 0, closed: 0, disposed: 0, skillClosed: 0 };
+    let fixture, page = 0;
+    let mode = "form";
+    const calls = [];
+    const desktop = {
+      operations: ["windows", "observe", "open", "press"].map(value => ({
+        name: `computer.${value}`,
+        schema: { parse: input => input },
+        prepare: async () => ({
+          target: value === "windows" || value === "open" ? null : { window: 7, pid: 8, started: 9 },
+          appProcess: { pid: scenario === "replaced-process" ? 88 : 8, started: 9 },
+        }),
+        run: async () => {
+          calls.push(value);
+          if (value === "windows") return { status: "confirmed",
+            windows: scenario === "two-windows" ? [{ window: "one" }, { window: "two" }] : [{ window: "one" }] };
+          if (value === "observe") return { status: "confirmed", observation: "recent", pageAccessibilityExposed: true,
+            controls: mode === "form" ? [{ title: fixture.cases[page].formTitle }]
+              : [{ title: fixture.cases[page].expectedTitle }, {
+                role: "AXLink", label: "Continue to case two", path: [0], press: true,
+              }] };
+          if (value === "press") {
+            page = 1;
+            mode = "form";
+          }
+          return { status: "confirmed" };
+        },
+      })),
+    };
+    const result = await runNativeBrowserFixture({
+      browser: "safari", desktop, stillQualified: async () => scenario !== "revoked",
+    }, {
+      fixtureFactory: async () => {
+        fixture = await startBrowserTestFixture();
+        return fixture;
+      },
+      windowFactory: async () => ({
+        start() {
+          counts.opened += 1;
+          return {
+            ready: async () => ({ status: "launched" }),
+            close: async () => {
+              counts.closed += 1;
+              return { status: scenario === "uncertain-cleanup" ? "unknown" : "closed" };
+            },
+          };
+        },
+        dispose: async () => { counts.disposed += 1; },
+      }),
+      skillFactory: async () => ({
+        revision: "fixture-revision",
+        async run(args, _tools, dispatch) {
+          await dispatch({ name: "computer.open", args: { app: "safari" }, sequence: 1 });
+          const uri = new URL(fixture.cases[page].url);
+          const submission = await fetch(`${uri.href}/submit`, {
+            method: "POST", body: new URLSearchParams({ receipt: uri.pathname.slice(1) }),
+          });
+          assert.equal(submission.status, 200);
+          const before = page;
+          await dispatch({ name: "computer.press", args: { window: "one" }, sequence: 2 });
+          page = before;
+          mode = "result";
+          return { summary: page === 0 || scenario === "wrong-result"
+            ? "Fresh page text:\nFixture submission recorded." : "The selected browser window did not show the expected result page." };
+        },
+        close: async () => { counts.skillClosed += 1; },
+      }),
+    });
+    const expectedStatus = scenario === "pass" ? "passed" : "failed";
+    assert.equal(result.status, expectedStatus, scenario);
+    assert.equal(result.openedWindows, scenario === "two-windows" ? 2 : scenario === "revoked" ? 0 : 1);
+    assert.equal(result.cleanupConfirmed, scenario !== "uncertain-cleanup");
+    if (scenario === "replaced-process") {
+      assert.equal(result.reason, "test_browser_process_changed");
+      assert.equal(calls.includes("open"), false);
+    }
+    assert.deepEqual(counts, {
+      opened: scenario === "revoked" ? 0 : 1,
+      closed: scenario === "revoked" ? 0 : 1,
+      disposed: scenario === "uncertain-cleanup" ? 0 : 1, skillClosed: 1,
+    }, scenario);
+    await assert.rejects(fetch(fixture.cases[0].url), { name: "TypeError" });
+  }
 });
