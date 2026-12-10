@@ -92,7 +92,8 @@ fi
 
 step "Installing the assistant's packages"
 if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
-  (cd "$here" && npm ci --ignore-scripts --no-audit --no-fund)
+  (cd "$here" && npm ci --ignore-scripts --no-audit --no-fund) ||
+    fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
 else
   (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
 fi
