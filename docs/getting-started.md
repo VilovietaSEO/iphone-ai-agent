@@ -34,7 +34,11 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-The installer verifies a supported Node 24 runtime, npm, imsg, GitHub CLI for skill imports, Chrome for PDF reports, and Apple's Python 3 for local scripts. It installs missing Homebrew packages and restores the JavaScript packages from the lockfile. It also downloads and launches Playwright Chromium for website verification. GitHub sign-in still happens separately when you want to import a private skill. If Apple opens its Command Line Tools installer, finish it and run the setup again. Use `./install.sh --dependencies-only` to repair dependencies before opening Messages or entering any account details.
+Setup installs missing local dependencies, including Node 24 with npm, imsg, GitHub CLI, Google Chrome for PDF reports, and Playwright Chromium for website verification. It uses Apple's Command Line Tools for Git and Python 3. When those tools are missing, macOS opens the installer. Finish the Apple installation and rerun setup. If a package needs Homebrew and Homebrew is missing, setup starts the official Homebrew installer. It may ask for a Mac administrator.
+
+Setup runs Node and Python inside the local sandbox and prepares and launches the packaged desktop helper without touching the browser. If the Mac's Swift compiler and SDK cannot build it, use a compatible Apple toolchain or set `EA_CODE_HELPER` to a verified compatible binary. A Mac that uses messaging only can finish setup and repair the desktop dependency before enabling the local harness.
+
+Run `./install.sh --dependencies-only` from a checkout, or `iphone-ai-agent install --dependencies-only` after npm installation, to repair dependencies without changing account settings. Account sign-in and macOS privacy permissions are handled separately.
 
 The installer asks for your mobile number, your first name, and your model provider's key. You can also supply an MCP Scraper key or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 

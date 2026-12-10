@@ -37,12 +37,25 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
   /usr/bin/xcode-select --install || true
   fail "Finish Apple's Command Line Tools installation, then run this again."
 fi
+/usr/bin/git --version >/dev/null || fail "Git could not run. Repair Apple's Command Line Tools."
 apple_python=$(/usr/bin/xcrun --find python3 2>/dev/null) || fail "Update Apple's Command Line Tools to install Python 3."
 "$apple_python" -c 'import sys; sys.exit(sys.version_info.major != 3)' || fail "Apple's Python 3 could not be verified."
 
 brew_bin=$(find_homebrew || true)
 require_brew() {
-  [ -n "$brew_bin" ] || fail "Install Homebrew from https://brew.sh and run this again to install the missing Mac dependencies."
+  [ -z "$brew_bin" ] || return 0
+  step "Installing Homebrew for missing Mac dependencies"
+  local installer
+  installer=$(mktemp -t iphone-agent-homebrew) || fail "Could not create a temporary Homebrew installer."
+  if ! /usr/bin/curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+      'https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh' --output "$installer" ||
+     ! /bin/bash "$installer"; then
+    rm -f -- "$installer"
+    fail "Homebrew setup failed. Open Terminal and run this again. Homebrew may need approval from a Mac administrator."
+  fi
+  rm -f -- "$installer"
+  brew_bin=$(find_homebrew) || fail "Homebrew installed, but no supported Homebrew path was found."
+  add_homebrew_runtime "$brew_bin"
 }
 if [ -n "$brew_bin" ]; then add_homebrew_runtime "$brew_bin"; fi
 if ! node_runtime_ready || ! command -v npm >/dev/null 2>&1; then
@@ -79,7 +92,7 @@ fi
 
 step "Installing the assistant's packages"
 if [ -f "$here/package-lock.json" ] || [ -f "$here/npm-shrinkwrap.json" ]; then
-  (cd "$here" && npm ci --no-audit --no-fund)
+  (cd "$here" && npm ci --ignore-scripts --no-audit --no-fund)
 else
   (cd "$here" && node --input-type=module -e 'await import("./main.mjs")') || fail "Reinstall the npm package to restore its dependencies."
 fi
@@ -95,10 +108,18 @@ step "Checking Playwright Chromium for website verification"
     '
   }
   if ! browser_ready >/dev/null 2>&1; then
-    node node_modules/playwright/cli.js install chromium || fail "Playwright could not download Chromium."
+    playwright_cli=$(node --input-type=module -e '
+      import { fileURLToPath } from "node:url";
+      const manifest = import.meta.resolve("playwright/package.json");
+      process.stdout.write(fileURLToPath(new URL("./cli.js", manifest)));
+    ') || fail "Playwright is missing from the installed npm packages."
+    node "$playwright_cli" install chromium || fail "Playwright could not download Chromium."
     browser_ready || fail "Playwright could not launch Chromium after setup."
   fi
 )
+
+step "Testing the local code runtimes and desktop helper"
+node "$here/tools/check-local-capabilities.mjs" "$env_file" || fail "The enabled local code harness needs the dependency shown above."
 
 if [ "${1:-}" = "--dependencies-only" ]; then
   say "Local dependencies verified. Run install.sh without the flag to configure the assistant."

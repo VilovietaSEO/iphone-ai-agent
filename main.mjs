@@ -163,44 +163,61 @@ function helperExecutable(info) {
     !(info.mode & 0o022) && Boolean(info.mode & 0o111);
 }
 
-function desktopOperations({ helper, dataDir, writeArtifact }) {
-  const source = fileURLToPath(new URL("./harness/macos-computer-use.swift", import.meta.url));
-  const path = helper ?? join(dataDir, "harness-desktop-helper");
-  let preparing;
-  async function prepareHelper() {
-    if (process.platform !== "darwin") throw new HarnessOperationBlocked("desktop_helper_requires_macos");
-    if (helper) {
-      if (!helperExecutable(await lstat(path).catch(() => null))) throw new HarnessOperationBlocked("desktop_helper_unavailable");
-      return;
-    }
-    preparing ??= (async () => {
-      // A versioned binary is built from the shipped Swift source, never from guest input.
-      const hash = sha256(await readFile(source));
-      const ready = path + "-" + hash.slice(0, 24);
-      if (!helperExecutable(await lstat(ready).catch(() => null))) {
-        const temporary = ready + "-" + randomUUID();
-        try {
-          await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", source, "-o", temporary], {
-            cwd: dataDir, env: { HOME: homedir(), PATH: "/usr/bin:/bin" }, timeout: 90_000, maxBuffer: 64_000,
-          });
-          if (!helperExecutable(await lstat(temporary))) throw new HarnessOperationBlocked("desktop_helper_build_failed");
-          await rename(temporary, ready);
-        } finally {
-          await unlink(temporary).catch(() => {});
-        }
-      }
-      return ready;
-    })().catch(() => {
-      preparing = undefined;
-      throw new HarnessOperationBlocked("desktop_helper_build_failed");
-    });
-    return preparing;
+async function prepareDesktopHelper({ helper, dataDir }) {
+  if (process.platform !== "darwin") throw new HarnessOperationBlocked("desktop_helper_requires_macos");
+  if (helper) {
+    if (!helperExecutable(await lstat(helper).catch(() => null))) throw new HarnessOperationBlocked("desktop_helper_unavailable");
+    return helper;
   }
 
-  const configured = createComputerUse({ helperPath: path, writeArtifact });
+  // Build only the shipped Swift source and publish the result atomically.
+  const source = fileURLToPath(new URL("./harness/macos-computer-use.swift", import.meta.url));
+  const hash = sha256(await readFile(source));
+  const ready = join(dataDir, "harness-desktop-helper-" + hash.slice(0, 24));
+  if (helperExecutable(await lstat(ready).catch(() => null))) return ready;
+  const temporary = ready + "-" + randomUUID();
+  try {
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", source, "-o", temporary], {
+      cwd: dataDir, env: { HOME: homedir(), PATH: "/usr/bin:/bin" }, timeout: 90_000, maxBuffer: 64_000,
+    });
+    if (!helperExecutable(await lstat(temporary))) throw new HarnessOperationBlocked("desktop_helper_build_failed");
+    await rename(temporary, ready);
+    return ready;
+  } catch (error) {
+    throw new HarnessOperationBlocked("desktop_helper_build_failed", { cause: error });
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
+}
+
+export async function verifyDesktopSetup(env) {
+  const dataDir = env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
+  const config = harnessConfiguration({ ...env, EA_CODE_HARNESS: "1" }, dataDir);
+  const helper = await prepareDesktopHelper(config);
+  // Empty input proves the helper starts and speaks the protocol without touching the desktop.
+  await new Promise((resolve, reject) => {
+    const child = execFile(helper, [], { env: {}, timeout: 5_000, maxBuffer: 4096 }, (error, stdout) => {
+      if (error) return reject(error);
+      try {
+        const result = JSON.parse(stdout);
+        if (result.status !== "blocked" || result.reason !== "invalid_desktop_request") {
+          throw new Error("Unexpected desktop helper response");
+        }
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end();
+  });
+}
+
+function desktopOperations({ helper, dataDir, writeArtifact }) {
+  const configured = createComputerUse({ helperPath: helper, writeArtifact });
   let compiled;
   // Keep one instance so window and observation handles survive later frames.
-  const native = () => helper ? configured : (compiled ??= prepareHelper()
+  const native = () => helper ? configured : (compiled ??= prepareDesktopHelper({ dataDir })
     .then(helperPath => createComputerUse({ helperPath, writeArtifact })).catch(error => {
       compiled = undefined;
       throw error;
@@ -210,7 +227,7 @@ function desktopOperations({ helper, dataDir, writeArtifact }) {
     ...descriptor,
     async prepare(args, context) {
       if (context.signal?.aborted || !await canUseConsole()) throw new HarnessOperationBlocked("owner_console_unavailable");
-      if (helper) await prepareHelper();
+      if (helper) await prepareDesktopHelper({ helper, dataDir });
       return (await nativeOperation(descriptor.name)).prepare(args, context);
     },
     async run(args, context) {
