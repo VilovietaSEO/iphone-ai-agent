@@ -148,16 +148,18 @@ private func run(effect: Effect, anchor: String, recipient: String?, draft: Stri
 
     var staged = false
     var dispatchAttempted = false
+    func clearOwnedDraft() {
+        guard staged, sameWindow(), textValue(attribute(composer, kAXValueAttribute)) == draft else { return }
+        if let cancel = unique(descendants(ui), where: {
+            attribute($0, kAXRoleAttribute) as? String == kAXButtonRole && labels($0).contains("Cancel effect")
+        }) { _ = press(cancel) }
+        if sameWindow() && textValue(attribute(composer, kAXValueAttribute)) == draft {
+            _ = AXUIElementSetAttributeValue(composer, kAXValueAttribute as CFString, "" as CFString)
+        }
+    }
     defer {
         // Leave a possibly dispatched draft intact until the operator reconciles the exact receipt.
-        if staged && !dispatchAttempted && sameWindow() && textValue(attribute(composer, kAXValueAttribute)) == draft {
-            if let cancel = unique(descendants(ui), where: {
-                attribute($0, kAXRoleAttribute) as? String == kAXButtonRole && labels($0).contains("Cancel effect")
-            }) { _ = press(cancel) }
-            if sameWindow() && textValue(attribute(composer, kAXValueAttribute)) == draft {
-                _ = AXUIElementSetAttributeValue(composer, kAXValueAttribute as CFString, "" as CFString)
-            }
-        }
+        if !dispatchAttempted { clearOwnedDraft() }
     }
     guard sameWindow(),
           AXUIElementSetAttributeValue(composer, kAXValueAttribute as CFString, draft as CFString) == .success else {
@@ -205,6 +207,14 @@ private func run(effect: Effect, anchor: String, recipient: String?, draft: Stri
     }
 
     guard send else {
+        clearOwnedDraft()
+        guard waitFor(1, read: {
+            guard sameWindow() else { return nil as Bool? }
+            var value: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(composer, kAXValueAttribute as CFString, &value)
+            return status == .noValue || (status == .success && textValue(value) == "") ? true : nil
+        }) == true else { throw ProofBlocked.beforeSend("preview_cleanup_unconfirmed") }
+        staged = false
         print("preview_verified \(effect.rawValue)")
         return
     }
