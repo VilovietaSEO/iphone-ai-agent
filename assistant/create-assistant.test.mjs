@@ -3188,3 +3188,31 @@ test("reply context inspection matches dispatched inputs after personalization a
   assert.deepEqual(replies, ["I don’t have a saved date.", "Monday", "Friday"]);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
+
+test("the opening model sees whether native effects are available alongside Tapbacks", async () => {
+  for (const enabled of [true, false]) {
+    const state = initialState();
+    state.autonomy = { settings: { tapbacks: true, messageEffects: enabled } };
+    const opening = Promise.withResolvers();
+    const assistant = createAssistant({
+      mcp: createNullMcpClient(), statePath: "ea/state",
+      async complete(messages) {
+        const context = JSON.parse(messages.at(-1).content);
+        opening.resolve({ messageEffects: context.messageEffects, canReact: context.canReact,
+          instructions: messages[0].content });
+        return call("choose_check_in", { text: null });
+      },
+    });
+    const worker = createWorker({
+      store: ownerReplayStore(state), initialOwnerSettlement: state,
+      writeCheckIn: assistant.checkIn, sendEffect: async () => "accepted",
+      react: async () => true, send: async () => {},
+      assistant: { async reply() { await opening.promise; return "Nice work."; } },
+    });
+    await worker.arrive(6, "I just won my first recorded race.", { chatId: 14 });
+    const context = await opening.promise;
+    assert.equal(context.messageEffects, enabled);
+    assert.equal(context.canReact, true);
+    assert.match(context.instructions, /leave that expressive reply to the assistant/u);
+  }
+});

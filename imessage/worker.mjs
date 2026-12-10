@@ -139,6 +139,7 @@ export function createWorker({ store, assistant, send, sendEffect, now = Date.no
   let retryCompactionAt = 0;
   let tapbackFailures = 0;
   let tapbackPreference = true;
+  let effectsPreference = false;
   let tapbacksOffUntil = 0;
   let presenceCleanup;
   let condensing;
@@ -199,6 +200,7 @@ export function createWorker({ store, assistant, send, sendEffect, now = Date.no
   function rememberOwnerSettlement({ cursor, settledOwnerRows, autonomy, forgetSourceRevision: sourceRevision }) {
     forgetSourceRevision = sourceRevision;
     tapbackPreference = autonomy?.settings?.tapbacks !== false;
+    effectsPreference = autonomy?.settings?.messageEffects === true;
     tapbacksOffUntil = autonomy?.tapbackOffUntil ?? 0;
     highestOfferedOwnerRow = Math.max(highestOfferedOwnerRow, cursor ?? 0);
     ownerSettlement = { cursor, settledOwnerRows: [...(settledOwnerRows ?? [])] };
@@ -1076,7 +1078,11 @@ ${link}`);
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     // Opening Messages for typing, read receipts or a Tapback would steal focus from the desktop target.
     const visualPresence = !approval && !permission && !forgetting && !preservesDesktop(text);
-    const checkIns = startTurnCheckIns({ asked: text, write: approval || permission || forgetting ? undefined : writeCheckIn,
+    const writeOpening = !approval && !permission && !forgetting && writeCheckIn
+      ? input => writeCheckIn({ ...input, messageEffects: visualPresence && effectsPreference &&
+        Number.isSafeInteger(origin.chatId) && origin.chatId > 0 && typeof sendEffect === "function" })
+      : undefined;
+    const checkIns = startTurnCheckIns({ asked: text, write: writeOpening,
       react: visualPresence && react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
           !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
         if (!current() || !tapbackPreference || tapbacksOffUntil > now() || tapbackFailures) return false;

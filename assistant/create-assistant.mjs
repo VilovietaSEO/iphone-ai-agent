@@ -378,7 +378,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     : { systemText: plainSystemText, packetsText: renderPackets({ playbooks: connectedPlaybooks() }) });
 
   const say = (state, situation, fallback) => during("short texts", () => sayNow(state, situation, fallback));
-  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, signal }) => during("short texts", async () => {
+  const checkIn = ({ asked, phase, started, checked, newlyChecked, openingText, delivered, canReact, messageEffects = false, signal }) => during("short texts", async () => {
     const choice = { name: "choose_check_in", schema: z.strictObject({
       text: z.string().max(160).nullable(),
       reaction: z.enum(tapbacks).optional().describe("Opening only. Pick a native Messages Tapback when it fits."),
@@ -388,11 +388,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         "You write optional check-ins for iPhone Agent. Call choose_check_in. Write one short, natural sentence. Keep emoji and em dashes out of the text.",
         "When staying quiet, set text to the JSON value null. Never put the word null in a string.",
         "For opening, acknowledge work requests and live questions. If canReact is true and a Tapback fits, pick the reaction and give plain words to use only if the reaction is unavailable. For a casual message you would leave alone, a cancellation, or an unclear fragment, choose null.",
+        "When messageEffects is true and a short final Confetti celebration or playful Loud performance would suit the request, leave that expressive reply to the assistant. Choose null for the opening. Use this especially when the owner asks for an effect, shares an unmistakable milestone, or invites a mock shout. Use the ordinary Tapback judgment for low-key thanks, jokes and routine work.",
         "For progress, report a milestone from newlyChecked or stay quiet. The request was already acknowledged. Skip greetings, 'On it', 'Got it', repeats of openingText, and statements of intent. A checked source means one read succeeded. Never claim coverage or completion beyond that.",
         "Keep private details out of the update. The quoted request is context for your choice and wording. This call does no work and grants no permissions.",
       ].join("\n") },
       { role: "user", content: JSON.stringify({ phase, request: withoutSavedValues(asked).slice(0, 2000), started, checked,
-        newlyChecked, openingText, delivered, canReact }) },
+        newlyChecked, openingText, delivered, canReact, messageEffects }) },
     ], [modelTool(choice)], { signal: AbortSignal.any([signal, AbortSignal.timeout(7_500)]) });
     const selected = reply?.tool_calls?.find(item => item.function.name === choice.name);
     if (!selected) return undefined;
@@ -1105,11 +1106,16 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       });
     }
     if (!runRequest && hooks?.react) {
-      tools.set(reactTool.name, { ...reactTool, run: async ({ reaction }) => {
-        if (tapped) return { error: "You already tapped back on this text." };
-        tapped = true;
-        return (await hooks.react(reaction)) ? { sent: true, reaction } : { error: "No tapback was sent, because it failed or a different one already went out. Answer in words instead." };
-      } });
+      tools.set(reactTool.name, { ...reactTool,
+        description: reactTool.description + (hooks.messageEffects
+          ? " Leave an unmistakable celebration or deliberately loud one-line performance for the final effect when it would fit better."
+          : ""),
+        run: async ({ reaction }) => {
+          if (tapped) return { error: "You already tapped back on this text." };
+          tapped = true;
+          return (await hooks.react(reaction)) ? { sent: true, reaction } : { error: "No tapback was sent, because it failed or a different one already went out. Answer in words instead." };
+        },
+      });
     }
     const onExternalEffect = runRequest?.focus ? runRequest.onExternalEffect : undefined;
     const steered = [];
