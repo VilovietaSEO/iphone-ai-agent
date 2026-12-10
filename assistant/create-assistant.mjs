@@ -1197,7 +1197,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         schema: z.strictObject({
           title: z.string().trim().min(1).max(80),
           criteria: z.string().trim().min(10).max(400),
-          acknowledgment: z.string().trim().min(5).max(160).describe("One natural sentence to the owner while you start the search."),
+          acknowledgment: z.string().trim().min(5).max(160).describe("One natural sentence about the work you are starting. Save rates and claims of completed checks for progress after a fresh read."),
         }),
         description: "Start read-only hotel research in Familiar Chrome for a direct request such as get me a hotel. No URL is needed. Pass the known destination, dates, preferences and any stated restrictions. Interpret dates using the owner's current timezone. Start promptly, keep working across sources, and return a short sourced shortlist in this chat. This tool cannot reserve or pay.",
         async run({ title, criteria, acknowledgment }) {
