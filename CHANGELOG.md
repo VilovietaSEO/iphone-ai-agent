@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ask for a group expense splitter as an interactive Messages attachment. Edit the costs, pick who shares each one, and see suggested settlements.
+
 ## [0.38.2] - 2026-12-09
 
 ### Fixed

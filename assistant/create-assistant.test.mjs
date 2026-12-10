@@ -3105,3 +3105,22 @@ test("reply context inspection matches dispatched inputs after personalization a
   assert.deepEqual(replies, ["I don’t have a saved date.", "Monday", "Friday"]);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
+
+test("a request for a group expense splitter returns the private interactive attachment", async () => {
+  const assistant = createAssistant({
+    mcp: createNullMcpClient(), statePath: "ea/state",
+    async complete(_messages, tools) {
+      if (!tools.some(tool => tool.function.name === "make_expense_splitter")) return { content: "I can take a look." };
+      return call("make_expense_splitter", {
+        title: "Trip costs", currency: "USD", people: ["Robin", "Jamie"],
+        expenses: [{ description: "Taxi", minorUnits: 1811, paidBy: 0, splitAmong: [0, 1] }],
+      });
+    },
+  });
+  assert.equal(await assistant.reply(initialState(), "How’s the site doing?"), "I can take a look.");
+  const result = await assistant.reply(initialState(), "Make me an interactive expense splitter for the group.");
+  assert.equal(result.format, "html");
+  assert.deepEqual(result.expenseSplitter.people, ["Robin", "Jamie"]);
+  assert.match(result.markdown, /Jamie pays Robin USD\s9\.05/u);
+  assert.match(result.caption, /USD\s18\.11/u);
+});
