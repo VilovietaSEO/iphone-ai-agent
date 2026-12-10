@@ -5,6 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/tools/runtime-path.sh"
 config_dir="${AA_CONFIG_DIR:-$HOME/.config/aa-personal-assistant}"
 env_file="$config_dir/env"
+if [ "${1:-}" = "--dependencies-only" ]; then
+  env_file="${AA_DEPENDENCY_SETTINGS_FILE:-$env_file}"
+fi
 agent_label="com.aa-personal-assistant"
 agent_file="$HOME/Library/LaunchAgents/$agent_label.plist"
 

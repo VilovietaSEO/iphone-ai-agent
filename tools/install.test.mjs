@@ -107,7 +107,7 @@ test("launch repairs once with the existing installer and starts only after depe
   t.after(() => rm(root, { recursive: true, force: true }));
   const prepare = fileURLToPath(new URL("./prepare-launch.sh", import.meta.url));
   await writeFile(join(root, "install.sh"), `
-    printf '%s %s\n' "$1" "$AA_CONFIG_DIR" >> "$(dirname "$0")/repairs"
+    printf '%s %s\n' "$1" "$AA_DEPENDENCY_SETTINGS_FILE" >> "$(dirname "$0")/repairs"
     [ "$REPAIR_MODE" != fail ] || exit 9
     if [ "$REPAIR_MODE" != incomplete ]; then touch "$(dirname "$0")/ready"; fi
   `);
@@ -115,14 +115,14 @@ test("launch repairs once with the existing installer and starts only after depe
     . "$1"
     find_homebrew() { return 1; }
     launch_dependencies_ready() { [ -f "$1/ready" ]; }
-    prepare_launch "$2" "$2/settings/env"
+    prepare_launch "$2" "$2/settings/custom.env"
   `, "launcher test", prepare, root], { env: { ...process.env, REPAIR_MODE: mode } });
   assert.throws(() => run("fail"), { status: 9 });
   assert.throws(() => run("incomplete"), { status: 1 });
   run();
   run();
   assert.deepEqual((await readFile(join(root, "repairs"), "utf8")).trimEnd().split("\n"),
-    Array(3).fill(`--dependencies-only ${root}/settings`));
+    Array(3).fill(`--dependencies-only ${root}/settings/custom.env`));
 });
 
 test("the readiness check rejects a stale transitive package even if the direct dependency is current", async t => {

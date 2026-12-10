@@ -8,7 +8,9 @@ const settings = await readFile(process.argv[2], "utf8").catch(error => {
   if (error.code !== "ENOENT") throw error;
   return "";
 });
-const env = { ...process.env, ...parseEnv(settings) };
+// Match the worker's --env-file behavior: explicit host variables take precedence.
+const env = { ...parseEnv(settings), ...process.env };
+if (process.argv.includes("--enabled-only") && env.EA_CODE_HARNESS !== "1") process.exit(0);
 const runtime = createLocalRuntime();
 const checks = [
   ["Node 24 local sandbox", async () => {

@@ -22,7 +22,8 @@ launch_dependencies_ready() (
         node --input-type=module -e 'await import("./main.mjs")'
       fi
     } &&
-    node tools/check-playwright.mjs
+    node tools/check-playwright.mjs &&
+    node tools/check-local-capabilities.mjs "$2" --enabled-only
 )
 
 prepare_launch() {
@@ -31,7 +32,7 @@ prepare_launch() {
   if launch_dependencies_ready "$root" "$settings" >/dev/null 2>&1; then return 0; fi
 
   echo "Repairing missing or outdated local dependencies before starting iPhone Agent."
-  AA_CONFIG_DIR="$(dirname "$settings")" /bin/bash "$root/install.sh" --dependencies-only || return
+  AA_DEPENDENCY_SETTINGS_FILE="$settings" /bin/bash "$root/install.sh" --dependencies-only || return
   if brew_bin=$(find_homebrew 2>/dev/null); then add_homebrew_runtime "$brew_bin"; fi
   launch_dependencies_ready "$root" "$settings" || {
     echo "Local dependencies still could not be verified after setup." >&2
