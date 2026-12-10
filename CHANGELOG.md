@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.4] - 2026-12-09
+
 ### Fixed
 
 - Daytime review findings that hit the daily text limit or a full queue stay in the review receipt and cannot resurface as old text in the next rundown.
