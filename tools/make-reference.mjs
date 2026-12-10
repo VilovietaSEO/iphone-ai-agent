@@ -117,7 +117,7 @@ async function assistantParts(catalog, places, without) {
 
 class Captured extends Error {}
 
-async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore }) {
+async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore }, request = "Build this.") {
   let offered;
   const complete = async (messages, tools) => {
     offered = tools.map(({ function: { name, description } }) => ({ name, description }));
@@ -126,7 +126,7 @@ async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tai
   const assistant = createAssistant({ complete, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const focus = kind === "meetingPrep" ? { kind: "prep", event: { title: "Acme renewal", start: 0, end: 1, who: ["Sample Attendee"] } } : undefined;
-  const work = kind === "conversation" ? assistant.reply(freshState(), ["Build this.", ...inUse.map(name => `/${name}`)].join(" "), hooks)
+  const work = kind === "conversation" ? assistant.reply(freshState(), [request, ...inUse.map(name => `/${name}`)].join(" "), hooks)
     : assistant.run(freshState(), { title: "Reference", category: focus ? "upkeep" : kind, focus, instruction: "Reference", nextAt: 0, skills: inUse, maxSteps: 1, workFile: { characters: 0 },
       goal: { id: "reference", title: "Reference", asked: "", objective: "", notes: "", steps: 0 } });
   await work.then(() => must(false, `a ${kind} run ended without showing its tools`), error => must(error instanceof Captured, `a ${kind} run failed with ${error.message}`));
@@ -156,7 +156,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
     { id: "research", title: "Research helpers", tools: ["view_image", "reddit_threads_find", "reddit_threads_read"],
       about: "Looks at an image, and finds and opens Reddit threads, for the research skills." },
-    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
+    { id: "reply", title: "Replies, documents, charts and spending", tools: ["format_markdown_document", "make_data_visualization", "make_expense_splitter", "recall_search", "conversation_search", "conversation_open", "memory_recall", "acknowledge_work", "react_to_message", "spending_report"],
       about: "How a reply reaches you and what it can draw on: a document or a chart sent as a file, a tapback, a grouped search across saved facts, chats and tasks, a way to open the exchanges around a hit, and what the assistant has cost. The grouped search includes connected sources you name in the current request." },
     { id: "todos", title: "To-do list", tools: names(todoTools(freshState(), Date.now, true)),
       about: "The list of things you asked the assistant to keep track of." },
@@ -213,10 +213,16 @@ async function gatherTools(catalog, places, setting) {
       offered.set(name, tool);
     }
   }
+  const expenseRequest = "Make me an interactive expense splitter for the group.";
+  const expenseTool = tools => must(tools.find(({ name }) => name === "make_expense_splitter"), "an expense request offers no splitter");
+  const expense = expenseTool(await offeredIn("conversation", [], parts, expenseRequest));
+  must(!offered.has(expense.name), "the expense splitter is offered without an expense request");
+  offered.set(expense.name, { ...expense, said: { conversation: expense.description }, when: { conversation: "request" }, needs: [], unlockedBy: [] });
   for (const { without, says } of switches) {
     const lacking = await assistantParts(catalog, places, without);
     const left = new Set();
     for (const kind of runKinds) for (const { name } of await offeredIn(kind, everySkill, lacking)) left.add(name);
+    left.add(expenseTool(await offeredIn("conversation", [], lacking, expenseRequest)).name);
     const gone = [...offered.values()].filter(tool => !left.has(tool.name));
     must(gone.length, `switching off ${without} removes no tool`);
     for (const tool of gone) tool.needs.push(says(setting));
@@ -230,7 +236,7 @@ async function gatherTools(catalog, places, setting) {
     must(kinds.every(kind => (tool.when[kind] === "skill") === gated), `the tool ${tool.name} needs a skill in one kind of run and not in another`);
     must(!gated || tool.unlockedBy.length, `no single skill brings the tool ${tool.name}`);
     const variants = Object.values(tool.said).map(firstSentence);
-    const where = placed(tool.when);
+    const where = tool.when.conversation === "request" ? "in a conversation about shared expenses" : placed(tool.when);
     const gate = !gated ? "" : tool.unlockedBy.length > 1 ? "only while a skill that uses it is in use" : `only while the ${code(tool.unlockedBy[0])} skill is in use`;
     Object.assign(tool, { where, gate, offered: gate ? `${gate}, ${where}` : where === everywhere ? `always, ${where}` : where,
       description: tool.said.conversation ? variants[0] : variants.reduce((longest, variant) => (variant.length > longest.length ? variant : longest)) });
