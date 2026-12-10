@@ -234,7 +234,8 @@ test("the Local Browser skill keeps observation, one exact press and readback in
     ...settings,
     input: { args: [...settings.input.args, expectedTitle] },
   };
-  for (const matched of [true, false]) {
+  for (const scenario of ["matching window", "unrelated window", "matching heading", "matching iframe"]) {
+    const matched = scenario === "matching window";
     const navigated = await runGuest(t, expected, (stream, frame) => {
       switch (frame.sequence) {
         case 1: reply(stream, frame, { windows: [{ window }] }); break;
@@ -253,7 +254,12 @@ test("the Local Browser skill keeps observation, one exact press and readback in
           assert.equal(frame.name, "computer.observe");
           assert.deepEqual(frame.args, { window });
           reply(stream, frame, { ...found, controls: [
-            { ...title, title: matched ? expectedTitle : "Unrelated page" },
+            { role: "AXWindow", path: [], title: matched ? expectedTitle : "Unrelated page" },
+            ...(scenario === "matching heading" ? [{ role: "AXHeading", title: expectedTitle }] : []),
+            ...(scenario === "matching iframe" ? [
+              { role: "AXWebArea", path: [0], title: "Unrelated page" },
+              { role: "AXWebArea", path: [0, 1], title: expectedTitle },
+            ] : []),
             { role: "AXStaticText", label: matched ? "Reference CEDAR-CONFIRMED" : "UNRELATED PRIVATE TEXT" },
           ] });
           break;
