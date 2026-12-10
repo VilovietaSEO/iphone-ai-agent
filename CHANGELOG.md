@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-09
+
 ### Fixed
 
 - Upgrade instructions run the Mac dependency installer so an update can restore missing runtimes, packages and browser binaries before restart.
