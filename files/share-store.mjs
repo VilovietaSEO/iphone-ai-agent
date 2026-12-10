@@ -2,12 +2,13 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createSharedFileCleanup } from "./shared-file-cleanup.mjs";
 import { verifyExpenseSplitterFile } from "../imessage/expense-splitter.mjs";
 
 export const maxShareBytes = 128_000;
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 export const shareDigest = text => createHash("sha256").update(text).digest("hex");
-const version = 2;
+const version = 3;
 
 const schema = `
   CREATE TABLE shared_files (
@@ -46,9 +47,11 @@ function initialize(db) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const { user_version: current } = db.prepare("PRAGMA user_version").get();
-    if (![0, 1, version].includes(current)) throw new Error("Unsupported private Files database version.");
+    if (![0, 1, 2, version].includes(current)) throw new Error("Unsupported private Files database version.");
     if (current === 0) db.exec(schema);
-    if (current < version) db.exec(`${messagesSchema} PRAGMA user_version = ${version}`);
+    if (current < 2) db.exec(messagesSchema);
+    if (current < 3) db.exec("CREATE INDEX file_grants_file_idx ON file_grants(file_id, grant_id)");
+    if (current < version) db.exec(`PRAGMA user_version = ${version}`);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -74,7 +77,7 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
     let readVersion = version;
     if (readOnly) {
       readVersion = db.prepare("PRAGMA user_version").get().user_version;
-      if (![1, version].includes(readVersion)) throw new Error("Initialize private Files before starting the share listener.");
+      if (![1, 2, version].includes(readVersion)) throw new Error("Initialize private Files before starting the share listener.");
     } else {
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON");
       initialize(db);
@@ -85,7 +88,9 @@ export function openShareStore({ dataDir, readOnly = false, now = Date.now }) {
     `);
     const verified = row => row && shareDigest(row.body) === row.body_digest ? row.body : undefined;
     const selectFile = db.prepare("SELECT body, body_digest FROM shared_files WHERE file_id = ?");
+    const cleanup = createSharedFileCleanup(db, { readVersion, readOnly, digest: shareDigest });
     const reader = {
+      cleanup,
       close: () => db.close(),
       guestRead: token => typeof token === "string" && tokenPattern.test(token)
         ? verified(selectGrant.get(shareDigest(token), now())) : undefined,

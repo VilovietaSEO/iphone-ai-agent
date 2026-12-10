@@ -155,3 +155,26 @@ test("version-one links remain live and CLI-owned after the chat binding migrati
     listener.close();
   }
 });
+
+test("a failure removing one approved share leaves the reviewed files and grants intact", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "iphone-share-forget-rollback-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const writer = openShareStore({ dataDir, now: () => 10 });
+  try {
+    const first = writer.share(fixture, 50);
+    const second = writer.share(fixture, 50);
+    const file = join(dataDir, "private-files", "shares.sqlite3");
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("CREATE TRIGGER fail_cleanup BEFORE DELETE ON shared_files WHEN OLD.file_id = " +
+        "'" + [first.fileId, second.fileId].sort()[1] + "' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
+    } finally { db.close(); }
+    const options = { rewrite: value => value.replace("Controlled cabin split", "…"), stamp: value => shareDigest(JSON.stringify(value)) };
+    const reviewed = writer.cleanup.review(options);
+    assert.equal(reviewed.length, 2);
+    assert.throws(() => writer.cleanup.apply(options, reviewed), /fixture write failure/u);
+    assert.deepEqual(writer.cleanup.review(options), reviewed);
+    assert.equal(writer.guestRead(first.token), fixture);
+    assert.equal(writer.guestRead(second.token), fixture);
+  } finally { writer.close(); }
+});

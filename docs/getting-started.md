@@ -319,6 +319,8 @@ iphone-ai-agent files export <file-id> ~/Downloads/Trip-copy.html
 
 Export keeps the owner’s original file available after a link is revoked. For an older expense attachment without share metadata, create the expense file again with the current version.
 
+If a Forget preview includes shared files, approving it removes those saved file copies and turns off all of their guest links. The preview also covers matching files whose links were already revoked or expired. Copies a recipient already saved remain outside this cleanup.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.

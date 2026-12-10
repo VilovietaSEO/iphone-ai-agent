@@ -200,10 +200,14 @@ ${splitExpenses.toString()}
 </script></html>`;
 }
 
-export function verifyExpenseSplitterFile(html) {
+export function readExpenseSplitterData(html) {
   const payload = html.match(/<script id="expense-data" type="application\/json">([^<]+)<\/script>/u)?.[1];
   if (!payload) throw new Error("Use an expense HTML file made by this version of iPhone Agent.");
-  const current = expenseSplitterHtml(JSON.parse(payload));
+  return expenseSplitterSchema.parse(JSON.parse(payload));
+}
+
+export function verifyExpenseSplitterFile(html) {
+  const current = expenseSplitterHtml(readExpenseSplitterData(html));
   if (html !== current) throw new Error("The selected file does not match the exact expense renderer output.");
   return current;
 }
