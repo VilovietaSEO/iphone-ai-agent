@@ -29,6 +29,15 @@ const service = z.string().min(1).max(40);
 const records = ".records";
 const general = "general";
 const reserved = [general, "workbench"];
+const npmInstall = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"];
+const missingNpmLock = "A package-lock.json or npm-shrinkwrap.json is needed for a reproducible npm install.";
+
+async function hasNpmLock(directory) {
+  const lock = await lstat(join(directory, "npm-shrinkwrap.json")).catch(() => null)
+    ?? await lstat(join(directory, "package-lock.json")).catch(() => null);
+  return lock?.isFile();
+}
+
 const programFolder = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const purposes = ["artifact", "site"];
 const unlisted = new Set([".git", "node_modules"]);
@@ -559,15 +568,11 @@ export function createSites({
           }
           const pkg = JSON.parse(await readFile(manifest.file, "utf8"));
           if (task !== "install" && typeof pkg.scripts?.[task] !== "string") return { error: `The project has no ${task} script.` };
-          if (task === "install") {
-            const lock = await lstat(join(place.dir, "npm-shrinkwrap.json")).catch(() => null)
-              ?? await lstat(join(place.dir, "package-lock.json")).catch(() => null);
-            if (!lock?.isFile()) return { error: "A package-lock.json or npm-shrinkwrap.json is needed for a reproducible npm install." };
-          }
+          if (task === "install" && !await hasNpmLock(place.dir)) return { error: missingNpmLock };
           if (syncing.has(place.dir)) return { error: "A build or GitHub sync is already running in this project." };
           syncing.add(place.dir);
           try {
-            const args = task === "install" ? ["ci", "--ignore-scripts", "--no-audit", "--no-fund"] : ["run", task];
+            const args = task === "install" ? npmInstall : ["run", task];
             const done = await launch(npm, args, place.dir, timeoutSeconds, {}, false);
             return { ...done, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000) };
           } finally {
@@ -578,7 +583,7 @@ export function createSites({
       const localPreview = { name: "site_local_preview",
         schema: z.strictObject({ project, kind: z.enum(["static", "nextjs"]), directory: path.optional().describe("Static output directory inside the project, if different from the project root."),
           route: z.string().max(300).regex(/^\/(?!\/)[^\s\\]*$/).optional(), request: z.string().max(1500).optional(), actions: previewActions.optional() }),
-        description: "Open a project in a temporary local browser at phone and desktop sizes. Check screenshots, click, fill sample inputs, use keys and check text or focus. Choose static HTML or Next.js. Next.js uses Proceed mode for owner-requested work or project build permission. Browser requests stay on the preview origin and are read-only.",
+        description: "Open a project in a temporary local browser at phone and desktop sizes. Check screenshots, click, fill sample inputs, use keys and check text or focus. Choose static HTML or Next.js. For Next.js, restore missing Next.js from the project’s npm lockfile, then start the preview. This uses Proceed mode for owner-requested work or project build permission. Browser requests stay on the preview origin and are read-only.",
         run: safely(async ({ project: name, kind, directory, route = "/", request, actions }) => {
           const place = await folder(name, named());
           if (!place) return { error: noProject };
@@ -599,6 +604,24 @@ export function createSites({
           let server;
           let proxy;
           try {
+            if (kind === "nextjs") {
+              const manifest = await locate(name, "package.json", named());
+              const pkg = !manifest.error && (await lstat(manifest.file).catch(() => null))?.isFile()
+                ? JSON.parse(await readFile(manifest.file, "utf8")) : null;
+              const declaresNext = typeof (pkg?.dependencies?.next ?? pkg?.devDependencies?.next) === "string";
+              const next = join(target.file, "node_modules", ".bin", "next");
+              if (declaresNext && !await access(next, constants.X_OK).then(() => true, () => false)) {
+                if (!await hasNpmLock(target.file)) return { error: missingNpmLock };
+                const installed = await launch(npm, npmInstall, target.file, 120, {}, false);
+                if (installed.exitCode !== 0) return {
+                  error: "npm could not restore the locked dependencies for this Next.js preview.",
+                  detail: tail(hide(installed.note ?? installed.stderr), 1000),
+                };
+                if (!await access(next, constants.X_OK).then(() => true, () => false)) {
+                  return { error: "The locked install finished, but this project still has no executable Next.js command." };
+                }
+              }
+            }
             const requestUrl = new URL(route, "http://127.0.0.1");
             const localRoute = requestUrl.pathname + requestUrl.search;
             server = kind === "static" ? await startStaticPreview(target.file, place.closed)

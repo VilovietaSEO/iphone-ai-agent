@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.4] - 2026-12-10
+
+### Fixed
+
+- Local Next.js previews restore missing Next.js packages from the project’s npm lockfile under the existing project build permission.
+
 ## [0.40.3] - 2026-12-10
 
 ### Fixed
