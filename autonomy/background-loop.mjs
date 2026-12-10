@@ -10,7 +10,7 @@ import {
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
   assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
-  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup,
+  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, withdrawGateAdmissions,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
 import { openTodos } from "./todos.mjs";
@@ -438,12 +438,15 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
       log("A held text was dropped because the conversation since made it moot.");
     }
-    const due = release(state, { now: now(), zone,
+    const admittedAt = now();
+    const previousGate = { ...state.autonomy?.gate };
+    const due = release(state, { now: admittedAt, zone,
       canReleaseOffer: item => !hasPendingOwnerMessages() && checkedOffers.has(item.id) });
     if (JSON.stringify(state.autonomy.gate) === before) return revision;
     const saved = await saveCached(state, revision);
     const settled = structuredClone(saved.state);
     const admitted = settled.autonomy?.gate;
+    const withdrawn = new Set();
     let changed = false;
     for (const item of due) {
       if (!admitted?.keys?.some(entry => entry.key === item.key) ||
@@ -455,12 +458,12 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       if (offers && (hasPendingOwnerMessages() || offers.length !== item.offerIds.length ||
           offers.some(offer => offer.status !== "queued" || offer.expiresAt <= now()))) {
         settleOffers(settled, item.offerIds, "stale", "Owner context changed or the offer expired before dispatch.");
-        admitted.log = admitted.log.filter(entry => entry.deliveryKey !== item.id);
+        withdrawn.add(item.id);
         changed = true;
         continue;
       }
       if (skipStaleReview(settled, item)) {
-        admitted.log = admitted.log.filter(entry => entry.deliveryKey !== item.id);
+        withdrawn.add(item.id);
         changed = true;
         continue;
       }
@@ -478,6 +481,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       }
       changed = true;
     }
+    withdrawGateAdmissions(admitted, { due, withdrawn, admittedAt, previous: previousGate });
     return changed ? saveDeliverySettlement(settled, saved.revision, "Gated text") : saved.revision;
   }
 
