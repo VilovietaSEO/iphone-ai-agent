@@ -41,7 +41,7 @@ Setup installs missing local dependencies, including Node 24 with npm, imsg, Git
 
 Setup runs Node and Python inside the local sandbox and prepares and launches the packaged desktop helper without touching the browser. If the Mac's Swift compiler and SDK cannot build it, use a compatible Apple toolchain or set `EA_CODE_HELPER` to a verified compatible binary. A Mac that uses messaging only can finish setup and repair the desktop dependency before enabling the local harness. Startup checks the enabled harness through the same probe. The terminal launcher, `iphone-ai-agent start`, and `npm start` all run dependency repair when needed.
 
-Run `./install.sh --dependencies-only` from a checkout, or `iphone-ai-agent install --dependencies-only` after npm installation, to repair dependencies without changing account settings. Setup verifies that Chrome runs and that every declared npm package loads. Source and npm installs carry the same lockfile, so setup can restore missing or broken versions and reuse a healthy dependency tree. If an older install has no bundled lockfile, setup prints the matching GitHub release archive when a reinstall is needed. Setup checks that the Messages tool supports iMessage-only sending and updates the Homebrew copy for Apple silicon or Intel when that support is missing. If you configured a custom executable, setup reports what that copy needs. Account sign-in and macOS privacy permissions are handled separately.
+Run `./install.sh --dependencies-only` from a checkout, or `iphone-ai-agent install --dependencies-only` after npm installation, to repair dependencies without changing account settings. Setup verifies that Chrome runs and that every declared npm package loads. Source and npm installs carry the same lockfile, so setup can restore missing or broken versions and reuse a healthy dependency tree. Setup recognizes dependencies npm placed alongside the installed app and reuses them when their versions match the lockfile. If an older install has no bundled lockfile, setup prints the matching GitHub release archive when a reinstall is needed. Setup checks that the Messages tool supports iMessage-only sending and updates the Homebrew copy for Apple silicon or Intel when that support is missing. If you configured a custom executable, setup reports what that copy needs. Account sign-in and macOS privacy permissions are handled separately.
 
 The installer asks for your mobile number, your first name, and your model provider's key. You can also supply an MCP Scraper key or a FAL key for image generation. It saves these settings in `~/.config/aa-personal-assistant/env`, readable only by you. Then it checks the keys, sets up your saved state, and offers to start the assistant every time you log in.
 
@@ -334,6 +334,14 @@ tailscale funnel status
 ```
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
+
+## Compare hotels for a trip
+
+Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. The guide labels current room rates, current starting totals, and recorded prices separately. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.
+
+To use live room offers, ask iPhone Agent to connect the read-only Brek MCP server at `https://mcp.brek.com/mcp` through its custom connector tool. Then give it the dates, room assignments and destination. The guide uses full-stay Brek rates with their matching room and cancellation information.
+
+A guide is a snapshot. Choose an option in Messages so the assistant can recheck the exact room, current price and terms before any commitment. The guide cannot reserve or pay for a room.
 
 ## Stopping, updating and removing it
 

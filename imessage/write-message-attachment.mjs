@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { chartHtml, chartSchema } from "../charts/chart.mjs";
 import { expenseSplitterHtml } from "./expense-splitter.mjs";
+import { hotelGuideHtml } from "./hotel-guide.mjs";
 import MarkdownIt from "markdown-it";
 import {
   Document, ExternalHyperlink, HeadingLevel, LevelFormat, Packer, Paragraph,
@@ -205,9 +206,11 @@ export async function writeMessageAttachment(directory, attachment, { rendererEx
     return path;
   }
   if (format === "html") {
-    if (attachment.expenseSplitter && attachment.chart) throw new Error("Choose one interactive file.");
-    const html = attachment.expenseSplitter
-      ? expenseSplitterHtml(attachment.expenseSplitter)
+    if ([attachment.expenseSplitter, attachment.hotelGuide, attachment.chart].filter(Boolean).length !== 1) {
+      throw new Error("Choose one interactive file.");
+    }
+    const html = attachment.expenseSplitter ? expenseSplitterHtml(attachment.expenseSplitter)
+      : attachment.hotelGuide ? hotelGuideHtml(attachment.hotelGuide)
       : chartHtml(chartSchema.parse(attachment.chart));
     await writeFile(path, html, { mode: 0o600 });
     return path;

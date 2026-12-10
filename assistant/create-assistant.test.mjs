@@ -3148,3 +3148,70 @@ test("a request for a group expense splitter returns the private interactive att
   assert.match(result.markdown, /Jamie pays Robin USD\s9\.05/u);
   assert.match(result.caption, /USD\s18\.11/u);
 });
+
+test("a hotel comparison waits for full source reads before preparing the private guide", async () => {
+  const first = "https://example.invalid/garden-hotel";
+  const second = "https://example.invalid/station-hotel";
+  const artifactId = "hotel-extraction-report";
+  const report = JSON.stringify({ url: second, bodyMarkdown: "Station Hotel is two minutes walking from the station." });
+  const splitAt = report.indexOf('"bodyMarkdown"');
+  const totalBytes = Buffer.byteLength(report);
+  const guide = {
+    title: "Hotels near the station", checkIn: "2027-01-11", checkOut: "2027-01-14", guests: "Two adults",
+    priorities: ["Near the station"], anchor: "Central Station", currency: "USD",
+    caption: "These two hotels are near the station.", followUp: "I’d recheck Garden Hotel first. Which hotel should I check?",
+    options: [
+      { name: "Garden Hotel", room: "King room", fit: "A quieter option.", totalMinor: 54000, rateKind: "room", recordedOn: null,
+        trip: { minutes: 7, mode: "walk" }, cancellation: null, sources: [first] },
+      { name: "Station Hotel", room: null, fit: "The closest option.", totalMinor: null, rateKind: null, recordedOn: null,
+        trip: { minutes: 2, mode: "walk" }, cancellation: null, sources: [second] },
+    ],
+  };
+  let round = 0;
+  const assistant = createAssistant({
+    statePath: "ea/state",
+    mcp: {
+      reads: ["extract_url", "extract_url_status", "report_artifact_read"].map(name => ({
+        name, kind: "read", description: "Read a fixture source", inputSchema: { type: "object" },
+      })),
+      async call(name, args) {
+        if (name === "extract_url" && args.url === first) return { status: "queued", jobId: "hotel-page" };
+        if (name === "extract_url" && args.url === second) return { status: "done", result: { url: second, artifact: { artifactId } } };
+        if (name === "extract_url_status") return { status: "done", result: { url: first, bodyMarkdown: "Garden Hotel: three nights USD 540 total." } };
+        if (name === "report_artifact_read") return args.offset === splitAt
+          ? { artifactId, text: report.slice(splitAt), nextOffset: null, totalBytes }
+          : { artifactId, text: report.slice(0, splitAt), nextOffset: splitAt, totalBytes };
+        assert.fail("Unexpected read.");
+      },
+    },
+    async complete(messages, tools) {
+      assert.ok(tools.some(tool => tool.function.name === "make_hotel_guide"));
+      round++;
+      if (round === 1) return call("make_hotel_guide", guide, "no-reads");
+      if (round === 2) {
+        assert.match(messages.find(message => message.tool_call_id === "no-reads").content, /Open each cited hotel source/u);
+        return { tool_calls: [...call("extract_url", { url: first }, "first-page").tool_calls,
+          ...call("extract_url", { url: second }, "second-page").tool_calls] };
+      }
+      if (round === 3) return call("make_hotel_guide", guide, "no-content");
+      if (round === 4) {
+        assert.match(messages.find(message => message.tool_call_id === "no-content").content, /queued extracts are not enough/u);
+        return { tool_calls: [...call("extract_url_status", { jobId: "hotel-page" }, "resolved-page").tool_calls,
+          ...call("report_artifact_read", { artifactId }, "resolved-artifact").tool_calls] };
+      }
+      if (round === 5) return call("make_hotel_guide", guide, "metadata-only");
+      if (round === 6) {
+        assert.match(messages.find(message => message.tool_call_id === "metadata-only").content, /bodyMarkdown field/u);
+        return call("report_artifact_read", { artifactId, offset: splitAt }, "report-body");
+      }
+      assert.equal(round, 7);
+      return call("make_hotel_guide", guide, "done");
+    },
+  });
+
+  const result = await assistant.reply(initialState(), "Where should we stay near the station? Compare a few options for those dates.");
+  assert.equal(result.format, "html");
+  assert.deepEqual(result.hotelGuide, guide);
+  assert.match(result.markdown, /USD\s540\.00/u);
+  assert.equal(result.followUp, guide.followUp);
+});

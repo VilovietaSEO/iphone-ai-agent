@@ -120,7 +120,10 @@ repair_homebrew_chrome() {
 # registry install. A source checkout instead has its own lockfile.
 node_packages_ready() {
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null || return
+    node tools/check-locked-packages.mjs || return
+    if [ "$(basename "$(dirname "$PWD")")" != node_modules ]; then
+      npm ls --all --offline >/dev/null || return
+    fi
   fi
   node tools/check-runtime-packages.mjs
 }

@@ -107,7 +107,7 @@ step "Checking the assistant's packages"
     archive="https://github.com/VilovietaSEO/iphone-ai-agent/archive/refs/tags/v$version.tar.gz"
     fail "The npm-managed installation is incomplete. For a public release, run npm install -g --ignore-scripts $archive. For a custom build, reinstall the original package."
   fi
-  npm ci --ignore-scripts --no-audit --no-fund ||
+  npm ci --include=prod --include=optional --ignore-scripts --no-audit --no-fund ||
     fail "npm could not restore the assistant's locked packages. Resolve the npm error above and run setup again."
   node_packages_ready || fail "The assistant's packages could not be verified after installation."
 )

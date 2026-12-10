@@ -158,7 +158,7 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       return [{ name, kind: tool.annotations?.readOnlyHint === true || (server.readOnly && tool.annotations?.readOnlyHint === undefined) ? "read" : "write", title: tool.title ?? tool.annotations?.title,
         description: `${server.name}: ${String(tool.description ?? tool.name)}`.slice(0, 6000),
         inputSchema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
-        server: server.id, remote: tool.name }];
+        server: server.id, remote: tool.name, explicitReadOnly: tool.annotations?.readOnlyHint === true }];
     });
   };
   const refuseProgram = message => Object.assign(new Error(message), { toolError: message });
@@ -282,6 +282,19 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       const tool = state?.tools.find(item => item.name === name);
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
       return state.link.call(tool.remote, args, timeoutMs);
+    },
+    readToolAt(url, remote) {
+      const server = [...saved, ...fixed].find(item => item.url === url && !item.header &&
+        live.get(item.id)?.tools.some(tool => tool.remote === remote && tool.explicitReadOnly));
+      if (!server) return null;
+      return async (args, timeoutMs) => {
+        const state = await reconnect(server.id);
+        if (![...saved, ...fixed].includes(server) ||
+            !state?.tools.some(tool => tool.remote === remote && tool.explicitReadOnly) || !state.link) {
+          throw new Error("The configured read-only connector changed.");
+        }
+        return state.link.call(remote, args, timeoutMs);
+      };
     },
     async add({ name, url, key, keyHeader, readOnly, command, args, envCredentials }) {
       await this.ready();
@@ -410,6 +423,7 @@ export function withServers(mcp, servers) {
       void servers.refresh().catch(() => {});
       return mcp.refresh ? mcp.refresh(maxAgeMs) : Promise.resolve(false);
     } },
+    readToolAt: { value: (url, name) => servers.readToolAt(url, name) },
     added: { value: () => servers.notes() },
   });
 }

@@ -273,3 +273,28 @@ test("package readiness checks every dependency declared by an installed package
   await writeFile(join(dependency, "index.js"), "module.exports = 1;");
   assert.doesNotThrow(run);
 });
+
+test("installed release accepts matching npm siblings and detects a stale transitive sibling", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-hoisted-release-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const modules = join(root, "node_modules");
+  const app = join(modules, "iphone-ai-agent");
+  const direct = join(modules, "direct");
+  const nested = join(direct, "node_modules", "nested");
+  await mkdir(app, { recursive: true });
+  await mkdir(nested, { recursive: true });
+  const packages = {
+    "node_modules/direct": { version: "1.0.0", integrity: "direct" },
+    "node_modules/direct/node_modules/nested": { version: "2.0.0", integrity: "nested" },
+  };
+  await writeFile(join(app, "npm-shrinkwrap.json"), JSON.stringify({ packages }));
+  await writeFile(join(modules, ".package-lock.json"), JSON.stringify({ packages }));
+  await writeFile(join(direct, "package.json"), JSON.stringify({ name: "direct", version: "1.0.0" }));
+  const manifest = join(nested, "package.json");
+  await writeFile(manifest, JSON.stringify({ name: "nested", version: "2.0.0" }));
+  const check = fileURLToPath(new URL("./check-locked-packages.mjs", import.meta.url));
+  const run = () => execFileSync(process.execPath, [check], { cwd: app, stdio: "pipe" });
+  assert.doesNotThrow(run);
+  await writeFile(manifest, JSON.stringify({ name: "nested", version: "1.9.0" }));
+  assert.throws(run, error => /Installed dependency does not match npm-shrinkwrap.json.*nested/.test(String(error.stderr)));
+});
