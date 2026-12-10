@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.2] - 2026-12-09
+
 ### Fixed
 
 - Daytime reviews can use page text saved by the web connector. The review cites the read that opened the page content.
