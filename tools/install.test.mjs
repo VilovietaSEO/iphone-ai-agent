@@ -201,9 +201,18 @@ test("the readiness check rejects a stale transitive package even if the direct 
     "node_modules/direct": { version: "1.0.0", integrity: "direct" },
     "node_modules/nested": { version: "2.0.0", integrity: "nested" },
   };
-  await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages }));
-  await writeFile(installed, JSON.stringify({ packages: { ...packages, "node_modules/nested": { version: "1.9.0" } } }));
+  await writeFile(join(root, "npm-shrinkwrap.json"), JSON.stringify({ packages }));
+  for (const [path, entry] of Object.entries(packages)) {
+    await mkdir(join(root, path));
+    await writeFile(join(root, path, "package.json"), JSON.stringify({ version: entry.version }));
+  }
   const run = () => execFileSync(process.execPath, [check], { cwd: root, stdio: "pipe" });
+  run(); // npm need not produce a hidden lockfile in a dependency install.
+  const nested = join(root, "node_modules", "nested", "package.json");
+  await writeFile(nested, JSON.stringify({ version: "1.9.0" }));
+  assert.throws(run, { status: 1 });
+  await writeFile(nested, JSON.stringify({ version: "2.0.0" }));
+  await writeFile(installed, JSON.stringify({ packages: { ...packages, "node_modules/nested": { version: "1.9.0" } } }));
   assert.throws(run, { status: 1 });
   await writeFile(installed, JSON.stringify({ packages }));
   run();

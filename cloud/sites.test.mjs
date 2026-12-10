@@ -531,8 +531,11 @@ test("a scope-specific build grant works in background and keeps provider tokens
   assert.match((await call("site_permission", { provider: "project-build", scope: "always", allow: true })).error, /one project/);
   assert.equal((await call("site_permission", { provider: "project-build", scope: { project: acme.name }, allow: true })).saved, true);
   assert.equal((await call("site_project_task", { project: acme.name, task: "install" }, "goal")).exitCode, 0);
+  await call("site_file_write", { project: acme.name, path: "npm-shrinkwrap.json", content: "{}" });
+  assert.equal((await call("site_project_task", { project: acme.name, task: "install" }, "goal")).exitCode, 0);
   assert.equal((await call("site_project_task", { project: acme.name, task: "build" }, "goal")).exitCode, 0);
-  assert.deepEqual(ran.map(item => item.args), [["ci", "--ignore-scripts", "--no-audit", "--no-fund"], ["run", "build"]]);
+  const install = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"];
+  assert.deepEqual(ran.map(item => item.args), [install, install, ["run", "build"]]);
   assert.ok(ran.every(item => !item.options.env.GH_TOKEN));
 });
 
