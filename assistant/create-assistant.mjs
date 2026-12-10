@@ -43,6 +43,8 @@ import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
 import { expenseSplitterSchema, splitExpenses } from "../imessage/expense-splitter.mjs";
+import { hotelGuideMarkdown, hotelGuideSchema } from "../imessage/hotel-guide.mjs";
+import { createHotelSourceReads } from "./hotel-source-reads.mjs";
 import { readZoomTranscript } from "./read-zoom-transcript.mjs";
 import { runCodeSchema } from "../harness/run-contract.mjs";
 
@@ -70,6 +72,11 @@ const expenseSplitterTool = {
   description: "Finish with a private editable group expense splitter attached in Messages. Use the owner's named people, currency and actual costs. Leave expenses empty for a blank calculator. Ask if the currency or who shares a cost matters and cannot be determined. The file calculates suggested settlements only.",
 };
 const expenseRequest = /\b(?:expenses?|splitter|owes?|settle up|split.{0,28}(?:cost|bill|tab|rent|check))\b/iu;
+const hotelGuideTool = {
+  name: "make_hotel_guide", schema: hotelGuideSchema,
+  description: "Finish a hotel comparison as a private interactive HTML attachment in Messages. Open each cited source with extract_url and read any returned artifact before making the guide. Compare the same stay and travelers. Use null for unknown full totals, trips and terms. This tool does not book rooms or confirm availability.",
+};
+const accommodationRequest = /\b(?:hotels?|lodging|resorts?|accommodations?|places? to stay|where\b.{0,45}\bstay)\b/iu;
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
   description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
@@ -1059,10 +1066,14 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       ]);
     if (inspection) for (const message of previous) identify(message, "recent_conversation", undefined, true);
     const request = identify({ role: "user", content: text }, "owner_request");
-    const terminalTools = () => [documentTool,
-      ...(expenseRequest.test(said()) ? [expenseSplitterTool] : []),
-      ...(activeSkills.has("data-viz") ? [chartTool] : []),
-      ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
+    let hotelSources;
+    const terminalTools = () => {
+      if (!runRequest && accommodationRequest.test(said())) hotelSources ??= createHotelSourceReads();
+      return [documentTool, ...(hotelSources ? [hotelGuideTool] : []),
+        ...(expenseRequest.test(said()) ? [expenseSplitterTool] : []),
+        ...(activeSkills.has("data-viz") ? [chartTool] : []),
+        ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
+    };
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
@@ -1426,7 +1437,17 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             return { title: parsed.title, format: "html", expenseSplitter: parsed, caption,
               markdown: `# ${parsed.title}\n\n${caption}\n\n${transfers.join("\n") || (parsed.expenses.length ? "Everyone is settled up." : "No expenses entered.")}` };
           }
-          const handed = name === fileTool?.name ? await fileTool.run(parsed) : null;
+          if (name === hotelGuideTool.name) {
+            const encoded = JSON.stringify(parsed);
+            if (withoutSavedValues(encoded) !== encoded) throw new Error("Keep credentials out of the guide.");
+            if (!hotelSources?.covers(parsed.options)) {
+              result = { error: "Open each cited hotel source in this request and read its contents. Search snippets and queued extracts are not enough." };
+            } else {
+              const { title, caption, followUp } = parsed;
+              return { title, format: "html", hotelGuide: parsed, caption, followUp, markdown: hotelGuideMarkdown(parsed) };
+            }
+          }
+          const handed = name === hotelGuideTool.name ? result : name === fileTool?.name ? await fileTool.run(parsed) : null;
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
           else if (name === finish.name) {
@@ -1570,6 +1591,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
             if (!runRequest && (lookups.has(call) || tool.readOnly) && result && !result.error &&
                 result.ok !== false && result.success !== false && result.isError !== true &&
                 result.delivery?.sourceIsError !== true) hooks?.onChecked?.([name]);
+            hotelSources?.observe(name, parsed, result);
             if (continuedRead(tool)) continuation?.observeResult(tool, result);
             if (name === reactTool.name && parsed.only && result.sent) return { tapback: parsed.reaction };
             if (name === "offer_respond" && result?.finalDocument) {

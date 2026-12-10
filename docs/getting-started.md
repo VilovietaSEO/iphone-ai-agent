@@ -332,6 +332,12 @@ tailscale funnel status
 
 Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then restart iPhone Agent. Check the link from a device outside your tailnet. To stop this HTTPS route, run `tailscale funnel --https=8443 off` on the same Mac. The HTTPS route needs the local Files listener running to serve links.
 
+## Compare hotels for a trip
+
+Ask iPhone Agent to compare a few hotels and tell it your dates, travelers and what matters most. It can prepare a private Messages attachment after reading the sources it cites. The guide shows the room, full-stay price when available, travel time to your destination and cancellation terms. Sort by lowest total or shortest trip when the options are comparable. Open a hotel’s source to review the offer.
+
+A guide is a snapshot. Choose an option in Messages so the assistant can recheck the exact room, current price and terms before any commitment. The guide cannot reserve or pay for a room.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.

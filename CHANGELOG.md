@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Compare hotels in a private Messages attachment that sorts sourced options by fit, full-stay total or travel time.
+
 ## [0.39.13] - 2026-12-10
 
 ### Fixed
