@@ -5485,3 +5485,16 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     }
   });
 });
+
+test("turning native message effects off leaves settings readable by older workers", async () => {
+  const autonomy = createAutonomy({ mcp: fakeVault(), vault: "Private", zone,
+    judge: judgeBy({ go_ahead: askedFor("messageeffects") }) });
+  await autonomy.start();
+  const state = fresh();
+  state.autonomy = { settings: { tapbacks: true, messageEffects: true } };
+  const session = autonomy.session({ state, supported: new Set(), text: "Set messageEffects off." });
+  const result = await run(session, "autonomy_settings", { messageEffects: false });
+  assert.equal(result.saved, true);
+  assert.equal(result.messageEffects, false);
+  assert.deepEqual(state.autonomy.settings, { tapbacks: true });
+});

@@ -887,7 +887,11 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
               const a = autonomyOf(target);
               if (pause === true) a.paused = true;
               if (pause === false) delete a.paused;
-              if (Object.keys(changes).length) a.settings = { ...(a.settings ?? {}), ...changes };
+              if (Object.keys(changes).length) {
+                a.settings = { ...(a.settings ?? {}), ...changes };
+                // Default-off settings must remain readable by the earlier worker after a rollback.
+                if (changes.messageEffects === false) delete a.settings.messageEffects;
+              }
             });
           }
           return { ...(changing ? { saved: true } : {}), paused: paused(), ...settingsOf(state) };
