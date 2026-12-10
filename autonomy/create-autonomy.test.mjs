@@ -5420,6 +5420,18 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     { name: "quiet after a partial source read is recorded as incomplete",
       source: { ...extracted, partial: true }, decision: quiet,
       outcome: "incomplete", reason: "source_unavailable" },
+    { name: "an exact alternate source can settle a failed check quietly",
+      source: extracted, first: failed, decision: { ...quiet, evidenceId: "source" },
+      outcome: "quiet", reason: "no_material_change" },
+    { name: "a quiet result without evidence leaves a failed check incomplete",
+      source: extracted, first: failed, decision: quiet,
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a quiet result cannot use a failed read as recovery evidence",
+      source: extracted, first: failed, decision: { ...quiet, evidenceId: "failed-source" },
+      outcome: "incomplete", reason: "source_unavailable" },
+    { name: "a read before a later failure does not prove recovery",
+      source: extracted, last: failed, decision: { ...quiet, evidenceId: "source" },
+      outcome: "incomplete", reason: "source_unavailable" },
     { name: "empty extraction cannot substantiate a finding", source: { status: "done", result: { url: benchmark, bodyMarkdown: " " } },
       decision: finding, finishUnavailable: true, outcome: "incomplete", reason: "source_unavailable" },
     { name: "a different exact source can substantiate the finding after a failed read", source: extracted, first: failed,
@@ -5467,7 +5479,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     const priorCall = mcp.call;
     mcp.call = async (name, args) => {
       if (name === "extract_url") {
-        if (args.url === upstream) return example.first;
+        if (args.url === upstream) return example.first ?? example.last;
         return example.job ? { status: "queued", jobId: "fixture-extract" } : example.source;
       }
       if (name === "extract_url_status" && args.jobId === "fixture-extract") return example.source;
@@ -5522,6 +5534,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.job) fixture.script.push(call("extract_url", { url: benchmark }, "start"),
       call("extract_url_status", { jobId: "fixture-extract" }, "source"));
     else fixture.script.push(call("extract_url", { url: benchmark }, example.artifactText ? "stored" : "source"));
+    if (example.last) fixture.script.push(call("extract_url", { url: upstream }, "failed-source"));
     if (example.artifactText) fixture.script.push(messages => {
       const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "stored").content);
       assert.equal(handled.data.result.artifact.artifactId, artifact);

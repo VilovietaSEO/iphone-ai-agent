@@ -91,7 +91,9 @@ const discretionaryReviewTool = {
   name: "report_discretionary_review",
   description: "Finish the read-only daytime review. Record why you stayed quiet or report one verified finding with a concrete next step.",
   schema: z.discriminatedUnion("disposition", [
-    z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason }),
+    z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason,
+      evidenceId: z.string().min(1).max(160).optional()
+        .describe("If a read failed or was partial, give the exact evidenceId of a later successful source that settled the same question.") }),
     z.strictObject({ disposition: z.literal("unavailable") }),
     z.strictObject({
       disposition: z.enum(["look", "decide"]),
@@ -498,7 +500,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       "crm_person_search", "crm_person_get", "crm_organization_search", "crm_organization_get", "crm_work_search",
       "gmail_search_messages", "gmail_get_thread", "gmail_get_message", "slack_search_messages", "slack_get_thread"]);
     const reviewReads = new Set();
-    const reviewEvidence = new Set();
+    const reviewEvidence = new Map();
     const reviewPreviews = new Set(["search_serp", "search_serp_status", "news_search", "youtube_harvest",
       "crm_person_search", "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"]);
     function hasReviewContent(name, args, result) {
@@ -512,7 +514,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       }
       return true;
     }
-    let reviewReadIncomplete = false;
+    let reviewReadFailures = 0;
     let reviewEvidenceMissing = false;
     const safeReviewArguments = (name, args) => {
       if (!review || !reviewSources.has(name)) return true;
@@ -1427,7 +1429,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           else if (name === finish.name) {
             if (review) {
               const sources = [...reviewReads];
-              if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadIncomplete)) {
+              if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadFailures > 0 &&
+                  reviewEvidence.get(parsed.evidenceId) !== reviewReadFailures)) {
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
               if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
@@ -1589,7 +1592,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                   !result.delivery?.artifacts?.length &&
                   !["pending", "queued", "running", "processing", "failed", "unavailable", "error"].includes(result.status)) {
                 reviewReads.add(name);
-                if (hasReviewContent(name, parsed, result)) reviewEvidence.add(call.id);
+                if (hasReviewContent(name, parsed, result)) reviewEvidence.set(call.id, reviewReadFailures);
               }
               if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
                 crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);
@@ -1624,7 +1627,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
           const source = reviewSourceResult ?? result;
           if (source?.error || source?.ok === false || source?.success === false || source?.isError === true ||
               source?.delivery?.sourceIsError === true || source?.partial === true || ["failed", "unavailable", "error"].includes(source?.status)) {
-            reviewReadIncomplete = true;
+            reviewReadFailures++;
           }
         }
         if (call.function.name === "run_code") {
@@ -1640,7 +1643,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
       }
     }
     if (review) return { disposition: "unavailable", sources: [...reviewReads],
-      reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadIncomplete ? "source_unavailable" : "decision_missing" };
+      reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadFailures > 0 ? "source_unavailable" : "decision_missing" };
     if (runRequest) return { disposition: "unavailable" };
     const continued = await continueWhen(continuation?.hasProgress());
     if (continued) return continued;
