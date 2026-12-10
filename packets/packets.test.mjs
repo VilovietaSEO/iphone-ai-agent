@@ -57,6 +57,7 @@ test("both prompts distinguish a shared place from an authorized current observa
   }
   assert.match(locationEvidenceRule, /A pin can point anywhere/u);
   assert.match(locationEvidenceRule, /observation time and sufficient accuracy/u);
+  assert.match(locationEvidenceRule, /approximate city or region and when the draft was prepared/u);
   for (const prompt of [systemText, plainSystemText, learningInstructions, distillInstructions]) {
     assert.equal(prompt.split(oneTimeLocationUse).length - 1, 1);
   }

@@ -336,6 +336,12 @@ Use the HTTPS origin shown in the status output as `EA_FILE_SHARE_ORIGIN`, then 
 
 Send an Apple Maps link in the same text as the request, such as “Use this park as the starting point for lunch options.” A map link supplies a place reference. If you want help based on where you are right now, tell iPhone Agent the current area or nearest landmark. It can use the location you state for that request. Texts you send follow normal conversation retention.
 
+### Share your approximate area from an iPhone
+
+Open [Share Area with iPhone Agent](shortcuts/Share%20Area%20with%20iPhone%20Agent.shortcut) in Shortcuts and choose the iMessage address you already use for your agent. Run it when a request would benefit from your approximate area. Enter the request, allow Shortcuts to access your location for that run, and review the city, region and preparation time in Messages before tapping Send. Cancel the draft if you change your mind. For directions from a particular station, deliveries or anything else that requires a specific place, include that place yourself.
+
+The shortcut prepares a single text with the request and area. It shares city and region in place of coordinates or a street address. The draft time tells the assistant when the shortcut ran. Your Messages conversation retains the text according to its usual settings.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.
