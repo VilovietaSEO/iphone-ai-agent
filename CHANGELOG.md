@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add an opt-in Familiar Chrome bridge for quiet browsing and form submission from Messages. The bridge requires a paired profile and a compatible signed Familiar companion with form support.
+
 ## [0.40.8] - 2026-12-10
 
 ### Fixed

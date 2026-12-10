@@ -116,7 +116,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, forgetPlan, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, quietBrowserTurn = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, forgetPlan, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -703,7 +703,11 @@ ${link}`);
       })()) };
       return gesture.sent;
     } : undefined;
-    const onProgress = names => { steps.push(...names); checkIns.onProgress(names); };
+    const onProgress = names => {
+      steps.push(...names);
+      if (names.some(name => name.startsWith("familiar_chrome_"))) checkIns.close();
+      else checkIns.onProgress(names);
+    };
     const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), checkIns, inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
     const originChat = Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined;
@@ -771,7 +775,7 @@ ${link}`);
           sharesActiveTurn(other, originChat))
           .slice(-4).map(other => ({ request: other.text.slice(0, 240), checked: checkedSources(other.checkedSteps) })),
         react: tap, acknowledge: checkIns.acknowledge, onUsage: tokens => transcript?.observe(tokens),
-        sourceRow: rowid, permissionChat: originChat, harnessTurn: turn.harnessOrigin,
+        sourceRow: rowid, permissionChat: originChat, verifiedOwnerText: origin.verifiedOwnerText === true, harnessTurn: turn.harnessOrigin,
         readPermissionState: async () => (await store.load()).state,
         canContinue, canStartGoal, steer, forget, signal: turn.controller.signal });
       turn.controller.signal.throwIfAborted();
@@ -1069,7 +1073,8 @@ ${link}`);
     }
     const current = () => !closing && !deadline.signal.aborted && rowid === highestOfferedOwnerRow && pendingOwnerRows.has(rowid);
     // Opening Messages for typing, read receipts or a Tapback would steal focus from the desktop target.
-    const visualPresence = !approval && !permission && !forgetting && !preservesDesktop(text);
+    const quiet = quietBrowserTurn(text);
+    const visualPresence = !approval && !permission && !forgetting && !quiet && !preservesDesktop(text);
     const checkIns = startTurnCheckIns({ asked: text, write: approval || permission || forgetting ? undefined : writeCheckIn,
       react: visualPresence && react && !exclusive && tapbackPreference && tapbacksOffUntil <= now() &&
           !/\b(?:turn|stop|disable|enable|resume|no more)\b[^\r\n]{0,70}\b(?:tapbacks?|reactions?|thumbs.up|emoji)\b/iu.test(text) && Number.isSafeInteger(origin.chatId) ? async reaction => {
@@ -1086,6 +1091,7 @@ ${link}`);
         return outcome;
       },
       track, progressAfterMs, current, now });
+    if (quiet) checkIns.close();
     const notice = () => {
       if (!current()) return;
       if (visualPresence) noticePresence(rowid);
