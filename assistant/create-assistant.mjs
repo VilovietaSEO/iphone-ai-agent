@@ -69,7 +69,14 @@ const documentTool = {
 const messageEffectTool = {
   name: "finish_with_message_effect",
   schema: messageEffectReply,
-  description: "Finish with one short iMessage text and a native effect. Confetti fits a real celebration. Loud fits a playful shouted line. Keep the words clear on their own. Use ordinary text for serious news, receipts, instructions, deadlines, or approvals. Skip the effect if a Tapback already says enough.",
+  description: [
+    "Finish with one short iMessage text and a native effect when the effect helps the reply land.",
+    "Choose Confetti for a genuine personal win you are celebrating with the owner.",
+    "Choose Loud when the owner invites you to perform a deliberately shouted one-liner, even if they never name the effect.",
+    "For example, deliver the toy pirate's mock battle cry as Loud. Share an ordinary joke in plain text.",
+    "Keep the words clear on their own. Use ordinary text for serious news, receipts, instructions, deadlines, and approvals.",
+    "Skip the effect if a Tapback already says enough.",
+  ].join(" "),
 };
 
 const reportSchema = z.discriminatedUnion("disposition", [
