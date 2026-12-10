@@ -2,9 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.5] - 2026-12-10
+
 ### Fixed
 
 - Daytime reviews keep failed or partial source reads out of follow-up texts and report incomplete checks accurately.
+- When a daytime finding is linked to an open goal, delivery checks the goal again and drops the text if the goal has closed.
 
 ## [0.39.4] - 2026-12-10
 

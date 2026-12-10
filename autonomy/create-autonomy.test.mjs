@@ -5398,6 +5398,7 @@ test("daytime review sees the most recent dropped interests when context is full
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };
+  const goalId = gateFixtureId(89);
   const finding = { disposition: "look", evidenceId: "source", eventKey: "fixture changed",
     message: "The benchmark now includes the long-input case.",
     nextStep: "I can run our sample against that baseline." };
@@ -5445,6 +5446,14 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     { name: "new owner text after the delivery claim withdraws it before dispatch",
       source: extracted,
       decision: finding, ownerTextAtClaim: true, outcome: "skipped", reason: "new_owner_activity" },
+    { name: "an open linked goal can receive a useful text",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "a goal closed during the review is skipped before queueing",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeDuringRead: true, outcome: "skipped", reason: "already_handled" },
+    { name: "a queued finding is skipped when its goal closes without owner text",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeAfterQueue: true, outcome: "skipped", reason: "already_handled" },
+    { name: "closing a linked goal during the delivery claim returns the text's budget",
+      source: extracted, decision: { ...finding, goalId }, linkedGoal: true, closeAtClaim: true, outcome: "skipped", reason: "already_handled" },
   ];
   for (const example of options) await t.test(example.name, async () => {
     const mcp = fakeVault();
@@ -5469,9 +5478,30 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
     const reviewTime = Date.parse("2026-12-09T16:00:00Z");
     const priorSend = reviewTime - 50 * minute;
-    if (example.ownerTextAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
+    if (example.ownerTextAtClaim || example.closeAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
       keys: [{ key: eventKey("previously sent"), at: priorSend }] } };
+    if (example.linkedGoal) {
+      initial.autonomy ??= {};
+      initial.autonomy.goals = [{ id: goalId, title: "Check the benchmark", asked: "Compare the long-input case",
+        objective: "Evaluate the current benchmark", status: "saved", notes: "", steps: 0, failures: 0,
+        createdAt: priorSend, updatedAt: priorSend }];
+    }
     const fixture = lifecycleFixture({ initial, at: reviewTime, mail: false, mcp, discretionaryReviews: true });
+    async function closeGoal() {
+      const { state, revision } = await fixture.read();
+      state.autonomy.goals[0].status = "done";
+      await fixture.save(state, revision);
+    }
+    if (example.closeDuringRead) {
+      const fetch = mcp.call;
+      mcp.call = async (name, args) => {
+        if (name === "extract_url") await closeGoal();
+        return fetch(name, args);
+      };
+    }
+    if (example.closeAtClaim) fixture.beforeSave = state => {
+      if (state.autonomy?.discretionaryReviews?.[0]?.delivery === "attempted") state.autonomy.goals[0].status = "done";
+    };
     if (example.delivery === "unknown") fixture.deliver = async () => "unknown";
     if (example.ownerArrivalDuringRead) {
       const fetch = mcp.call;
@@ -5502,11 +5532,21 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       assert.equal(handled.evidenceId, example.finishUnavailable ? undefined : "source");
       return report(example.decision);
     });
+    else if (example.linkedGoal) fixture.script.push(messages => {
+      assert.ok(messages.some(message => message.content?.includes(JSON.stringify({
+        id: goalId, title: "Check the benchmark", status: "saved",
+      }))), "the review sees the goal ID it is expected to cite");
+      return report(example.decision);
+    });
     else fixture.script.push(report(example.decision));
     if (example.finishUnavailable) fixture.script.push(report({ disposition: "unavailable" }));
     const loop = await fixture.restart();
     await loop.tick();
     await fixture.background;
+    if (example.closeAfterQueue) {
+      assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
+      await closeGoal();
+    }
     if (example.newerText) {
       assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
       fixture.at += 1000;
@@ -5533,7 +5573,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       const nextMorning = structuredClone((await fixture.read()).state);
       assert.deepEqual(takeRollup(nextMorning, { now: fixture.at + 24 * 60 * minute, zone }), []);
     }
-    if (example.ownerTextAtClaim) {
+    if (example.ownerTextAtClaim || example.closeAtClaim) {
       const { state } = await fixture.read();
       const gate = state.autonomy.gate;
       assert.equal(gate.sent, 1, "the pre-dispatch cancellation returns only the canceled text's budget");
