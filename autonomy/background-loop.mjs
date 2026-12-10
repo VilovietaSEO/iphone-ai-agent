@@ -18,7 +18,7 @@ import { openTodos } from "./todos.mjs";
 import { recentTalk } from "../permission/create-judge.mjs";
 import { discretionaryReviewSlot, wallTime } from "./schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
-import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
+import { goalCompletedForReview, goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
@@ -694,6 +694,13 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         receipt.sources = (result?.sources ?? []).slice(0, 8);
         receipt.outcome = result?.disposition === "quiet" ? "quiet" : "incomplete";
         receipt.reason = result?.reason ?? "decision_missing";
+        if (result?.completedGoal) {
+          const cited = result.completedGoal;
+          const stillCompleted = a.goals?.some(goal =>
+            goal.id === cited.id && goal.updatedAt === cited.updatedAt && goalCompletedForReview(goal));
+          if (stillCompleted && !workUnderCleanup(state, "goal", cited.id)) receipt.completedGoal = cited;
+          else Object.assign(receipt, { outcome: "incomplete", reason: "evidence_missing" });
+        }
         if (["look", "decide"].includes(result?.disposition) && result.message && result.eventKey && credentialFree(result.message)) {
           const recentOwnerText = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0));
           const staleSubject = staleReviewSubject(state, result.goalId, result.interestId, at);

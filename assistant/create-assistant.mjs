@@ -6,7 +6,7 @@ import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
-import { goalNeedsReview } from "../autonomy/goals/goal.mjs";
+import { goalCompletedForReview, goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
 import { createConnectedRecall } from "./create-connected-recall.mjs";
@@ -102,7 +102,8 @@ const discretionaryReviewTool = {
   schema: z.discriminatedUnion("disposition", [
     z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason,
       evidenceId: z.string().min(1).max(160).optional()
-        .describe("If a read failed or was partial, give the exact evidenceId of a later successful source that settled the same question.") }),
+        .describe("Give the exact evidenceId that establishes already_handled, or that settled the same question after a failed or partial read."),
+      completedGoalId: z.uuid().optional().describe("For already_handled, the exact ID of a listed completed goal that covers the same work.") }),
     z.strictObject({ disposition: z.literal("unavailable") }),
     z.strictObject({
       disposition: z.enum(["look", "decide"]),
@@ -464,6 +465,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         "Write a brief, natural message for Alex using the supplied saved daytime review receipts.",
         "Answer only when the entire request is about the saved receipts or the timing of these reviews. If it asks for a new check, a change, or any other work, return exactly " + useNormalAssistant + ".",
         "Translate reasons into ordinary words. The review reason says why the review stayed quiet or chose a finding. The queue reason says what is currently holding a text, such as the cooldown after we talked, spacing since another text, or the daily text budget.",
+        "If completedGoal is present, you can name that goal as the work already addressed. A reason by itself identifies only the recorded decision.",
         "If the queue is awaiting cleanup, explain why that finding should be withdrawn. The cleanup still has to settle.",
         "A quiet review sent no text. A queued or missing queue record does not establish whether Messages ever accepted a send. Only the saved delivery receipt establishes its outcome. Use the next time as supplied and never infer a delivery or source read.",
       ].join("\n") },
@@ -1481,22 +1483,29 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
                   reviewEvidence.get(parsed.evidenceId) !== reviewReadFailures)) {
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
-              if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
-              if (parsed.interestId && !canReviewInterest(state, parsed.interestId, now())) {
+              if (parsed.disposition === "quiet") {
+                const goal = parsed.reason === "already_handled" && workVisibleDuringCleanup(state).autonomy?.goals?.find(item =>
+                  item.id === parsed.completedGoalId && goalCompletedForReview(item));
+                if (parsed.reason !== "already_handled" || goal || reviewEvidence.has(parsed.evidenceId)) {
+                  return { disposition: "quiet", reason: parsed.reason, sources,
+                    ...(goal ? { completedGoal: { id: goal.id, updatedAt: goal.updatedAt } } : {}) };
+                }
+                reviewEvidenceMissing = true;
+                result = { error: "To record already_handled, cite the exact completedGoalId of a listed goal that covers the same work or the exact evidenceId from a successful read. Use no_open_question when the context presents no open decision." };
+              } else if (parsed.interestId && !canReviewInterest(state, parsed.interestId, now())) {
                 return { disposition: "quiet", reason: "interest_inactive", sources };
-              }
-              if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
+              } else if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
                 goal.id === parsed.goalId && goalNeedsReview(goal))) {
-                return { disposition: "quiet", reason: "already_handled", sources };
-              }
-              if (["look", "decide"].includes(parsed.disposition) && reviewEvidence.has(parsed.evidenceId)) {
+                return { disposition: "quiet", reason: "no_open_question", sources };
+              } else if (reviewEvidence.has(parsed.evidenceId)) {
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
 ${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.interestId ? { interestId: parsed.interestId } : {}), ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
+              } else {
+                reviewEvidenceMissing = true;
+                result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
               }
-              reviewEvidenceMissing = true;
-              result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
             } else if (resumedContinuation && parsed.waitFor) {
               result = { error: "Automatic continuations cannot schedule a tool lookup. Save the public job ID, set resumeAfterMinutes, and check it with the corresponding allowed status tool on the next step." };
             } else if (parsed.disposition === "deferred" && runRequest?.category !== "watch") {

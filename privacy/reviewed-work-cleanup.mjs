@@ -65,7 +65,12 @@ function dropReviewedState(state, entries, stamp) {
   if (removed.has("schedule")) state.tasks = without(state.tasks, "schedule");
   if (removed.has("offer")) state.autonomy.offers = without(state.autonomy.offers, "offer");
   if (removed.has("todo")) state.todos = without(state.todos, "todo");
-  if (removed.has("goal")) state.autonomy.goals = without(state.autonomy.goals, "goal");
+  if (removed.has("goal")) {
+    state.autonomy.goals = without(state.autonomy.goals, "goal");
+    for (const receipt of state.autonomy.discretionaryReviews ?? []) {
+      if (removed.get("goal").has(receipt.completedGoal?.id)) delete receipt.completedGoal;
+    }
+  }
   if (removed.has("interest")) state.autonomy.interests = without(state.autonomy.interests, "interest");
   if (removed.has("reply")) state.autonomy.replies = without(state.autonomy.replies, "reply");
   if (removed.has("notice")) state.autonomy.gate.outbox = without(state.autonomy.gate.outbox, "notice");
@@ -249,7 +254,8 @@ export function createReviewedWorkCleanup({ work, steps, taskListFence }) {
       const removedGoals = new Set(entries.filter(entry => entry.kind === "goal").map(entry => entry.id));
       const removedSchedules = new Set(entries.filter(entry => entry.kind === "schedule").map(entry => entry.id));
       const removedOffers = new Set(entries.filter(entry => entry.kind === "offer").map(entry => entry.id));
-      const restoredWork = [...available.interest.values()].some(row => removedGoals.has(row.goalId));
+      const restoredWork = [...available.interest.values()].some(row => removedGoals.has(row.goalId)) ||
+        (state.autonomy?.discretionaryReviews ?? []).some(receipt => removedGoals.has(receipt.completedGoal?.id));
       const restoredCopies = [...available.notice.values(), ...available.receipt.values()].some(row =>
         removedGoals.has(row.interestGoalId) || removedSchedules.has(row.scheduleRun?.id) ||
         row.offerIds?.some(id => removedOffers.has(id)));
