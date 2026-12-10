@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownerNamer } from "../assistant/owner-name.mjs";
 import { ensureOwnerContext, ownerContextPath } from "../adapters/memory-store.mjs";
@@ -80,4 +82,22 @@ test("the example settings file lists every setting the program reads, and the i
     assert.equal((await stat(new URL(`../${file}`, import.meta.url))).mode & 0o100, 0o100, `${file} is executable by its owner`);
     execFileSync("/bin/bash", ["-n", fileURLToPath(new URL(`../${file}`, import.meta.url))]);
   }
+});
+
+test("Messages prerequisite checks the send capability and installs or upgrades the owned formula", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-imsg-setup-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const imsg = join(root, "imsg");
+  const brew = join(root, "brew");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  function run(functionName, path, env = process.env) {
+    return execFileSync("/bin/bash", ["-c", '. "$1"; "$2" "$3"', "dependency test", runtime, functionName, path], { env, encoding: "utf8" });
+  }
+  await writeFile(imsg, '#!/bin/sh\n[ "$*" = "send --help" ] || exit 9\nprintf "  --json\\n"\n', { mode: 0o700 });
+  assert.throws(() => run("imsg_runtime_ready", imsg), { status: 1 });
+  await writeFile(imsg, '#!/bin/sh\n[ "$*" = "send --help" ] || exit 9\nprintf "  --no-sms-fallback  Disable automatic SMS fallback\\n"\n');
+  assert.doesNotThrow(() => run("imsg_runtime_ready", imsg));
+  await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+  assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(), "upgrade steipete/tap/imsg");
+  assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
 });

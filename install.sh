@@ -68,11 +68,34 @@ node_runtime_ready && command -v npm >/dev/null 2>&1 || fail "A supported Node 2
 say "macOS $(sw_vers -productVersion) and Node $(node -v) are fine."
 
 step "Checking imsg, the program that talks to Messages"
-if ! command -v imsg >/dev/null 2>&1; then
-  require_brew
-  "$brew_bin" install steipete/tap/imsg || fail "Homebrew could not install imsg."
+imsg_bin="${IMSG_BIN:-}"
+if [ -f "$env_file" ]; then
+  imsg_bin=$(node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parseEnv } from "node:util";
+    process.stdout.write(process.env.IMSG_BIN ?? parseEnv(readFileSync(process.argv[1], "utf8")).IMSG_BIN ?? "");
+  ' "$env_file") || fail "Could not read the configured Messages tool."
 fi
-imsg_bin=$(command -v imsg) || fail "imsg could not be found after installation."
+configured_imsg="$imsg_bin"
+if [ -z "$imsg_bin" ]; then
+  if [ -f "$env_file" ]; then imsg_bin=/opt/homebrew/bin/imsg
+  else imsg_bin=$(command -v imsg || true)
+  fi
+fi
+if ! imsg_runtime_ready "$imsg_bin"; then
+  if [ -n "$configured_imsg" ]; then
+    case "$configured_imsg" in
+      /opt/homebrew/bin/imsg|/usr/local/bin/imsg) ;;
+      *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
+    esac
+  fi
+  require_brew
+  repair_homebrew_imsg "$brew_bin" || fail "Homebrew could not install or update imsg."
+  if [ ! -f "$env_file" ] && [ -z "$configured_imsg" ]; then
+    imsg_bin="$("$brew_bin" --prefix)/bin/imsg"
+  fi
+  imsg_runtime_ready "$imsg_bin" || fail "The selected imsg still lacks --no-sms-fallback. Check the path in your settings."
+fi
 say "imsg is at $imsg_bin."
 
 step "Checking GitHub CLI for skill imports"
