@@ -30,7 +30,11 @@ const commands = {
       console.error("No settings found. Run iphone-ai-agent install first.");
       return 1;
     }
-    return spawnSync(process.execPath, [`--env-file=${settings}`, join(root, "main.mjs"), "run"], { stdio: "inherit" }).status ?? 1;
+    return spawnSync("/bin/bash", ["-c", `
+      . "$1/tools/prepare-launch.sh"
+      prepare_launch "$1" "$2" || exit 1
+      exec node --env-file="$2" "$1/main.mjs" run
+    `, "iphone-ai-agent start", root, settings], { stdio: "inherit" }).status ?? 1;
   },
   credentials: () => spawnSync("/usr/bin/python3", [join(root, "bin", "owner-credentials.py"), ...process.argv.slice(3)], { stdio: "inherit" }).status ?? 1,
   version: () => (console.log(version), 0),
