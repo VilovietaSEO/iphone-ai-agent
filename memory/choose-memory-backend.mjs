@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { taskListPath } from "../autonomy/on-time.mjs";
 import { ownerContextPath } from "../adapters/memory-store.mjs";
 import { createReplicatedMemory } from "./create-replicated-memory.mjs";
 import { createReplicationLedger } from "./create-replication-ledger.mjs";
@@ -6,25 +7,30 @@ import { createSqliteMemory } from "./create-sqlite-memory.mjs";
 import { createVaultMemory } from "./create-vault-memory.mjs";
 import { memoryBackend, memoryKind } from "./memory-port.mjs";
 import { openMemoryDatabase } from "./open-memory-database.mjs";
-import { writeNoteExport } from "./write-note-export.mjs";
+import { createConflictCopies } from "./create-conflict-copies.mjs";
+import { createNoteExports } from "./create-note-exports.mjs";
+import { standingNotePath } from "../packets/create-packet-store.mjs";
+import { packetNames } from "../packets/packet-registry.mjs";
 
-const exportedPath = path => path === ownerContextPath || /^executive-text\/standing\/(?!snapshot-)[^/]+$/.test(path);
+const exportedPaths = [ownerContextPath, ...packetNames.map(standingNotePath)];
 
-export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log = () => {} }) {
+export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, heldPaths, log = () => {} }) {
   const memoryDir = join(dataDir, "memory");
+  const conflictsDir = join(memoryDir, "conflicts");
+  const conflictCopies = createConflictCopies(conflictsDir);
+  const noteExports = createNoteExports({ dir: join(memoryDir, "export"), paths: [...exportedPaths, taskListPath], createsMissing: backend !== memoryBackend.scraper });
   const openLocal = () => {
     const database = openMemoryDatabase({ file: join(memoryDir, "memory.db") });
-    const exportDir = join(memoryDir, "export");
     const localMemory = createSqliteMemory({
       database,
       log,
-      afterWrite: ({ path, content }) => exportedPath(path) ? writeNoteExport({ dir: exportDir, path, content }) : undefined,
+      afterWrite: entry => exportedPaths.includes(entry.path) ? noteExports.publish(entry) : undefined,
     });
     return { database, localMemory };
   };
   const chosen = (memoryPort, kind, replicated, database) => {
     log(`Notes are kept with the ${kind} memory.`);
-    return { memoryPort, kind, replicated, database };
+    return { memoryPort, kind, replicated, database, noteExports, conflictCopies };
   };
   if (backend === memoryBackend.scraper) return chosen(createVaultMemory({ mcp, vault }), memoryKind.scraper);
   const { database, localMemory } = openLocal();
@@ -36,7 +42,8 @@ export function chooseMemoryBackend({ backend, mcp, vault, dataDir, paths, log =
     replicaMemory: createVaultMemory({ mcp, vault }),
     vault,
     paths,
-    conflictsDir: join(memoryDir, "conflicts"),
+    heldPaths,
+    conflictsDir,
     log,
   });
   return chosen(replicated, memoryKind.replicated, replicated, database);

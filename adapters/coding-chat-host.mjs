@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const limit = 10;
@@ -14,7 +14,7 @@ const idPattern = /^[a-z0-9][a-z0-9_-]{5,100}$/i;
 class ChatProblem extends Error {}
 const briefError = error => { throw new ChatProblem(error); };
 
-const packageRoot = join(homedir(), ".aa-personal-assistant", "coding-chats", "node_modules");
+const bridge = join(homedir(), ".aa-personal-assistant", "coding-chats");
 
 function codexStdio(queue) {
   const appBinary = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -171,10 +171,12 @@ async function claudeChannel(request) {
 async function claude(request) {
   let sdk;
   try {
-    sdk = await import(pathToFileURL(join(packageRoot,
+    const channel = join(bridge, "claude-chat-channel.mjs");
+    const runtime = existsSync(channel) ? dirname(await realpath(channel)) : bridge;
+    sdk = await import(pathToFileURL(join(runtime, "node_modules",
       "@anthropic-ai", "claude-agent-sdk", "sdk.mjs")).href);
   } catch {
-    briefError("The Claude Agent SDK is unavailable on this computer.");
+    briefError("Run iphone-ai-agent setup-claude-chat on the computer running Claude Code to restore its chat dependencies.");
   }
   const scope = request.project ? { dir: request.project } : {};
   if (request.operation === "list") {

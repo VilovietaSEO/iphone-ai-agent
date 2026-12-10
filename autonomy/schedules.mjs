@@ -5,6 +5,7 @@ import { checkpointSchema } from "../history/compaction.mjs";
 import { activitySchema, todoSchema } from "./todos.mjs";
 import { autonomySchema, selfTaskFields } from "./autonomy-state.mjs";
 import { approvalModes } from "../permission/owner-approval.mjs";
+import { forgetPlanSchema } from "../privacy/forget-plan.mjs";
 
 const epoch = z.number().int().nonnegative();
 export const maxSettledOwnerRows = 256;
@@ -58,6 +59,8 @@ export const stateSchema = z.strictObject({
   proactivePreference: z.string().max(800).optional(),
   approvalMode: z.enum(approvalModes).optional(),
   permissionRouting: permissionRoutingSchema.optional(),
+  forgetPlan: forgetPlanSchema.optional(),
+  forgetSourceRevision: z.int().positive().optional(),
   autonomy: autonomySchema.optional(),
   history: z.array(z.strictObject({
     at: epoch.optional(),

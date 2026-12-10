@@ -14,6 +14,7 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
       }
     }
     let routed = route(watchEvent);
+    const ownerText = typeof routed === "string" ? routed : routed?.ownerText ?? null;
     if (routed !== null && typeof routed !== "string") routed = await routed.find().catch(() => null);
     if (routed === null) return "rejected";
     if (signal.aborted) return "stopped";
@@ -36,7 +37,7 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
     const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
     observeAdmission({ total: performance.now() - observed, verification: verifiedAt - verifyStarted });
     const accepted = typeof routed === "string" ? admitVerifiedText?.(admittedOwnerMessage) : undefined;
-    const work = (accepted ?? admit(admittedOwnerMessage)).then(() => {
+    const work = (accepted ?? admit(admittedOwnerMessage, ownerText)).then(() => {
       if (!signal.aborted) wakeTimers();
     }).catch(error => {
       if (signal.aborted && error?.name === "AbortError") return;

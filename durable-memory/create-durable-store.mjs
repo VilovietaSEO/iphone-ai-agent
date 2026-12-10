@@ -127,7 +127,67 @@ export function createDurableStore({ database, now = Date.now, log = () => {} })
     return result;
   }
 
+  const idForReview = id => id.toString(16).padStart(20, "0");
+  function reviewedIds(targets) {
+    return targets.map(item => {
+      const id = Number.parseInt(item.id, 16);
+      if (item.category !== "memory" || item.action !== "remove" || !Number.isSafeInteger(id) || id < 1 ||
+          idForReview(id) !== item.id) throw new Error("Invalid durable memory cleanup target.");
+      return id;
+    });
+  }
+  function reviewedRows(ids, stamp) {
+    if (!ids.length || ids.length > 24 || ids.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
+      throw new Error("Invalid durable memory cleanup selection.");
+    }
+    return ids.map(id => {
+      const row = select.get(id);
+      if (!row) throw new Error("A reviewed durable memory record is missing.");
+      return { category: "memory", id: idForReview(id), version: stamp(durableFactSchema.parse(row)), action: "remove" };
+    });
+  }
+
   return {
+    reviewRemoval(ids, stamp) {
+      return reviewedRows(ids, stamp);
+    },
+    reviewedParaphrases(rewrite) {
+      const phrases = new Set();
+      for (const { fact, quote } of redactable.iterate()) {
+        if (quote === null || quote === rewrite(quote) || fact !== rewrite(fact)) continue;
+        const words = fact.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+        if (words.length < 3 || words.length > 30) continue;
+        phrases.add(fact);
+        if (phrases.size > 11) throw new Error("Too many source-linked paraphrases to review.");
+      }
+      return [...phrases].sort();
+    },
+    reviewMatchingFacts(rewrite, stamp) {
+      const ids = [];
+      for (const { id, fact, quote } of redactable.iterate()) {
+        if (fact === rewrite(fact) && (quote === null || quote === rewrite(quote))) continue;
+        if (ids.length === 24) throw new Error("The reviewed memory scope is too large.");
+        ids.push(id);
+      }
+      return ids.length ? reviewedRows(ids, stamp) : [];
+    },
+    verifyReviewedFacts(targets) {
+      const ids = reviewedIds(targets);
+      return targets.filter((_target, index) => !select.get(ids[index]));
+    },
+    removeReviewedFacts(targets, stamp) {
+      const ids = reviewedIds(targets);
+      const deleted = transact(() => {
+        const current = reviewedRows(ids, stamp);
+        if (current.some((item, index) => item.id !== targets[index].id || item.version !== targets[index].version)) {
+          throw new Error("The reviewed durable memory records changed.");
+        }
+        for (const id of ids) deleteRow.run(id);
+        return ids.length;
+      });
+      revision++;
+      return deleted;
+    },
     commitDistillation,
     add(value) {
       const fact = parseInput(value);

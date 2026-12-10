@@ -1,3 +1,4 @@
+import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { offersFor } from "./offers/proactive-offers.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { autonomyOf, calendarCoverageMs, settingsOf } from "./autonomy-state.mjs";
@@ -96,7 +97,10 @@ export function judge(item, g, { now, zone, window = gateLimits.window, limits =
     return (g.prepared ?? 0) < limits.preparedBudget ? { action: "send", reason: "prepared" }
       : { action: "rollup", reason: "daily budget" };
   }
-  if ((g.sent ?? 0) >= limits.dailyBudget) return { action: item.offerIds ? "hold" : "rollup", reason: "daily budget" };
+  if ((g.sent ?? 0) >= limits.dailyBudget) {
+    // Review text is tied to this slot and must not outlive its evidence.
+    return { action: item.offerIds || item.reviewSlot !== undefined ? "hold" : "rollup", reason: "daily budget" };
+  }
   return { action: "send", reason: "clear" };
 }
 
@@ -116,11 +120,11 @@ export function settleOffers(state, ids, status, reason) {
   for (const offer of offersFor(state, ids)) Object.assign(offer, { status, ...(reason ? { reason } : {}) });
 }
 
-export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, reviewSlot }, { now, zone }) {
+export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, interestGoalId, scheduleRun, reviewSlot }, { now, zone }) {
   const g = gateOf(state, now, zone);
   if (g.keys.some(told => told.key === key)) return false;
   const item = { id: randomUUID(), key, kind, message: message.trim().slice(0, 1200), urgent, createdAt: now,
-    ...(expiresAt ? { expiresAt } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}), ...(reviewSlot === undefined ? {} : { reviewSlot }) };
+    ...(expiresAt ? { expiresAt } : {}), ...(interestGoalId ? { interestGoalId } : {}), ...(scheduleRun ? { scheduleRun } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}), ...(reviewSlot === undefined ? {} : { reviewSlot }) };
   const rest = g.outbox.filter(held => held.key !== key);
   while (document && rest.filter(held => held.document).length >= 3) {
     roll(g, rest.splice(rest.findIndex(held => held.document), 1)[0].message);
@@ -130,7 +134,10 @@ export function submit(state, { kind, message, key, urgent = false, expiresAt, d
     const index = Math.max(0, rest.findIndex(held => !held.urgent));
     const [removed] = rest.splice(index, 1);
     if (removed.offerIds) settleOffers(state, removed.offerIds, "stale", "The proactive queue was full.");
-    else roll(g, removed.message);
+    else if (removed.reviewSlot !== undefined) {
+      const review = reviewReceipt(state, removed);
+      if (review) Object.assign(review, { outcome: "skipped", reason: "queue_full" });
+    } else roll(g, removed.message);
   }
   g.outbox = [...rest, item];
   return true;
@@ -141,6 +148,10 @@ export function rollUp(state, lines, { now, zone }) {
   for (const line of lines) roll(g, line);
 }
 
+export const noticeUnderCleanup = (state, item) => workUnderCleanup(state, "notice", item.id)
+  || item.offerIds?.some(id => workUnderCleanup(state, "offer", id))
+  || workUnderCleanup(state, "goal", item.interestGoalId) || workUnderCleanup(state, "schedule", item.scheduleRun?.id);
+
 export function release(state, { now, zone, window, canReleaseOffer = () => false }) {
   const g = gateOf(state, now, zone);
   const meetings = projectGateMeetings(state, now);
@@ -148,6 +159,10 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
   const kept = [];
   let routineSent = false;
   for (const item of [...g.outbox].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.createdAt - b.createdAt)) {
+    if (noticeUnderCleanup(state, item)) {
+      kept.push(item);
+      continue;
+    }
     const { action, reason } = judge(item, g, { now, zone, window: window ?? deliveryWindow(settingsOf(state)), limits: limitsOf(state), meetings });
     const review = reviewReceipt(state, item);
     if (action === "drop") {
@@ -159,10 +174,7 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
       kept.push(item);
       continue;
     }
-    if (action === "rollup") {
-      roll(g, item.message);
-      if (review) Object.assign(review, { delivery: "batched", deliveryAt: now });
-    }
+    if (action === "rollup") roll(g, item.message);
     else if (action === "hold" || (!item.urgent && routineSent)) kept.push(item);
     else {
       send.push(item);
@@ -173,7 +185,8 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
       else if (!item.urgent) g.sent = (g.sent ?? 0) + 1;
       g.lastSentAt = now;
       g.log = [...g.log, { at: now, kind: item.kind, summary: oneLine(item.message, 140),
-        deliveryKey: item.id, deliveryOutcome: "attempted", deliveryAt: now, ...(item.offerIds ? { offerIds: item.offerIds } : {}) }].slice(-30);
+        deliveryKey: item.id, deliveryOutcome: "attempted", deliveryAt: now, ...(item.offerIds ? { offerIds: item.offerIds } : {}),
+        ...(item.interestGoalId ? { interestGoalId: item.interestGoalId } : {}), ...(item.scheduleRun ? { scheduleRun: item.scheduleRun } : {}) }].slice(-30);
     }
   }
   g.outbox = kept;
@@ -187,6 +200,25 @@ export function settleGateDelivery(state, deliveryKey, outcome, at) {
   return true;
 }
 
+export function withdrawGateAdmissions(gate, { due, withdrawn, admittedAt, previous }) {
+  if (!withdrawn.size) return;
+  const canceled = due.filter(item => withdrawn.has(item.id));
+  const kept = due.filter(item => !withdrawn.has(item.id));
+  const keptIds = new Set(kept.map(item => item.id));
+  const keptKeys = new Set(kept.map(item => item.key));
+
+  const routine = canceled.filter(item => item.kind !== "prepared" && !item.urgent).length;
+  const prepared = canceled.filter(item => item.kind === "prepared").length;
+  if (routine) gate.sent -= routine;
+  if (prepared) gate.prepared -= prepared;
+  if (!kept.length) gate.lastSentAt = previous.lastSentAt;
+
+  // Reclaim room taken by the withdrawn reservations in the bounded history.
+  gate.keys = [...(previous.keys ?? []).filter(item => item.at >= admittedAt - 7 * day),
+    ...gate.keys.filter(item => keptKeys.has(item.key))].slice(-120);
+  gate.log = [...(previous.log ?? []), ...gate.log.filter(item => keptIds.has(item.deliveryKey))].slice(-30);
+}
+
 export function ownerSpoke(state, { now, zone, at = now }) {
   const g = gateOf(state, now, zone);
   g.lastOwnerAt = Math.max(g.lastOwnerAt ?? 0, at);
@@ -195,6 +227,7 @@ export function ownerSpoke(state, { now, zone, at = now }) {
 
 export function takeRollup(state, { now, zone }) {
   const g = gateOf(state, now, zone);
+  if (rundownUnderCleanup(state)) return [];
   const lines = g.rollup;
   g.rollup = [];
   return lines;

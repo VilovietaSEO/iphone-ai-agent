@@ -1,3 +1,4 @@
+import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { levelMeaning, openReplies } from "../autonomy/on-time.mjs";
 import { draftRecord, autonomyOf, liveInterests, settingsOf } from "../autonomy/autonomy-state.mjs";
 import { describeGoalStep } from "../autonomy/goals/describe-goal-step.mjs";
@@ -122,7 +123,8 @@ export function runHeader(runRequest, state) {
   ].join("\n\n");
 }
 
-export function buildTail({ state, now, zone, task: runRequest, records = [], compacted = true, inspect }) {
+export function buildTail({ state: source, now, zone, task: runRequest, records = [], compacted = true, inspect }) {
+  const state = workVisibleDuringCleanup(source);
   const a = autonomyOf(state);
   const g = a.gate;
   const settings = settingsOf(state);

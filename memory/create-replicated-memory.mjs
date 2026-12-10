@@ -1,16 +1,19 @@
+import { addAbortListener } from "node:events";
 import { flushOutbox } from "./flush-outbox.mjs";
-import { memoryTool } from "./memory-port.mjs";
-import { reconcileWithReplica } from "./reconcile-with-replica.mjs";
+import { memoryTool, vaultPutResultSchema } from "./memory-port.mjs";
+import { readReplica, reconcileWithReplica } from "./reconcile-with-replica.mjs";
 import { hasSavedNotes, restoreFailedMessage } from "./saved-notes.mjs";
 
 const shutdownWaitMs = 5000;
 
-export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, log = () => {}, flushDelayMs = 2000, retryMs = 60000, maxWaitMs = 10000, now = Date.now }) {
+export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vault, paths, conflictsDir, heldPaths = [], log = () => {}, flushDelayMs = 2000, retryMs = 60000, maxWaitMs = 10000, now = Date.now }) {
   let timer;
   let maxTimer;
   let running;
   let stopped = false;
   const reconciled = new Set();
+  const held = new Set(heldPaths);
+  const allowed = path => !held.has(path);
   const nextTry = new Map();
 
   const clearTimer = () => {
@@ -37,14 +40,14 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   };
 
   const reconcileUnread = async () => {
-    const unread = [...new Set([...paths, ...ledger.pending().map(row => row.path)])].filter(path => !reconciled.has(path));
+    const unread = [...new Set([...paths, ...ledger.pending().map(row => row.path)])].filter(path => allowed(path) && !reconciled.has(path));
     if (unread.length === 0) return true;
-    const outcome = await reconcileWithReplica({ localMemory, ledger, replicaMemory, vault, paths: unread, conflictsDir, log })
+    const outcome = await reconcileWithReplica({ localMemory, ledger, replicaMemory, vault, paths: unread, conflictsDir, log, allowed })
       .catch(() => {
         log("Reconciling with the vault stopped on an unexpected result; notes stay local.");
         return { reachable: false };
       });
-    if (outcome.reachable) unread.forEach(path => reconciled.add(path));
+    if (outcome.reachable) unread.filter(allowed).forEach(path => reconciled.add(path));
     return outcome.reachable;
   };
 
@@ -52,8 +55,8 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
     clearMaxTimer();
     running ??= reconcileUnread()
       .then(async reachable => {
-        const { remaining } = await flushOutbox({ localMemory, ledger, replicaMemory, vault, conflictsDir, log, allowed: path => reconciled.has(path), now, nextTry });
-        if (remaining > 0 || !reachable) schedule(retryMs, { replace: false });
+        await flushOutbox({ localMemory, ledger, replicaMemory, vault, conflictsDir, log, allowed: path => allowed(path) && reconciled.has(path), now, nextTry });
+        if (ledger.pending().some(row => allowed(row.path)) || !reachable) schedule(retryMs, { replace: false });
         return reachable;
       })
       .catch(() => {
@@ -73,9 +76,12 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
   async function call(name, args) {
     const result = await localMemory.call(name, args);
     if (name === memoryTool.put && result.ok === true) {
-      ledger.enqueue(result.note.path.replace(/\.md$/, ""), result.note.revision);
-      schedule(flushDelayMs, { replace: true });
-      startMaxTimer();
+      const path = result.note.path.replace(/\.md$/, "");
+      ledger.enqueue(path, result.note.revision);
+      if (allowed(path)) {
+        schedule(flushDelayMs, { replace: true });
+        startMaxTimer();
+      }
     }
     return result;
   }
@@ -93,6 +99,51 @@ export function createReplicatedMemory({ localMemory, ledger, replicaMemory, vau
         stop();
         throw new Error(restoreFailedMessage);
       }
+    },
+    async holdNotes(heldPaths, signal) {
+      for (const path of heldPaths) {
+        held.add(path);
+        reconciled.delete(path);
+      }
+      if (!running || !signal) return running;
+      signal.throwIfAborted();
+      let listener;
+      try {
+        await Promise.race([running, new Promise((_, reject) => {
+          listener = addAbortListener(signal, () => reject(signal.reason));
+        })]);
+      } finally {
+        listener?.[Symbol.dispose]();
+      }
+    },
+    readNoteForCleanup: path => readReplica(replicaMemory, vault, path),
+    async writeHeldNote(path, content, revision, signal) {
+      if (allowed(path) || !Number.isSafeInteger(revision) || revision <= 0) throw new Error("The vault note is not held for review.");
+      const current = await readReplica(replicaMemory, vault, path);
+      if (allowed(path) || current?.revision !== revision) throw new Error("The reviewed vault note changed.");
+      signal?.throwIfAborted();
+      const result = vaultPutResultSchema.parse(await replicaMemory.call(memoryTool.put, { vault, path, content, baseRevision: revision }));
+      if (!result.ok || result.note.path.replace(/\.md$/, "") !== path || result.note.revision <= revision) {
+        throw new Error("The reviewed vault write could not be confirmed.");
+      }
+      const fresh = await readReplica(replicaMemory, vault, path);
+      if (allowed(path) || fresh?.revision !== result.note.revision || fresh.content !== content) {
+        throw new Error("The saved vault note could not be verified.");
+      }
+    },
+    async verifyHeldNote(path, expected) {
+      if (allowed(path)) return false;
+      try {
+        const current = await readReplica(replicaMemory, vault, path);
+        const content = current?.content ?? null;
+        return !allowed(path) && (typeof expected === "function" ? expected(content) : content === expected);
+      } catch {
+        return false;
+      }
+    },
+    releaseNotes(heldPaths) {
+      for (const path of heldPaths) held.delete(path);
+      schedule(flushDelayMs, { replace: false });
     },
     async flushNow() {
       clearTimer();

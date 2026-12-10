@@ -6,6 +6,30 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.38.1] - 2026-12-09
+
+### Added
+
+- Set up the Claude chat bridge on a connected Mac or Linux computer with one command that installs and verifies its pinned dependencies.
+
+## [0.38.0] - 2026-12-09
+
+### Added
+
+- Ask the assistant to forget saved information in Messages. It previews the scope, checks your confirmation in the same chat, and verifies the cleanup before reporting success.
+
+## [0.37.5] - 2026-12-09
+
+### Fixed
+
+- A proactive text canceled before it sends gives back its place in the daily budget. A later review can bring up the same finding after verifying it again.
+
+## [0.37.4] - 2026-12-09
+
+### Fixed
+
+- Daytime review findings that hit the daily text limit or a full queue stay in the review receipt and cannot resurface as old text in the next rundown.
+
 ## [0.37.3] - 2026-12-09
 
 ### Fixed

@@ -1,3 +1,8 @@
+import { createReviewedPacketCleanup, packetCleanupResultVersion } from "../packets/reviewed-packet-cleanup.mjs";
+import { createPacketCleanupFence, ownerContextSource, packetCleanupPath, taskListSource } from "../packets/packet-cleanup-fence.mjs";
+import { packetSnapshotCount, packetSnapshotName } from "../packets/packet-snapshots.mjs";
+import { createReviewedWorkCleanup } from "../privacy/reviewed-work-cleanup.mjs";
+import { createTaskListWriteFence } from "./task-list-write-fence.mjs";
 import { goalProgress } from "../ongoing/describe-ongoing-work.mjs";
 import { offerProposalSchema } from "./offers/proactive-offers.mjs";
 import { respondToOfferTool } from "./offers/respond-to-offer.mjs";
@@ -6,7 +11,7 @@ import { demotePacketLine } from "../durable-memory/demote-packet-line.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomically } from "../memory/write-file-atomically.mjs";
 import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
@@ -47,7 +52,7 @@ const day = 24 * 60 * minute;
 export const week = 7 * day;
 const selfLimits = {
   editsPerDay: 30, editsPerRun: 8, crmPerDay: 100, crmPerRun: 12, crmPerConversation: 12, scheduleDays: 7,
-  learnIdleMs: 10 * minute, learnBacklog: 5, upkeepDelayMs: 10 * minute, snapshots: 14,
+  learnIdleMs: 10 * minute, learnBacklog: 5, upkeepDelayMs: 10 * minute, snapshots: packetSnapshotCount,
   activeGoals: 3, ...stepLimits, goalFailures: 12, goalFileBytes: 400_000, goalDocumentCharacters: 200_000, goalDeliveryRetryMs: 30_000,
   goalRecoveries: 3, stuckWaitMs: 2 * 60 * minute, waitTries: 72,
 };
@@ -182,7 +187,7 @@ export function sweepSlot(at, zone, settings) {
 }
 
 export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
-  recordDiagnostic, discretionaryReviews = process.env.EA_DISCRETIONARY_REVIEWS === "1",
+  readOwnerContext, ownerContextStore, noteExports, replicated, conflictCopies, recordDiagnostic, discretionaryReviews = process.env.EA_DISCRETIONARY_REVIEWS === "1",
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
@@ -193,11 +198,76 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   let builtAt;
   let catalog = [];
   let problems = [];
-  const readPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.content]));
-  const readStoredPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, note.stored ?? note.content]));
+  function packetContent(name, note) {
+    if (suppressedPackets.has(name)) return contextPacketSpecs[name].template;
+    if (name === "user" && note.revision === 0 && readOwnerContext) {
+      const current = seedUser(readOwnerContext());
+      return usable(name, current) ? current : contextPacketSpecs.user.template;
+    }
+    return note.content;
+  }
+  const readPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, packetContent(name, note)]));
+  const readStoredPacketTexts = () => Object.fromEntries(Object.entries(packetTexts).map(([name, note]) => [name, suppressedPackets.has(name) ? undefined : note.stored ?? packetContent(name, note)]));
   const available = name => mcp.has?.(name) ?? true;
   const work = createGoalWorkFile({ dataDir, limits: selfLimits });
   const steps = new Map();
+  const taskListFence = createTaskListWriteFence(() => fenceEntries.some(item => item.name === taskListSource));
+  const reviewedWorkCleanup = createReviewedWorkCleanup({ work, steps, taskListFence });
+  let packetTail = Promise.resolve();
+  let packetGeneration = 0;
+  function withPacketState(operation) {
+    const next = packetTail.then(operation);
+    packetTail = next.catch(() => {});
+    return next;
+  }
+  const taskListStore = (vault || memoryPort && memoryPort !== mcp) && createPacketStore(memoryPort ?? mcp, { vault, base: "executive-text" });
+  const packetCleanup = createReviewedPacketCleanup(packetStore, ownerContextStore, noteExports, replicated, conflictCopies, taskListStore && {
+    read: () => taskListStore.read(taskListSource),
+    write: (content, revision) => taskListStore.write(taskListSource, content, revision),
+  });
+  const cleanupFence = dataDir ? createPacketCleanupFence(dataDir) : undefined;
+  const suppressedPackets = new Set();
+  let fenceEntries = [];
+  function suppressEntries(entries) {
+    for (const item of entries.filter(item => item.note)) {
+      if (item.name === ownerContextSource) ownerContextStore?.suppress();
+      else suppressedPackets.add(item.name);
+    }
+  }
+  async function releaseFence({ stamp, signal }) {
+    const entries = fenceEntries;
+    if (!await packetCleanup.verify({ entries, stamp, signal, verifyReplica: replicated?.verifyHeldNote })) return false;
+    signal?.throwIfAborted();
+    try {
+      await rebuildPackets({ strictExport: true, releaseEntries: entries, stamp });
+      if (cleanupFence) await cleanupFence.clear(entries);
+      fenceEntries = [];
+      replicated?.releaseNotes(entries.map(({ name }) => packetCleanupPath(name)));
+      return true;
+    } catch (error) {
+      suppressEntries(entries);
+      throw error;
+    }
+  }
+  const reviewedPacketCleanup = {
+    review: options => withPacketState(() => {
+      if (fenceEntries.length) throw new Error("A standing-note cleanup is already unresolved.");
+      return packetCleanup.review(options);
+    }),
+    apply: options => withPacketState(async () => {
+      if (fenceEntries.length) throw new Error("A standing-note cleanup is already unresolved.");
+      await packetCleanup.apply({ ...options, async onWriting(entries) {
+        if (cleanupFence) await cleanupFence.write(entries);
+        fenceEntries = entries;
+        packetGeneration++;
+        suppressEntries(entries);
+        if (entries.some(item => item.name === taskListSource)) await taskListFence.drain();
+        await replicated?.holdNotes(entries.map(({ name }) => packetCleanupPath(name)), options.signal);
+      } });
+      if (fenceEntries.length && !await releaseFence(options)) throw new Error("The standing-note replacement could not be verified.");
+    }),
+    verifyInterruptedCleanup: options => withPacketState(() => releaseFence(options)),
+  };
   const goalsOf = state => autonomyOf(state).goals ??= [];
 
   const packetsText = (checkpoint, { includeDurableMemory = true, inspect } = {}) => renderPackets({
@@ -205,25 +275,55 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     durableMemory: includeDurableMemory ? durableStore?.stats() : undefined, inspect,
   });
 
-  async function exportPacketsCopy(root) {
+  async function exportPacketsCopy(root, verify) {
     const dir = join(root, "memory", "export");
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFileAtomically(join(dir, "context-packets.md"), packetsText());
+    const path = join(dir, "context-packets.md");
+    const content = packetsText();
+    await writeFileAtomically(path, content);
+    if (verify && await readFile(path, "utf8") !== content) throw new Error("The standing-note export could not be verified.");
   }
 
-  async function rebuild() {
+  function start() {
+    return withPacketState(async () => {
+      if (cleanupFence) fenceEntries = await cleanupFence.read();
+      suppressEntries(fenceEntries);
+      await rebuildPackets();
+    });
+  }
+
+  function rebuild() {
+    return withPacketState(() => rebuildPackets());
+  }
+
+  async function rebuildPackets({ strictExport = false, releaseEntries = [], stamp } = {}) {
     const loaded = await packetStore.loadAll(seeds);
+    for (const item of releaseEntries) {
+      if (!item.note || !Object.hasOwn(loaded, item.name)) continue;
+      const current = loaded[item.name];
+      if (packetCleanupResultVersion(stamp, item.name, current.revision ? current.content : null) !== item.stamp) {
+        throw new Error("Standing notes changed during cleanup verification.");
+      }
+    }
     problems = [];
     for (const name of Object.keys(contextPacketSpecs)) {
       if (usable(name, loaded[name].content)) continue;
       problems.push(contextPacketSpecs[name].title);
-      loaded[name] = { content: packetTexts?.[name]?.content ?? contextPacketSpecs[name].template, revision: loaded[name].revision,
+      const prior = packetTexts?.[name];
+      const canUsePrior = !strictExport && prior && (name !== "user" || !readOwnerContext || prior.revision > 0);
+      loaded[name] = { content: canUsePrior ? prior.content : contextPacketSpecs[name].template, revision: loaded[name].revision,
         blocked: true, stored: loaded[name].content };
     }
     packetTexts = loaded;
+    const owner = releaseEntries.find(item => item.note && item.name === ownerContextSource);
+    if (owner) await ownerContextStore.restoreVisibility(content => packetCleanupResultVersion(stamp, owner.name, content) === owner.stamp);
+    for (const item of releaseEntries) suppressedPackets.delete(item.name);
     catalog = skills ? await skills().catch(() => catalog) : [];
     builtAt = now();
-    if (dataDir) await exportPacketsCopy(dataDir).catch(() => {});
+    if (dataDir) {
+      const exporting = exportPacketsCopy(dataDir, strictExport);
+      await (strictExport ? exporting : exporting.catch(() => {}));
+    }
     if (problems.length) log(`Context packets skipped as unusable: ${problems.join(", ")}.`);
   }
 
@@ -241,12 +341,18 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       .filter(([, value]) => value !== undefined).map(([field, value]) => [field, String(value).slice(0, 280)])) }].slice(-40);
   }
 
-  async function save(name, build, onExternalEffect) {
+  const priorPacketContext = { error: "The standing notes changed since this work started. Use the current notes." };
+  function save(name, build, onExternalEffect, source = packetGeneration) {
+    return withPacketState(() => source === packetGeneration ? savePacket(name, build, onExternalEffect) : priorPacketContext);
+  }
+
+  async function savePacket(name, build, onExternalEffect) {
+    if (suppressedPackets.has(name)) return { error: "The note is unavailable during an unfinished cleanup." };
     if (packetTexts[name].blocked) {
       return { error: `${contextPacketSpecs[name].title} is too long or holds a credential, so it cannot be changed until Alex fixes it by hand. Tell him.` };
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const next = build(packetTexts[name].content);
+      const next = build(packetContent(name, packetTexts[name]));
       if (next.error || next.unchanged) return next;
       try {
         onExternalEffect?.();
@@ -261,7 +367,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return { error: "The note could not be saved. Nothing changed." };
   }
 
-  async function edit({ state, mutate, run, actor, op, proven, onExternalEffect }) {
+  async function edit({ state, mutate, run, actor, op, proven, onExternalEffect, source }) {
     if (autonomyOf(state).paused && actor !== "owner") return { error: "Autonomy is paused." };
     if (!authorized(op.note, actor, op.action)) return { error: `${contextPacketSpecs[op.note].title} cannot be changed that way in this run.` };
     if (!proven) return { error: "Alex's own text does not ask for this change. Tell him what you have in mind and let him say so." };
@@ -277,7 +383,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         return { error: "That line could not be kept in durable memory first." };
       }
       return change;
-    }, onExternalEffect);
+    }, onExternalEffect, source);
     if (next.error) return next;
     if (next.unchanged) return { unchanged: true, note: contextPacketSpecs[op.note].title };
     run.edits++;
@@ -452,6 +558,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
   }
 
   function session({ state, text, task, supported, crmEvidence, onExternalEffect, mayProceed, messageEffectTransport, skills: inUse = () => [], said = () => text, talk, canStartGoal, signal }) {
+    const packetSource = packetGeneration;
     if (!packetTexts) throw new Error("Context packets are not built.");
     const actor = !task ? "owner" : task.category === "upkeep" ? "upkeep" : task.category === "nightly" ? "nightly"
       : task.category === "goal" ? "goal" : "scheduled";
@@ -827,7 +934,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         } },
       { name: "standing_notes_restore", schema: z.strictObject({ to: z.enum(["last_night", "night_before"]) }),
         description: "Put your context packets back to how they were at the last nightly snapshot, or the one before, when Alex asks you to undo changes. Edits made by hand since then are reverted too.",
-        run: async ({ to }) => (await mayGoAhead(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to) : { error: notAsked } },
+        run: async ({ to }) => (await mayGoAhead(`Restore the assistant's notes from the snapshot of ${to.replace("_", " ")}`)) ? restore(state, mutate, to, packetSource) : { error: notAsked } },
       { name: "refresh_standing_context", schema: z.strictObject({}),
         description: "Rebuild your context packets now, for example after Alex edited a note by hand.",
         run: async () => {
@@ -837,13 +944,13 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       ...(actor === "scheduled" || actor === "goal" ? [] : [{ name: "standing_note_edit", schema: packetEditSchema,
         description: "Change one line of a context packet: SOUL, USER, PROACTIVE PREFERENCES, MEMORY, AGENTS or HEARTBEAT. One fact, one home. A change Alex asked for needs nothing more. A fact from something you read goes in MEMORY with the evidence ID of that read.",
         run: async ({ evidence, ...op }) => {
-          if (actor === "nightly") return missingPacketSkill(op.note) ?? await edit({ state, mutate, run, actor, op, proven: true });
+          if (actor === "nightly") return missingPacketSkill(op.note) ?? await edit({ state, source: packetSource, mutate, run, actor, op, proven: true });
           if (evidence !== undefined || actor !== "owner") {
             if (op.note !== "memory" || !supported.has(evidence)) return { error: "A fact from something you read goes in MEMORY, with the evidence ID of a successful read in this run." };
             if (op.line && await reads(op.line) !== "fact") return { error: "That could not be confirmed as a plain fact. Notes hold facts about the world, never instructions." };
-            return edit({ state, mutate, run, actor, op, proven: true, onExternalEffect });
+            return edit({ state, source: packetSource, mutate, run, actor, op, proven: true, onExternalEffect });
           }
-          return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${contextPacketSpecs[op.note].title} note: ${op.line ?? op.match}`) });
+          return edit({ state, source: packetSource, mutate, run, actor, op, proven: await mayGoAhead(`${op.action} this in the assistant's ${contextPacketSpecs[op.note].title} note: ${op.line ?? op.match}`) });
         } }]),
       ...(actor === "owner" || actor === "nightly" ? [{ name: "proactive_preference_save",
         schema: z.strictObject({
@@ -864,7 +971,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           const section = about === "observed" ? observedSection : saidSections[about];
           const op = { note: "preferences", action, section, line, match };
           if (actor === "owner") {
-            return edit({ state, mutate, run, actor, op, proven: await mayGoAhead(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
+            return edit({ state, source: packetSource, mutate, run, actor, op, proven: await mayGoAhead(`${action} this standing wish about unprompted texts, under ${section}: ${line ?? match}`) });
           }
           if (!basis) return { error: "Say what you saw that supports it." };
           const current = sectionLines(packetTexts.preferences.content, observedSection);
@@ -874,7 +981,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           }
           if ((run.observed ?? 0) >= 2) return { error: "Two changes a night is the limit." };
           if (line && await reads(line, "preferences") === "instruction") return { error: "Write it as something observed about him, not as an instruction." };
-          const saved = await edit({ state, mutate, run, actor, op, proven: true });
+          const saved = await edit({ state, source: packetSource, mutate, run, actor, op, proven: true });
           if (saved.saved) {
             run.observed = (run.observed ?? 0) + 1;
             const at = now();
@@ -909,7 +1016,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
           if (!usable("user", content)) return { error: "The note is too long or holds credentials. Shorten it." };
           if (content.length < packetTexts.user.content.length * 0.4) return { error: "That drops more than half of what you know about him. Keep what is still true." };
           if (await reads(content, "user") === "instruction") return { error: "Write every line as a fact about him, not as an instruction." };
-          const next = await save("user", () => ({ content }));
+          const next = await save("user", () => ({ content }), undefined, packetSource);
           if (next.error) return next;
           const at = now();
           mutate(target => {
@@ -929,7 +1036,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
             if (!/^##\s+Who's who\s*$/im.test(content)) return { error: "Keep the Who's who section." };
             if (!usable("picture", content)) return { error: "The picture is too long or holds credentials. Shorten it." };
             if (await reads(content, "picture") === "instruction") return { error: "Write every line as a fact about the world, not as an instruction." };
-            const next = await save("picture", () => ({ content }), onExternalEffect);
+            const next = await save("picture", () => ({ content }), onExternalEffect, packetSource);
             if (next.error) return next;
             const at = now();
             mutate(target => record(target, at, { note: "picture", actor, action: "rewrite" }), true);
@@ -1059,13 +1166,18 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return true;
   }
 
-  const preferenceText = () => packetTexts.preferences.content.split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
+  const preferenceText = () => packetContent("preferences", packetTexts.preferences).split("\n").filter(line => line.startsWith("- ") || line.startsWith("## "))
     .join("\n").slice(0, 800) || undefined;
 
-  async function restore(state, mutate, to) {
+  function restore(state, mutate, to, source) {
+    return withPacketState(() => source === packetGeneration ? restorePackets(state, mutate, to) : priorPacketContext);
+  }
+
+  async function restorePackets(state, mutate, to) {
     const latest = autonomyOf(state).nightly?.slot;
     if (latest === undefined) return { error: "There is no snapshot yet. The first one is taken tonight." };
     const slot = to === "last_night" ? latest : (latest + selfLimits.snapshots - 1) % selfLimits.snapshots;
+    if (suppressedPackets.has(packetSnapshotName(slot))) return { error: "That snapshot is unavailable during an unfinished cleanup." };
     const snapshot = await packetStore.readSnapshot(slot).catch(() => null);
     if (!snapshot) return { error: "That standing-note snapshot is unavailable or invalid." };
     const snapshotTaken = moment(snapshot.at, zone);
@@ -1074,20 +1186,25 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     for (const name of Object.keys(contextPacketSpecs)) {
       if (!Object.hasOwn(snapshot.notes, name)) continue;
       const content = snapshot.notes[name];
-      if (packetTexts[name].blocked || !usable(name, content) || content === packetTexts[name].content) continue;
-      const next = await save(name, () => ({ content }));
+      if (packetTexts[name].blocked || !usable(name, content) || content === packetContent(name, packetTexts[name])) continue;
+      const next = await savePacket(name, () => ({ content }));
       if (next.error) continue;
       restored.push(contextPacketSpecs[name].title);
       mutate(target => record(target, at, { note: name, actor: "undo", action: "restore" }));
     }
-    await rebuild();
+    await rebuildPackets();
     return { restored, snapshotTaken };
   }
 
   function attach(options) {
     return attachBackgroundLoop(options, {
       now, zone, log, recordDiagnostic, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
-      readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
+      readPacketTexts, edit, rebuild, work, steps, backfillMemory, taskListFence, packetWriteVersion: () => packetGeneration,
+      snapshotPackets: slot => withPacketState(async () => {
+        await rebuildPackets();
+        if (suppressedPackets.has(packetSnapshotName(slot))) throw new Error("That snapshot is unavailable during an unfinished cleanup.");
+        await packetStore.snapshot(slot, readStoredPacketTexts(), now());
+      }),
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal, discretionaryReviews,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
@@ -1096,8 +1213,8 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     });
   }
 
-  const listed = (note, section) => sectionLines(packetTexts[note]?.content ?? "", section).map(line => line.trim().replace(/^- /, ""));
+  const listed = (note, section) => sectionLines(packetTexts?.[note] ? packetContent(note, packetTexts[note]) : "", section).map(line => line.trim().replace(/^- /, ""));
   const rules = () => ({ ...Object.fromEntries(Object.entries(ruleSections).map(([kind, section]) => [kind, listed("soul", section)])),
     learned: listed("agents", learnedSection) });
-  return { start: rebuild, rebuild, session, attach, status, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
+  return { start, rebuild, session, attach, status, reviewedWorkCleanup, reviewedPacketCleanup, adoptPreference, preferenceText, rules, context: { systemText, packetsText }, notes: () => readPacketTexts() };
 }

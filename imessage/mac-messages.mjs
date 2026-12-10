@@ -55,7 +55,7 @@ export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, s
   const body = assistantText(watchEvent, owner, directAfter);
   if (body !== null) {
     if (credentialEntry(body)) return body;
-    return media ? { find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
+    return media ? { ownerText: body, find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
   }
   if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;
   return { find: async () => (voice ? await voice.find(watchEvent, { signal }).catch(() => null) : null) ??

@@ -1,15 +1,63 @@
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
+const exactGoalId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
+
 export function createGoalWorkFile({ dataDir, limits }) {
   const writing = new Map();
+  const fenced = new Set();
   const workFile = (id, revision) => join(dataDir, "goals", revision ? `${id}.${revision}.md` : `${id}.md`);
   const work = {
-    read: async (id, revision = 0) => (dataDir ? await readFile(workFile(id, revision), "utf8").catch(() => "") : ""),
+    isFenced: id => fenced.has(id),
+    async fence(ids) {
+      ids.forEach(id => fenced.add(id));
+      await Promise.allSettled(ids.map(id => writing.get(id)));
+    },
+    async reviewFiles(id, stamp, inspect) {
+      if (!exactGoalId.test(id)) throw new Error("Invalid goal work-file identity.");
+      if (!dataDir) throw new Error("Goal work-file storage is unavailable.");
+      const root = await realpath(dataDir);
+      const dir = join(root, "goals");
+      const actual = await realpath(dir).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+      if (actual === null) return [];
+      if (actual !== dir) throw new Error("Goal work-file storage could not be verified.");
+      const filename = new RegExp(`^${id}(?:\\.([1-9][0-9]*))?\\.md$`, "u");
+      const results = [];
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const match = filename.exec(entry.name);
+        if (!match) continue;
+        if (!entry.isFile() || results.length >= 24) throw new Error("Goal work-file scope could not be verified.");
+        const revision = match[1] === undefined ? 0 : Number(match[1]);
+        if (!Number.isSafeInteger(revision)) throw new Error("Invalid goal work-file revision.");
+        const path = join(dir, entry.name);
+        const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+        try {
+          const info = await file.stat();
+          if (!info.isFile() || info.size > (limits.goalFileBytes + 2) * 3) throw new Error("Goal work-file scope could not be verified.");
+          const bytes = await file.readFile();
+          if (bytes.length !== info.size) throw new Error("Goal work file changed during review.");
+          inspect?.(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+          const version = stamp(["goal-file", id, revision, bytes.toString("base64")]);
+          if (typeof version !== "string" || !/^[a-f0-9]{20,64}$/u.test(version)) throw new Error("Invalid goal work-file version.");
+          results.push({ revision, version });
+        } finally {
+          await file.close();
+        }
+      }
+      return results.sort((a, b) => a.revision - b.revision);
+    },
+    async removeReviewedFiles(id, expected, stamp) {
+      if (!fenced.has(id)) throw new Error("Goal work must stop before removing files.");
+      const fresh = await work.reviewFiles(id, stamp);
+      if (JSON.stringify(fresh) !== JSON.stringify(expected)) throw new Error("The reviewed goal work files changed.");
+      for (const { revision } of fresh) await unlink(workFile(id, revision));
+      if ((await work.reviewFiles(id, stamp)).length) throw new Error("Goal work-file removal could not be verified.");
+    },
+    read: async (id, revision = 0) => (dataDir && !fenced.has(id) ? await readFile(workFile(id, revision), "utf8").catch(() => "") : ""),
     async readPrevious(id, revision) {
-      if (!dataDir || !revision) return "";
+      if (!dataDir || !revision || fenced.has(id)) return "";
       const names = await readdir(join(dataDir, "goals")).catch(() => []);
       const previous = names.flatMap(name => {
         if (name === `${id}.md`) return [0];
@@ -20,7 +68,7 @@ export function createGoalWorkFile({ dataDir, limits }) {
       return previous.length ? work.read(id, Math.max(...previous)) : "";
     },
     async attachment(id, { title, format, startAt }, revision = 0) {
-      if (!dataDir) return;
+      if (!dataDir || fenced.has(id)) return;
       // The work-file writer caps UTF-16 characters and appends a two-character separator.
       const sourceCharacters = limits.goalFileBytes + 2;
       const sourceBytes = sourceCharacters * 3;
@@ -53,7 +101,7 @@ export function createGoalWorkFile({ dataDir, limits }) {
     },
     append(id, text, revision = 0, signal) {
       if (!dataDir) return Promise.resolve({ error: "No work file is available. Keep what you need in your notes." });
-      const stopped = () => signal?.aborted;
+      const stopped = () => signal?.aborted || fenced.has(id);
       if (stopped()) return Promise.resolve({ error: "This goal is no longer writing work." });
       const prior = writing.get(id) ?? Promise.resolve();
       const pending = prior.catch(() => {}).then(async () => {
