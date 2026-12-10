@@ -244,6 +244,7 @@ export async function verifyDesktopSetup(env) {
     });
     child.stdin.end();
   });
+  return helper;
 }
 
 function desktopOperations({ helper, dataDir, writeArtifact }) {
