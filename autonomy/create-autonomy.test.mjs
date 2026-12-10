@@ -145,10 +145,10 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
   } };
   fixture.save = store.save;
   fixture.restart = async () => {
-    const complete = async () => {
+    const complete = async messages => {
       const reply = fixture.script.shift();
       if (!reply || reply instanceof Error) throw reply ?? new Error("Fixture has no model result.");
-      return reply;
+      return typeof reply === "function" ? reply(messages) : reply;
     };
     const autonomy = createAutonomy({ mcp, memoryPort, vault: memoryPort ? "Private" : undefined, zone, dataDir, now, complete, judge,
       log: line => fixture.logs.push(line), discretionaryReviews });
@@ -5300,6 +5300,8 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
   const benchmark = "https://example.com/benchmark";
   const upstream = "https://example.com/release-notes";
   const extracted = { status: "done", result: { url: benchmark, bodyMarkdown: finding.message } };
+  const artifact = "fixture-benchmark-document";
+  const retained = { status: "done", result: { url: benchmark, artifact: { artifactId: artifact, mimeType: "application/json" } } };
   const failed = { status: "failed", error: "Fixture unavailable" };
   const options = [
     { name: "quiet after successful read", source: extracted, decision: quiet, outcome: "quiet", reason: "no_material_change" },
@@ -5310,6 +5312,12 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
     { name: "a completed extraction job supports a verified offer", source: extracted, job: true,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "the saved extract exposes evidence only after reading matching page content", source: retained,
+      artifactText: { artifactId: artifact, text: finding.message }, decision: finding,
+      outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "an artifact response for a different file cannot support a finding", source: retained,
+      artifactText: { artifactId: "wrong-artifact", text: finding.message }, decision: finding,
+      finishUnavailable: true, outcome: "incomplete", reason: "source_unavailable" },
     { name: "uncertain transport does not count as accepted or resend after restart",
       source: extracted,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "unknown" },
@@ -5331,6 +5339,8 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false,
     } }, { name: "extract_url_status", description: "Read the completed extraction", inputSchema: {
       type: "object", properties: { jobId: { type: "string" } }, required: ["jobId"], additionalProperties: false,
+    } }, { name: "report_artifact_read", description: "Read page text from the extraction artifact", inputSchema: {
+      type: "object", properties: { artifactId: { type: "string" } }, required: ["artifactId"], additionalProperties: false,
     } }];
     const priorCall = mcp.call;
     mcp.call = async (name, args) => {
@@ -5339,6 +5349,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
         return example.job ? { status: "queued", jobId: "fixture-extract" } : example.source;
       }
       if (name === "extract_url_status" && args.jobId === "fixture-extract") return example.source;
+      if (name === "report_artifact_read" && args.artifactId === artifact) return example.artifactText;
       return priorCall(name, args);
     };
     const initial = fresh();
@@ -5363,8 +5374,18 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.first) fixture.script.push(call("extract_url", { url: upstream }, "failed-source"));
     if (example.job) fixture.script.push(call("extract_url", { url: benchmark }, "start"),
       call("extract_url_status", { jobId: "fixture-extract" }, "source"));
-    else fixture.script.push(call("extract_url", { url: benchmark }, "source"));
-    fixture.script.push(report(example.decision));
+    else fixture.script.push(call("extract_url", { url: benchmark }, example.artifactText ? "stored" : "source"));
+    if (example.artifactText) fixture.script.push(messages => {
+      const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "stored").content);
+      assert.equal(handled.data.result.artifact.artifactId, artifact);
+      assert.equal(handled.evidenceId, undefined);
+      return call("report_artifact_read", { artifactId: artifact }, "source");
+    }, messages => {
+      const handled = JSON.parse(messages.findLast(message => message.tool_call_id === "source").content);
+      assert.equal(handled.evidenceId, example.finishUnavailable ? undefined : "source");
+      return report(example.decision);
+    });
+    else fixture.script.push(report(example.decision));
     if (example.finishUnavailable) fixture.script.push(report({ disposition: "unavailable" }));
     const loop = await fixture.restart();
     await loop.tick();
