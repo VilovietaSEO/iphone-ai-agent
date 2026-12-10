@@ -6,6 +6,13 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.37.3] - 2026-12-09
+
+### Fixed
+
+- Mac setup checks that the Messages command can send over iMessage only and repairs an outdated Homebrew install before starting the assistant.
+- When the agent fixes a missing development dependency, it records the requirement in the project setup so it can be installed again on another machine.
+
 ## [0.37.2] - 2026-12-09
 
 ### Fixed

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -86,6 +87,14 @@ if (command === "watch") {
   } else {
     process.stdout.write(JSON.stringify(response));
   }
+} else if (command === "history" && config.nativeEffect) {
+  const effectSent = events().some(item => item.run === config.run && item.event === "native-dispatch");
+  const limit = args[args.indexOf("--limit") + 1];
+  if (limit === "1" && !effectSent) process.stdout.write(config.frames[0]);
+  else if (limit === "12" && effectSent) process.stdout.write(JSON.stringify({
+    ...JSON.parse(config.frames[0]), id: 12, is_from_me: true, text: config.nativeEffect.text,
+  }));
+  else record("unexpected-history", { limit, effectSent });
 } else if (command === "send") {
   const { cursor, history } = memory().state;
   if (config.holdSend) {
@@ -263,6 +272,16 @@ globalThis.fetch = async (url, init) => {
         { id: "fixture-check-in", type: "function", function: { name: "choose_check_in", arguments: '{"text":null}' } },
       ] } }] });
     }
+    if (config.nativeEffect) {
+      const names = body.tools?.map(tool => tool.function?.name) ?? [];
+      if (!names.includes("finish_with_message_effect")) return reject("missing effect tool");
+      record("model-effect");
+      return Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
+        { id: "fixture-native-effect", type: "function", function: {
+          name: "finish_with_message_effect", arguments: JSON.stringify(config.nativeEffect),
+        } },
+      ] } }] });
+    }
     if (config.durableFixture) {
       const tools = body.tools?.map(tool => tool.function?.name) ?? [];
       const call = (name, args, id = name) => Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
@@ -392,6 +411,7 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
   let run = 0;
   return {
     cloudReceipt,
+    home,
     dataDir: join(home, "data"),
     async start({ mode = "run", env = {}, frames = [], turns = [], ...behavior } = {}) {
       const sequence = ++run;
@@ -466,6 +486,61 @@ async function setup(t, { cursor = null, settledOwnerRows, directAfter = 0, hasS
 
 const tagged = (seen, event) => seen.filter(item => item.event === event);
 const sent = seen => tagged(seen, "send").length > 0;
+
+test("the CLI carries an assistant-selected effect through native verification", async t => {
+  for (const effect of ["confetti", "loud"]) {
+    await t.test(effect, async t => {
+      const chatId = 90_014_762;
+      const text = "We got the permit!";
+      const nativeEffect = { effect, text };
+      const fixture = await setup(t, { cursor: 10, autonomy: { settings: { messageEffects: true } } });
+      const directory = join(fixture.home, "Library", "Messages");
+      await mkdir(directory, { recursive: true });
+      const database = join(directory, "chat.db");
+      const db = new DatabaseSync(database);
+      try {
+        db.exec(`
+          CREATE TABLE message (is_from_me INTEGER, is_delivered INTEGER, expressive_send_style_id TEXT);
+          CREATE TABLE chat (service_name TEXT);
+          CREATE TABLE chat_message_join (message_id INTEGER, chat_id INTEGER);
+          INSERT INTO message (ROWID, is_from_me) VALUES (11, 0);
+          INSERT INTO chat (ROWID, service_name) VALUES (${chatId}, 'iMessage');
+        `);
+      } finally {
+        db.close();
+      }
+      const helper = join(fixture.home, "native-helper.mjs");
+      const style = effect === "confetti"
+        ? "com.apple.messages.effect.CKConfettiEffect" : "com.apple.MobileSMS.expressivesend.loud";
+      await writeFile(helper, `#!${process.execPath}
+import assert from "node:assert/strict";
+import { appendFileSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+const raw = readFileSync(0, "utf8");
+if (!raw) {
+  console.log("blocked_before_send invalid_request");
+  process.exit(2);
+}
+assert.deepEqual(JSON.parse(raw), ${JSON.stringify({ recipient: owner, effect, text })});
+const db = new DatabaseSync(${JSON.stringify(database)});
+db.prepare("INSERT INTO message VALUES (1, 1, ?)").run(${JSON.stringify(style)});
+db.prepare("INSERT INTO chat_message_join VALUES (12, ?)").run(${chatId});
+db.close();
+appendFileSync(${JSON.stringify(join(fixture.home, "events.jsonl"))}, JSON.stringify({ run: 1, event: "native-dispatch" }) + "\\n");
+`, { mode: 0o700 });
+      const run = await fixture.start({
+        frames: [row(11, "The permit finally came through!")],
+        env: { EA_MESSAGE_EFFECT_HELPER: helper },
+        nativeEffect,
+      });
+      await run.until(seen => tagged(seen, "save").some(event => event.historyReply?.includes("accepted the " + effect + " effect")));
+      const { seen } = await run.finish({ stop: true });
+      assert.equal(tagged(seen, "model-effect").length, 1);
+      assert.equal(tagged(seen, "native-dispatch").length, 1);
+      assert.equal(tagged(seen, "send").length, 0);
+    });
+  }
+});
 
 test("malformed watcher frames do not admit rows or prevent a later direct reply", async t => {
   const fixture = await setup(t, { directAfter: 100 });

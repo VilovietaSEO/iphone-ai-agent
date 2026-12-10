@@ -24,3 +24,20 @@ add_homebrew_runtime() {
     export PATH="$node_prefix/bin:$PATH"
   fi
 }
+
+# The worker needs an explicit iMessage-only send path. Probe help without
+# opening Messages, touching chat storage, or sending anything.
+imsg_runtime_ready() {
+  local runtime_help
+  runtime_help=$("$1" send --help 2>&1) || return 1
+  printf '%s\n' "$runtime_help" | /usr/bin/grep -Eq '^[[:space:]]+--no-sms-fallback([[:space:]]|$)'
+}
+
+repair_homebrew_imsg() {
+  local brew_path=$1
+  if "$brew_path" list --versions imsg >/dev/null 2>&1; then
+    "$brew_path" upgrade steipete/tap/imsg
+  else
+    "$brew_path" install steipete/tap/imsg
+  fi
+}
