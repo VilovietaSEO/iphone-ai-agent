@@ -64,9 +64,8 @@ repair_homebrew_imsg() {
 }
 
 apple_python_ready() {
-  local python
-  python=$(/usr/bin/xcrun --find python3 2>/dev/null) &&
-    "$python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
+  # Credentials use the system launcher. The sandbox has its own framework probe.
+  /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info.major != 3)'
 }
 
 apple_git_ready() {
@@ -121,7 +120,10 @@ repair_homebrew_chrome() {
 # registry install. A source checkout instead has its own lockfile.
 node_packages_ready() {
   if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null || return
+    node tools/check-locked-packages.mjs || return
+    if [ "$(basename "$(dirname "$PWD")")" != node_modules ]; then
+      npm ls --all --offline >/dev/null || return
+    fi
   fi
   node tools/check-runtime-packages.mjs
 }

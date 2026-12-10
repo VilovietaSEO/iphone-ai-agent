@@ -2,9 +2,27 @@
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-10
+
 ### Fixed
 
-- Keep restaurant reservations pending until the provider confirms them. Offer an eligible direct venue route when automated booking is unavailable.
+- Check the venue’s own reservation page for a verified direct contact or booking link when automated booking is unavailable. Keep the requested time and party size with the handoff and report a reservation as confirmed only after the provider confirms it.
+
+## [0.40.0] - 2026-12-10
+
+### Added
+
+- Compare hotels in a private Messages attachment that sorts sourced options by fit, comparable full-stay total or travel time, and distinguishes current rates from recorded totals. A connected Brek server supplies live room rates and matching cancellation terms.
+
+### Fixed
+
+- Local setup recognizes the locked packages npm places alongside the installed app and repairs missing or mismatched versions before startup.
+
+## [0.39.14] - 2026-12-10
+
+### Fixed
+
+- Start Mac setup from a released download before installing Git or Node. Project fixes record missing dependencies in versioned setup so a clean install can reproduce them.
 
 ## [0.39.13] - 2026-12-10
 

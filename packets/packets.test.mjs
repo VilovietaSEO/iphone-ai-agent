@@ -47,6 +47,9 @@ test("both system prompts tell the agent to make verified dependency fixes repro
   for (const prompt of [systemText, plainSystemText]) {
     assert.equal(prompt.split(dependencyRule).length, 2);
   }
+  assert.match(dependencyRule, /versioned setup so a fresh machine downloads them automatically/);
+  assert.match(dependencyRule, /pin Python packages.+installed Playwright package to download the browsers/);
+  assert.match(dependencyRule, /check whether it already took effect/);
 });
 
 test("both prompts keep a temporary hold separate from an actionable provider confirmation", () => {
@@ -55,6 +58,8 @@ test("both prompts keep a temporary hold separate from an actionable provider co
   }
   assert.match(reservationRule, /OpenTable automation requires provider-approved access/u);
   assert.match(reservationRule, /eligible direct venue route/u);
+  assert.match(reservationRule, /open the venue’s current reservation or contact page/u);
+  assert.match(reservationRule, /verified direct phone number or official booking link/u);
   assert.match(reservationRule, /temporary hold does not confirm a booking/u);
   assert.match(reservationRule, /check the original reservation before trying again/u);
 });
