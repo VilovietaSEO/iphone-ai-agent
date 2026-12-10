@@ -31,7 +31,7 @@ const runtimeFiles = [
 ].map(file => `harness/${file}`);
 const applicationFiles = [
   "main.mjs", "imessage/worker.mjs", "assistant/create-assistant.mjs",
-  "permission/permission-router.mjs", "skill-system/skills.mjs", "package.json", "package-lock.json",
+  "permission/permission-router.mjs", "skill-system/skills.mjs", "package.json", "npm-shrinkwrap.json",
 ];
 const skills = [
   "thorbit", "database-v2", "local-onpage-v2", "semantic-html", "advanced-seo-audit-v2",

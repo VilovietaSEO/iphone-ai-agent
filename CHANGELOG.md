@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.12] - 2026-12-10
+
+### Fixed
+
+- npm installations carry the same dependency lockfile as source installs. Setup can reinstall missing or broken packages at the locked versions and verify them before starting.
+
 ## [0.39.11] - 2026-12-10
 
 ### Fixed

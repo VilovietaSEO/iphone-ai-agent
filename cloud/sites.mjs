@@ -559,8 +559,10 @@ export function createSites({
           }
           const pkg = JSON.parse(await readFile(manifest.file, "utf8"));
           if (task !== "install" && typeof pkg.scripts?.[task] !== "string") return { error: `The project has no ${task} script.` };
-          if (task === "install" && !(await lstat(join(place.dir, "package-lock.json")).catch(() => null))?.isFile()) {
-            return { error: "A package-lock.json is needed for a reproducible npm install." };
+          if (task === "install") {
+            const lock = await lstat(join(place.dir, "npm-shrinkwrap.json")).catch(() => null)
+              ?? await lstat(join(place.dir, "package-lock.json")).catch(() => null);
+            if (!lock?.isFile()) return { error: "A package-lock.json or npm-shrinkwrap.json is needed for a reproducible npm install." };
           }
           if (syncing.has(place.dir)) return { error: "A build or GitHub sync is already running in this project." };
           syncing.add(place.dir);
