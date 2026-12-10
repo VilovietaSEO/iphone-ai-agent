@@ -1,6 +1,6 @@
 {
   "name": "iphone-ai-agent",
-  "version": "0.39.10",
+  "version": "0.39.11",
   "description": "Self-hosted AI agent and personal AI assistant for iPhone: text it over iMessage for inbox and calendar rundowns, reminders, and proactive updates. Runs on a spare Mac.",
   "keywords": [
     "imessage",

@@ -40,7 +40,7 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
   /usr/bin/xcode-select --install || true
   fail "Finish Apple's Command Line Tools installation, then run this again."
 fi
-/usr/bin/git --version >/dev/null || fail "Git could not run. Repair Apple's Command Line Tools."
+apple_git_ready || fail "Git could not run. Repair Apple's Command Line Tools."
 apple_python_ready || fail "Update Apple's Command Line Tools to install a working Python 3."
 
 brew_bin=$(find_homebrew || true)
@@ -119,12 +119,7 @@ step "Checking Playwright Chromium for website verification"
     node "$here/tools/check-playwright.mjs"
   }
   if ! browser_ready >/dev/null 2>&1; then
-    playwright_cli=$(node --input-type=module -e '
-      import { fileURLToPath } from "node:url";
-      const manifest = import.meta.resolve("playwright/package.json");
-      process.stdout.write(fileURLToPath(new URL("./cli.js", manifest)));
-    ') || fail "Playwright is missing from the installed npm packages."
-    node "$playwright_cli" install chromium || fail "Playwright could not download Chromium."
+    repair_playwright_chromium || fail "Playwright could not download or replace Chromium."
     browser_ready || fail "Playwright could not launch Chromium after setup."
   fi
 )

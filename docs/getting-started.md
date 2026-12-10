@@ -34,7 +34,7 @@ cd iphone-ai-agent
 ./install.sh
 ```
 
-Setup installs missing local dependencies, including Node 24 with npm, imsg, GitHub CLI, Google Chrome for PDF reports, and Playwright Chromium for website verification. It uses Apple's Command Line Tools for Git and Python 3. When those tools are missing, macOS opens the installer. Finish the Apple installation and rerun setup. If a package needs Homebrew and Homebrew is missing, setup starts the official Homebrew installer. It may ask for a Mac administrator.
+Setup installs missing local dependencies, including Node 24 with npm, imsg, GitHub CLI, Google Chrome for PDF reports, and Playwright Chromium for website verification. Setup tests Chromium by launching it. If that fails, setup replaces the cached browser for the installed Playwright version and tests again. It uses Apple's Command Line Tools for Git and Python 3. When those tools are missing, macOS opens the installer. Finish the Apple installation and rerun setup. If a package needs Homebrew and Homebrew is missing, setup starts the official Homebrew installer. It may ask for a Mac administrator.
 
 Setup runs Node and Python inside the local sandbox and prepares and launches the packaged desktop helper without touching the browser. If the Mac's Swift compiler and SDK cannot build it, use a compatible Apple toolchain or set `EA_CODE_HELPER` to a verified compatible binary. A Mac that uses messaging only can finish setup and repair the desktop dependency before enabling the local harness. Startup checks the enabled harness through the same probe. The terminal launcher, `iphone-ai-agent start`, and `npm start` all run dependency repair when needed.
 

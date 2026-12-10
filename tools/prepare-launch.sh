@@ -10,6 +10,7 @@ launch_dependencies_ready() (
   github_cli_ready &&
     chrome_runtime_ready "$mac_chrome" &&
     /usr/bin/xcode-select -p >/dev/null 2>&1 &&
+    apple_git_ready &&
     apple_python_ready &&
     imsg_runtime_ready "$imsg" &&
     node_packages_ready &&

@@ -69,8 +69,24 @@ apple_python_ready() {
     "$python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
 }
 
+apple_git_ready() {
+  /usr/bin/git --version >/dev/null 2>&1
+}
+
 github_cli_ready() {
   gh --version >/dev/null 2>&1
+}
+
+# Run from the application root. A failed launch can mean the cached browser
+# files are present but unusable. Force replacement of this Playwright version.
+repair_playwright_chromium() {
+  local playwright_cli
+  playwright_cli=$(node --input-type=module -e '
+    import { fileURLToPath } from "node:url";
+    const manifest = import.meta.resolve("playwright/package.json");
+    process.stdout.write(fileURLToPath(new URL("./cli.js", manifest)));
+  ') || return
+  node "$playwright_cli" install --force chromium
 }
 
 repair_homebrew_gh() {
