@@ -41,3 +41,13 @@ repair_homebrew_imsg() {
     "$brew_path" install steipete/tap/imsg
   fi
 }
+
+# Runs from the application root. npm owns the containing tree for a
+# registry install. A source checkout instead has its own lockfile.
+node_packages_ready() {
+  if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+    node tools/check-locked-packages.mjs && npm ls --all --offline >/dev/null
+  else
+    node --input-type=module -e 'await import("./main.mjs"); await import("playwright")'
+  fi
+}

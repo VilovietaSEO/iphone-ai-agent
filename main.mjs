@@ -42,6 +42,7 @@ import { access, lstat, mkdir, open, readFile, rename, unlink, writeFile } from 
 import { z } from "zod";
 import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
+import { configuredImsg } from "./imessage/imsg-binary.mjs";
 import { createWorker } from "./imessage/worker.mjs";
 import { connectScraper, connectionIsReady } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
@@ -914,7 +915,7 @@ function readRuntimeConfig(env, argv) {
   return {
     ...state, pilotMail, fileShareOrigin, modelConfig, inspectReplyContext: env.EA_INSPECT_REPLY_CONTEXT === "1", directAfter: rowId("EA_DIRECT_AFTER_ROWID", 0), compactAt, transcriptEnabled,
     harness: mode === "run" ? harnessConfiguration(env, state.dataDir) : undefined,
-    binary: env.IMSG_BIN || "/opt/homebrew/bin/imsg",
+    binary: configuredImsg(env),
     cloudRequested: Boolean(env.EA_GITHUB_OWNER || env.EA_VERCEL_SCOPE),
     githubOwner: env.EA_GITHUB_OWNER || "",
     vercelScope: env.EA_VERCEL_SCOPE || "",

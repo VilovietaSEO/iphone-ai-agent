@@ -9,6 +9,7 @@ import { ownerNamer } from "../assistant/owner-name.mjs";
 import { ensureOwnerContext, ownerContextPath } from "../adapters/memory-store.mjs";
 import { loadSkill, skillCatalog, useOwnerName } from "../skill-system/skills.mjs";
 import { fillSettings, launchAgent } from "./write-settings.mjs";
+import { configuredImsg } from "../imessage/imsg-binary.mjs";
 
 test("the owner's name is a setting: instructions and tools use it, and nothing he was sent is rewritten", async () => {
   let seen;
@@ -100,6 +101,22 @@ test("Messages prerequisite checks the send capability and installs or upgrades 
   await writeFile(brew, '#!/bin/sh\n[ "$1" != list ] || exit "${FORMULA_STATUS:-0}"\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "0" }).trim(), "upgrade steipete/tap/imsg");
   assert.equal(run("repair_homebrew_imsg", brew, { FORMULA_STATUS: "1" }).trim(), "install steipete/tap/imsg");
+});
+
+test("the installer and worker use the same native Messages binary and honor an override", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-imsg-choice-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const settings = join(root, "settings.env");
+  const entry = fileURLToPath(new URL("../imessage/imsg-binary.mjs", import.meta.url));
+  const run = (value, file = settings) => execFileSync(process.execPath, [entry, file], {
+    env: { ...process.env, IMSG_BIN: value }, encoding: "utf8",
+  });
+  assert.equal(configuredImsg({}, "arm64"), "/opt/homebrew/bin/imsg");
+  assert.equal(configuredImsg({}, "x64"), "/usr/local/bin/imsg");
+  assert.equal(run(""), configuredImsg({}));
+  await writeFile(settings, 'IMSG_BIN="/custom tools/imsg"\n');
+  assert.equal(run(""), "/custom tools/imsg");
+  assert.equal(run("/env/imsg"), configuredImsg({ IMSG_BIN: "/env/imsg" }));
 });
 
 test("launch repairs once with the existing installer and starts only after dependencies pass", async t => {
