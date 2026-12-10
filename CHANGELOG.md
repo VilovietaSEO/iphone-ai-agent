@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-09
+
+### Added
+
+- Opt in to a local report showing which context sections reached the model for the latest reply. It records sizes and attempts without saving prompt text, tool results or credentials.
+
 ## [0.36.0] - 2026-12-09
 
 ### Added

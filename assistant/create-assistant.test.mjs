@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { createAssistant } from "./create-assistant.mjs";
+import { ownerNamer } from "./owner-name.mjs";
+import { createContextInspection } from "../diagnostics/context-inspection.mjs";
+import { createCompletionClient } from "../providers/create-completion-client.mjs";
 import { createAutonomy } from "../autonomy/create-autonomy.mjs";
 import { createWorker, formatDelivery, progressLine } from "../imessage/worker.mjs";
 import { connectScraper } from "../adapters/mcp-client.mjs";
@@ -3047,4 +3050,58 @@ test("a mixed request about daytime reviews returns to normal tool-driven handli
   const text = "What happened at the last discretionary review, and can you check my new calendar changes?";
   assert.equal(await assistant.reply(initialState(), text), "I will check the review and the separate request.");
   assert.deepEqual([short, regular], [1, 1]);
+});
+
+
+test("reply context inspection matches dispatched inputs after personalization and keeps content private", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "ea-dispatch-context-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "reply-context.json");
+  const contextInspection = createContextInspection({ dir, now: () => instant });
+  const omitted = "fixture-record-omitted";
+  const old = "Project fixture day is Monday: checkpoint-older-A.";
+  const correction = "Correction: project fixture day is Friday, checkpoint-current-B.";
+  const question = "When is the project fixture due? private-question-C.";
+  let checkpoint;
+  let messages = [];
+  let retry = false;
+  const sent = [];
+  const client = createCompletionClient({ providerId: "openrouter", key: "private-fixture-key", model: "test/context", async request(_url, options) {
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    assert.match(body.messages[0].content, /The person you work for is Morgan/u);
+    if (retry && body.reasoning.effort === "medium") return { ok: true, json: async () => ({ choices: [{ finish_reason: "length" }] }) };
+    const input = body.messages.map(item => item.content).join("\n");
+    assert.ok(!input.includes(omitted));
+    const answer = input.includes(correction) ? "Friday" : input.includes(old) ? "Monday" : "I don’t have a saved date.";
+    return { ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: answer } }] }) };
+  } });
+  const assistant = createAssistant({ complete: ownerNamer("Morgan").complete(client),
+    mcp: createNullMcpClient(), statePath: "fixture", contextInspection, now: () => instant,
+    transcript: { view: async () => ({ messages, checkpoint }) },
+  });
+  const replies = [];
+  for (const [cached, recent] of [[undefined, []], [old, []], [old, [{ role: "user", content: correction }]]]) {
+    checkpoint = cached;
+    messages = recent;
+    retry = recent.length > 0;
+    const answer = await assistant.reply(initialState(), question);
+    await contextInspection.drain();
+    const raw = await readFile(file, "utf8");
+    const report = JSON.parse(raw);
+    const attempt = report.requests.at(-1);
+    assert.equal(report.totalRounds, 1);
+    assert.equal(attempt.attempt, retry ? 2 : 1);
+    assert.equal(attempt.provider, "openrouter");
+    assert.equal(attempt.tools, sent.at(-1).tools.length);
+    const section = name => attempt.sections.find(entry => entry.section === name);
+    assert.equal(section("system_instructions").bytes, Buffer.byteLength(sent.at(-1).messages[0].content));
+    assert.equal(Boolean(section("standing_packets").details?.some(item => item.section === "transcript_checkpoint")), Boolean(cached));
+    assert.equal(Boolean(section("recent_conversation")), retry);
+    assert.equal(Boolean(section("owner_request")), true);
+    assert.doesNotMatch(raw, /Morgan|Monday|Friday|fixture-record|private-question|checkpoint-older|checkpoint-current|test\/context|Bearer|private-fixture-key/u);
+    replies.push(answer);
+  }
+  assert.deepEqual(replies, ["I don’t have a saved date.", "Monday", "Friday"]);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
 });

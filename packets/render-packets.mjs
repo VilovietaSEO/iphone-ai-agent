@@ -33,15 +33,19 @@ function durableMemorySection({ count, oldest }) {
   return `${h2}Durable memory\n\nAbout ${rounded} durable facts, the oldest from ${date}. Search them with memory_recall before you say you do not remember something from the past.`;
 }
 
-export function renderPackets({ packetTexts, skills = [], playbooks = {}, durableMemory, checkpoint }) {
+export function renderPackets({ packetTexts, skills = [], playbooks = {}, durableMemory, checkpoint, inspect }) {
   const packetNamesPresent = packetTexts ? packetNames.filter(name => name in packetTexts) : [];
+  const section = (name, value) => {
+    inspect?.(name, value);
+    return value;
+  };
   return [
     `${h1}Context packets`,
     packetsIntro,
-    ...packetNamesPresent.map(name => `${h2}${contextPacketSpecs[name].heading}\n\n${embed(packetTexts[name])}`),
+    ...packetNamesPresent.map(name => section(name, `${h2}${contextPacketSpecs[name].heading}\n\n${embed(packetTexts[name])}`)),
     ...(skills.length ? [`${h2}Skills\n\n${skillRule}\n\n${skills.map(skillLine).join("\n")}`] : []),
     ...(Object.keys(playbooks).length ? [`${h2}Tool playbooks\n\n${Object.entries(playbooks).map(playbookSection).join("\n\n")}`] : []),
     ...(durableMemory?.count > 0 ? [durableMemorySection(durableMemory)] : []),
-    ...(typeof checkpoint === "string" && checkpoint ? [checkpoint] : []),
+    ...(typeof checkpoint === "string" && checkpoint ? [section("transcript_checkpoint", checkpoint)] : []),
   ].join("\n\n") + "\n";
 }
