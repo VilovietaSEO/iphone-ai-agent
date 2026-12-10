@@ -8,7 +8,7 @@ launch_dependencies_ready() (
   node_toolchain_ready || return 1
   imsg=$(node imessage/imsg-binary.mjs "$2") || return 1
   github_cli_ready &&
-    [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ] &&
+    chrome_runtime_ready "$mac_chrome" &&
     /usr/bin/xcode-select -p >/dev/null 2>&1 &&
     apple_python_ready &&
     imsg_runtime_ready "$imsg" &&
