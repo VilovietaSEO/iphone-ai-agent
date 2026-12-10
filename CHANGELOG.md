@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-09
+
+### Fixed
+
+- Starting the assistant with npm runs the same dependency repair as the Mac launcher. Startup also checks that the enabled local Node and Python sandboxes and desktop helper can run.
+
 ## [0.39.0] - 2026-12-09
 
 ### Added
