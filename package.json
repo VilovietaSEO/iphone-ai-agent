@@ -41,6 +41,8 @@
     "diagnostics",
     "docs",
     "durable-memory",
+    "files",
+    "!files/*.test.mjs",
     "harness/ambient-context.mjs",
     "harness/approval-adapter.mjs",
     "harness/broker.mjs",

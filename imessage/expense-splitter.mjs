@@ -193,8 +193,17 @@ button.remove{background:white;color:#2d4935}button:disabled{opacity:.55;cursor:
 <label>Paid by<select aria-label="Paid by"></select></label></div>
 <fieldset><legend>Split among</legend><div class="shares" data-shares></div></fieldset>
 <button class="remove" type="button">Remove expense</button></div></template>
+<script id="expense-data" type="application/json">${payload}</script>
 <script>
 ${splitExpenses.toString()}
-(${renderPage.toString()})(${payload}, ${maxExpenses}, ${maxMinor});
+(${renderPage.toString()})(JSON.parse(document.querySelector("#expense-data").textContent), ${maxExpenses}, ${maxMinor});
 </script></html>`;
+}
+
+export function verifyExpenseSplitterFile(html) {
+  const payload = html.match(/<script id="expense-data" type="application\/json">([^<]+)<\/script>/u)?.[1];
+  if (!payload) throw new Error("Use an expense HTML file made by this version of iPhone Agent.");
+  const current = expenseSplitterHtml(JSON.parse(payload));
+  if (html !== current) throw new Error("The selected file does not match the exact expense renderer output.");
+  return current;
 }

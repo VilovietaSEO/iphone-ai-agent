@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { expenseSplitterHtml } from "../imessage/expense-splitter.mjs";
+import { createShareServer } from "./share-server.mjs";
+import { openShareStore } from "./share-store.mjs";
+
+const fixture = expenseSplitterHtml({
+  title: "Controlled cabin split",
+  currency: "USD",
+  people: ["Casey", "Robin"],
+  expenses: [{ description: "Lunch", minorUnits: 1001, paidBy: 0, splitAmong: [0, 1] }],
+});
+
+async function launch(store) {
+  const server = createShareServer(store);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: async () => {
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    },
+  };
+}
+
+test("the read server enforces share expiration and durable revocation on each fetch", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "iphone-share-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  let clock = 52_000;
+  const now = () => clock;
+  const owner = openShareStore({ dataDir, now });
+  const first = owner.share(fixture, now() + 60_000);
+  const second = owner.share(fixture, now() + 2_000);
+  t.after(() => owner.close());
+  assert.equal(owner.ownerRead(first.fileId), fixture);
+  assert.throws(() => owner.share(fixture + "<script>undefined</script>", now() + 60_000), /exact expense renderer/u);
+
+  let guest = openShareStore({ dataDir, readOnly: true, now });
+  let server = await launch(guest);
+  t.after(async () => { await server.close(); guest.close(); });
+  const get = (path, token) => fetch(server.url + path, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  assert.equal((await get("/file")).status, 404);
+  assert.equal((await get("/file", first.fileId)).status, 404);
+  assert.equal((await get(`/file?token=${first.token}`)).status, 404);
+  assert.equal((await get("/file", "a".repeat(43))).status, 404);
+  const share = await get("/file", first.token);
+  assert.equal(share.status, 200);
+  assert.equal(share.headers.get("cache-control"), "private, no-store");
+  assert.equal(await share.text(), fixture);
+  clock += 2_000;
+  assert.equal((await get("/file", second.token)).status, 404);
+  assert.equal(owner.revoke(first.grantId), true);
+  assert.equal((await get("/file", first.token)).status, 404);
+  await server.close();
+  guest.close();
+  guest = openShareStore({ dataDir, readOnly: true, now });
+  server = await launch(guest);
+  assert.equal((await get("/file", first.token)).status, 404);
+  assert.equal(owner.ownerRead(first.fileId), fixture);
+});
+
+test("an ordinary browser opens the fragment link and loses access on reopening after CLI revocation", async t => {
+  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  if (!existsSync(chrome) && !existsSync(chromium.executablePath())) return t.skip("No Chromium browser installed.");
+  const dataDir = await mkdtemp(join(tmpdir(), "iphone-files-cli-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const input = join(dataDir, "expenses.html");
+  await writeFile(input, fixture, { mode: 0o600 });
+  const cli = fileURLToPath(new URL("../bin/iphone-ai-agent.mjs", import.meta.url));
+  const run = (...args) => execFileSync(process.execPath, [cli, "files", ...args], {
+    env: { ...process.env, EA_DATA_DIR: dataDir, AA_CONFIG_DIR: dataDir }, encoding: "utf8",
+  });
+  const expiry = new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/u, "Z");
+  const result = JSON.parse(run("share", input, expiry, "http://127.0.0.1"));
+  const token = new URL(result.link).hash.slice(1);
+  const guest = openShareStore({ dataDir, readOnly: true });
+  const server = await launch(guest);
+  t.after(async () => { await server.close(); guest.close(); });
+  const browser = await chromium.launch(existsSync(chrome) ? { executablePath: chrome } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(4_000);
+  const seen = [];
+  page.on("request", request => seen.push(request.url()));
+  const link = `${server.url}/share#${token}`;
+  await page.goto(link);
+  const frame = page.frameLocator("#file");
+  await frame.getByRole("heading", { name: "Controlled cabin split" }).waitFor();
+  assert.match(await frame.locator("#settlements").textContent(), /Robin pays Casey USD\s5\.00/u);
+  await frame.getByLabel("Amount").fill("14");
+  assert.match(await frame.locator("#settlements").textContent(), /Robin pays Casey USD\s7\.00/u);
+  assert.equal(page.url(), server.url + "/share");
+  assert.deepEqual(seen, [server.url + "/share", server.url + "/file"]);
+  run("revoke", result.grantId);
+  await page.goto(link);
+  await page.getByText("This link is unavailable. Ask the owner for a new link.").waitFor();
+  assert.equal(await page.locator("#file").isVisible(), false);
+  const exported = join(dataDir, "still-private.html");
+  run("export", result.fileId, exported);
+  assert.equal(await readFile(exported, "utf8"), fixture);
+});
