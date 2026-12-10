@@ -18,14 +18,12 @@ The selected computer needs a signed-in Codex installation with App Server suppo
 
 Browsing uses the Claude Agent SDK. Sending uses a native Claude Code channel enabled in the exact session. Channels are in research preview. Your Claude Code account and organization must support and allow them. An ordinary session that is already open must be reopened with the channel enabled.
 
-On the computer running Claude Code, install the optional dependencies under the same OS account. From a local checkout of this release:
-
+On the computer running Claude Code, run setup under the same OS account. From an npm installation:
 ```sh
-bridge="$HOME/.aa-personal-assistant/coding-chats"
-mkdir -p -m 700 "$bridge"
-npm install --prefix "$bridge" @anthropic-ai/claude-agent-sdk@0.3.337 @modelcontextprotocol/sdk@1.32.2
-install -m 600 adapters/claude-chat-channel.mjs "$bridge/claude-chat-channel.mjs"
+iphone-ai-agent setup-claude-chat
 ```
+
+If you cloned the repository, run `node bin/iphone-ai-agent.mjs setup-claude-chat` from the checkout. The command installs the locked dependencies, checks their imports, and prints the channel path to use below.
 
 Configure a stdio MCP server named `iphone-agent` for that session. Use the absolute paths for Node.js and the installed bridge, and set the exact Claude Code session UUID. Save this config for your own use.
 
