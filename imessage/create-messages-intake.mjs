@@ -36,7 +36,9 @@ export function createMessagesIntake({ cursor, signal, baseline, route, verifyCh
 
     const admittedOwnerMessage = { rowId: watchEvent.id, text, chatId: watchEvent.chat_id };
     observeAdmission({ total: performance.now() - observed, verification: verifiedAt - verifyStarted });
-    const accepted = typeof routed === "string" ? admitVerifiedText?.(admittedOwnerMessage) : undefined;
+    // The attachment lookup can return the original owner text unchanged.
+    // Extracted media text is separate from what the owner typed.
+    const accepted = text === ownerText ? admitVerifiedText?.(admittedOwnerMessage) : undefined;
     const work = (accepted ?? admit(admittedOwnerMessage, ownerText)).then(() => {
       if (!signal.aborted) wakeTimers();
     }).catch(error => {

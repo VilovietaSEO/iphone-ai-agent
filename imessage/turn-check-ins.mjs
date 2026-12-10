@@ -72,7 +72,7 @@ export function startTurnCheckIns({ asked, write, send, react, track, current, p
   return {
     get acknowledged() { return Boolean(first); },
     begin() {
-      if (!write || !durableTextIsSafe(asked)) return;
+      if (!canSend() || !write || !durableTextIsSafe(asked)) return;
       void draft("opening").then(acknowledge);
     },
     acknowledge,

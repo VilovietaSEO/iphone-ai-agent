@@ -4,6 +4,7 @@ import { shareOrigin } from "./files/share-input.mjs";
 import { createForgetService } from "./privacy/create-forget-service.mjs";
 import { createPacketCleanupFence, packetCleanupPath } from "./packets/packet-cleanup-fence.mjs";
 import { createPilotMail, pilotMailConfig } from "./adapters/pilot-mail.mjs";
+import { asksForChrome, createFamiliarChrome } from "./adapters/familiar-chrome.mjs";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -975,6 +976,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     return;
   }
   const effects = new AbortController();
+  let familiarChrome;
   let cloud;
   if ((mode === "run" || mode === "try-task") && config.cloudRequested) {
     try {
@@ -1191,11 +1193,14 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       harness = await createProductionHarness({ config: input, ownerStore: store, mcp, zone, scrub, log, registeredOperations: operations });
     }
     const pilotMail = createPilotMail({ config: config.pilotMail });
+    if (mode === "run" && process.platform === "darwin" && runtimeEnv.EA_FAMILIAR_CHROME === "1") {
+      familiarChrome = createFamiliarChrome({ complete });
+    }
     const expenseShare = createShareApproval({ origin: config.fileShareOrigin, dataDir });
     const expenseShareManagement = createShareManagement({ dataDir });
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare, expenseShareManagement.revoke,
-      createGmailFilingApproval(hub), harness?.continuation.adapter].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness,
+      createGmailFilingApproval(hub), harness?.continuation.adapter, familiarChrome?.approval].filter(Boolean) });
+    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness, familiarChrome,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {
@@ -1215,6 +1220,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,
       preservesDesktop: text => harness?.context.scopes(text).includes("computer") === true,
+      quietBrowserTurn: familiarChrome ? asksForChrome : undefined,
       transcript, checkpoint: (plan, extra) => during("compaction", () => writeCheckpoint({ complete, plan, judge, ...extra })), judge,
       captureOwnerTurn: transcript ? durableMemory?.captureOwnerTurn : undefined,
       forgetPlan: createForgetService({ dataDir, durableMemory, transcript, autonomy }),
@@ -1260,7 +1266,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
       admit: ({ rowId, text, chatId }, ownerText) => worker.arrive(rowId, text, { chatId, ownerText }),
-      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text)
+      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || (familiarChrome && asksForChrome(text))
         ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {
         timer.wake();
@@ -1302,6 +1308,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     } finally {
       replicated?.stop();
       await harness?.close();
+      familiarChrome?.close();
       await durableMemory?.close();
       notesDatabase?.close();
       await Promise.all([journal?.drain(), contextInspection?.drain()]);

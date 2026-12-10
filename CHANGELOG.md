@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.40.10] - 2026-12-10
+
+### Added
+
+- Use the paired Familiar Chrome profile from Messages. Turn on Chrome control once for browsing and choose separately whether form entry and submission should ask. A compatible signed Familiar companion is required.
+
+### Fixed
+
+- Route verified owner texts to Familiar Chrome when Messages also checks for attachments.
+
 ## [0.40.9] - 2026-12-10
 
 ### Fixed

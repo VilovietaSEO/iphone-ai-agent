@@ -1,4 +1,6 @@
 import { createCrmEvidence } from "./crm-evidence.mjs";
+import { asksForChrome, createFamiliarChrome } from "../adapters/familiar-chrome.mjs";
+import { createPermissionRouter } from "../permission/permission-router.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
@@ -1423,6 +1425,84 @@ test("with presence on, the conversation opens before any tapback and typing cle
   assert.deepEqual(order.filter(step => step !== "typing cleared"), ["thinking", "opened and typing", "tapback like", "reply sent"]);
   assert.equal(order.filter(step => step === "typing cleared").length, 1);
   assert.ok(order.indexOf("typing cleared") > order.indexOf("tapback like"));
+});
+
+test("Chrome work sends only its verified final text even when it loads a skill and checks sources", async () => {
+  const sent = [];
+  const cues = [];
+  const assistant = {
+    async reply(_state, _text, hooks) {
+      hooks.acknowledge("I’ll check the form.");
+      await hooks.skillsLoaded(["local-browser"], new Map([["local-browser", "verified"]]));
+      hooks.onProgress(["familiar_chrome_open"]);
+      hooks.onChecked(["familiar_chrome_submit_form"]);
+      assert.equal(hooks.react, undefined);
+      return "The form was submitted. The confirmation number is BRIDGE-42.";
+    },
+  };
+  const worker = createWorker({ store: stateStore(), assistant, zone, now: () => morning,
+    quietBrowserTurn: () => true,
+    writeCheckIn: async () => { cues.push("draft"); return "I’ll check the form."; },
+    presence: { async noticeOwnerText() { cues.push("typing"); return true; }, async stopTyping() {} },
+    react: async () => { cues.push("tapback"); return true; },
+    send: async text => { sent.push(text); return "accepted"; },
+  });
+  await worker.receive(6, "Use Chrome to complete and submit the example form.", { chatId: 7, verifiedOwnerText: true });
+  assert.deepEqual(cues, []);
+  assert.deepEqual(sent, ["The form was submitted. The confirmation number is BRIDGE-42."]);
+});
+
+test("verified Messages browser work uses Always Allow silently or resumes the exact Ask plan", { timeout: 3000 }, async t => {
+  for (const ask of [false, true]) {
+    await t.test(ask ? "Ask" : "Always Allow", async () => {
+      const sent = [];
+      const final = Promise.withResolvers();
+      const commands = [];
+      const expected = "The form was accepted. Your confirmation is BRIDGE-42.";
+      const url = "https://example.com/owned-form";
+      const proof = { url: "https://example.com/receipt", title: "Confirmation", text: expected, stable: true, actions: [] };
+      const form = { url, title: "Owned form", text: "Enter the display name", stable: true, actions: [
+        { id: "o1:e1", kind: "fill", label: "Name", form_action: "field", form_id: 1 },
+        { id: "o1:e2", kind: "click", label: "Submit form", form_action: "submit", form_id: 1 },
+      ] };
+      const port = { async request(command) {
+        commands.push(command);
+        if (command.operation === "open") return { observed: form };
+        if (command.operation === "submit_form" && ask) {
+          return { approval: { id: "a".repeat(64), origin: "https://example.com", fields: ["Name"] } };
+        }
+        return { observed: proof };
+      }, close() {} };
+      const familiarChrome = createFamiliarChrome({ port, now: () => morning,
+        complete: async () => call("report_chrome_form_receipt", { confirmed: true, reply: expected }) });
+      const permissionRouter = createPermissionRouter({ adapters: [familiarChrome.approval], now: () => morning });
+      const script = [
+        call("familiar_chrome_open", { url }),
+        call("familiar_chrome_submit_form", { fields: [{ action: "o1:e1", text: "Example Name" }], submit: "o1:e2" }),
+        { content: expected },
+      ];
+      const assistant = createAssistant({ complete: async () => script.shift(), mcp: fakeVault(), statePath: "fixture/autonomy-state",
+        familiarChrome, permissionRouter, zone, now: () => morning });
+      const worker = createWorker({ store: stateStore(), assistant, permissionRouter, zone, now: () => morning,
+        quietBrowserTurn: asksForChrome, send: async text => {
+          sent.push(text);
+          if (text === expected) final.resolve();
+          return "accepted";
+        } });
+      await worker.receive(6, `Use Chrome to fill in Example Name and submit the form at ${url}`, { chatId: 7, verifiedOwnerText: true });
+      if (ask) {
+        assert.equal(sent.length, 1);
+        assert.match(sent[0], /fill one field and submit the form at https:\/\/example\.com/);
+        await worker.receive(7, "I approve.", { chatId: 7, verifiedOwnerText: true });
+        await final.promise;
+      }
+      assert.equal(sent.length, ask ? 2 : 1);
+      assert.equal(sent.at(-1), expected);
+      assert.deepEqual(commands.map(command => command.operation), ask
+        ? ["open", "submit_form", "commit_form"] : ["open", "submit_form"]);
+      assert.ok(commands.every(command => command.run === commands[0].run));
+    });
+  }
 });
 
 test("a failed assistant-selected tapback suppresses later attempts without delaying replies", async t => {

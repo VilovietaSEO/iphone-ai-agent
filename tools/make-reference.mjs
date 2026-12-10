@@ -828,7 +828,14 @@ function harnessSection() {
     `When ${code("EA_CODE_HARNESS")} is enabled, the assistant can use ${code("run_code")} for Python, JavaScript, and TypeScript in a local sandbox. You can text a request in ordinary language, such as ${quoted("Check which browsers are installed on this Mac")}.`,
     "Ask iPhone Agent to use Chrome, Safari, Opera, or Opera GX on this Mac. The first request asks you to enable control for that browser. Reply yes or no in the same chat. After you enable it, the grant lasts across tasks and restarts until you revoke it. Ask what browser access is enabled or ask the agent to revoke the specific grant.",
     "The desktop helper checks the current Mac session and rechecks the exact target before using a control. Other desktop apps and connected accounts have their own permissions. Confirm each payment separately. Remote sandboxes have no access to the Mac desktop.",
-    "For a reusable browser workflow, the checkout and npm package ship the Local Browser skill folder under " + code("skill-packages/local-browser") + ". Install the folder as a pinned skill package and then load it in Messages."];
+    "For a reusable browser workflow, the checkout and npm package ship the Local Browser skill folder under " + code("skill-packages/local-browser") + ". Install the folder as a pinned skill package and then load it in Messages.",
+    heading(3, "Familiar Chrome bridge preview"),
+    "A compatible signed Familiar companion must be installed on the same Mac as the worker, with its Chrome extension enrolled in the desired profile. Enable the optional integration with " + code("EA_FAMILIAR_CHROME=1") + ". The companion needs the bridge protocol with form support. It is shipped separately from iPhone Agent.",
+    [
+      "- **Chrome control** stays on until you turn it off. Off blocks browsing by this bridge.",
+      "- **Form entry and submission** has **Ask** and **Always allow** modes. Ask sends one approval covering the selected form. Always allow handles both steps without a prompt. Confirm each payment separately.",
+    ].join("\n"),
+    "The bridge starts from an address in the owner's direct Messages request. It opens its own tab, follows observed links on that site and can submit an observed ordinary HTML form. It works quietly and texts when it has verified the result or needs the owner to resolve a blocker."];
 }
 
 export async function buildReference() {

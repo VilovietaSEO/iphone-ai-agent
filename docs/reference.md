@@ -437,6 +437,15 @@ The desktop helper checks the current Mac session and rechecks the exact target 
 
 For a reusable browser workflow, the checkout and npm package ship the Local Browser skill folder under `skill-packages/local-browser`. Install the folder as a pinned skill package and then load it in Messages.
 
+### Familiar Chrome bridge preview
+
+A compatible signed Familiar companion must be installed on the same Mac as the worker, with its Chrome extension enrolled in the desired profile. Enable the optional integration with `EA_FAMILIAR_CHROME=1`. The companion needs the bridge protocol with form support. It is shipped separately from iPhone Agent.
+
+- **Chrome control** stays on until you turn it off. Off blocks browsing by this bridge.
+- **Form entry and submission** has **Ask** and **Always allow** modes. Ask sends one approval covering the selected form. Always allow handles both steps without a prompt. Confirm each payment separately.
+
+The bridge starts from an address in the owner's direct Messages request. It opens its own tab, follows observed links on that site and can submit an observed ordinary HTML form. It works quietly and texts when it has verified the result or needs the owner to resolve a blocker.
+
 ## Permission and what asks first
 
 The assistant reads freely. Anything that changes something outside its own notes, or reaches another person, waits until you have asked for it.
@@ -724,7 +733,8 @@ Remove the leading "# " to use one.
 | Setting | What it does | In the example file |
 | --- | --- | --- |
 | `EA_CODE_HARNESS` | 1 enables run_code for local sandboxed work and configured optional remote work. Desktop operations use separate owner approval. | `0` |
-| `EA_CODE_BACKEND` | 1 enables run_code for local sandboxed work and configured optional remote work. Desktop operations use separate owner approval. Preferred sandbox for automatic requests when the remote provider is configured. | `local` |
+| `EA_FAMILIAR_CHROME` | Opt-in Familiar Chrome bridge. Requires the signed form-capable Familiar companion and a paired Chrome profile under the worker's macOS account. | `0` |
+| `EA_CODE_BACKEND` | Preferred sandbox for automatic requests when the remote provider is configured. | `local` |
 | `EA_CODE_HELPER` | Absolute path to the built Mac desktop helper, if configured outside the standard setup. | Empty |
 | `EA_CODE_REPO` | Absolute path for the owner-selected Git repository used by relevant requests. | Empty |
 | `EA_CODE_REPO_ID` | Exact GitHub owner/repository name for GitHub actions on the selected repository. | Empty |
