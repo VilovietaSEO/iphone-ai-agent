@@ -74,7 +74,7 @@ const expenseSplitterTool = {
 const expenseRequest = /\b(?:expenses?|splitter|owes?|settle up|split.{0,28}(?:cost|bill|tab|rent|check))\b/iu;
 const hotelGuideTool = {
   name: "make_hotel_guide", schema: hotelGuideSchema,
-  description: "Finish a hotel comparison as a private interactive HTML attachment in Messages. Open each cited source with extract_url and read any returned artifact before making the guide. Compare the same stay and travelers. Use null for unknown full totals, trips and terms. This tool does not book rooms or confirm availability.",
+  description: "Finish a hotel comparison as a private interactive HTML attachment in Messages. Open each cited source with extract_url. If the source returns a report, use report_artifact_read to open its bodyMarkdown field and read the parts that establish each price and term. Large extraction reports store Markdown after the raw HTML. Look for the field near the end using totalBytes, then follow nextOffset as needed. Compare the same stay and travelers. Label exact room rates, current starting totals, and dated recorded totals separately. Use null for unknown totals, trips and terms. This tool does not book rooms or confirm availability.",
 };
 const accommodationRequest = /\b(?:hotels?|lodging|resorts?|accommodations?|places? to stay|where\b.{0,45}\bstay)\b/iu;
 const documentTool = {
@@ -1441,7 +1441,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
             const encoded = JSON.stringify(parsed);
             if (withoutSavedValues(encoded) !== encoded) throw new Error("Keep credentials out of the guide.");
             if (!hotelSources?.covers(parsed.options)) {
-              result = { error: "Open each cited hotel source in this request and read its contents. Search snippets and queued extracts are not enough." };
+              result = { error: "Open each cited hotel source in this request. For retained reports, read a window containing the bodyMarkdown field and its content. Search snippets and queued extracts are not enough." };
             } else {
               const { title, caption, followUp } = parsed;
               return { title, format: "html", hotelGuide: parsed, caption, followUp, markdown: hotelGuideMarkdown(parsed) };

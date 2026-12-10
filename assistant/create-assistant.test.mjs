@@ -3153,14 +3153,17 @@ test("a hotel comparison waits for full source reads before preparing the privat
   const first = "https://example.invalid/garden-hotel";
   const second = "https://example.invalid/station-hotel";
   const artifactId = "hotel-extraction-report";
+  const report = JSON.stringify({ url: second, bodyMarkdown: "Station Hotel is two minutes walking from the station." });
+  const splitAt = report.indexOf('"bodyMarkdown"');
+  const totalBytes = Buffer.byteLength(report);
   const guide = {
     title: "Hotels near the station", checkIn: "2027-01-11", checkOut: "2027-01-14", guests: "Two adults",
     priorities: ["Near the station"], anchor: "Central Station", currency: "USD",
     caption: "These two hotels are near the station.", followUp: "I’d recheck Garden Hotel first. Which hotel should I check?",
     options: [
-      { name: "Garden Hotel", room: "King room", fit: "A quieter option.", totalMinor: 54000,
+      { name: "Garden Hotel", room: "King room", fit: "A quieter option.", totalMinor: 54000, rateKind: "room", recordedOn: null,
         trip: { minutes: 7, mode: "walk" }, cancellation: null, sources: [first] },
-      { name: "Station Hotel", room: null, fit: "The closest option.", totalMinor: null,
+      { name: "Station Hotel", room: null, fit: "The closest option.", totalMinor: null, rateKind: null, recordedOn: null,
         trip: { minutes: 2, mode: "walk" }, cancellation: null, sources: [second] },
     ],
   };
@@ -3175,7 +3178,9 @@ test("a hotel comparison waits for full source reads before preparing the privat
         if (name === "extract_url" && args.url === first) return { status: "queued", jobId: "hotel-page" };
         if (name === "extract_url" && args.url === second) return { status: "done", result: { url: second, artifact: { artifactId } } };
         if (name === "extract_url_status") return { status: "done", result: { url: first, bodyMarkdown: "Garden Hotel: three nights USD 540 total." } };
-        if (name === "report_artifact_read") return { artifactId, text: "Station Hotel is two minutes walking from the station." };
+        if (name === "report_artifact_read") return args.offset === splitAt
+          ? { artifactId, text: report.slice(splitAt), nextOffset: null, totalBytes }
+          : { artifactId, text: report.slice(0, splitAt), nextOffset: splitAt, totalBytes };
         assert.fail("Unexpected read.");
       },
     },
@@ -3194,7 +3199,12 @@ test("a hotel comparison waits for full source reads before preparing the privat
         return { tool_calls: [...call("extract_url_status", { jobId: "hotel-page" }, "resolved-page").tool_calls,
           ...call("report_artifact_read", { artifactId }, "resolved-artifact").tool_calls] };
       }
-      assert.equal(round, 5);
+      if (round === 5) return call("make_hotel_guide", guide, "metadata-only");
+      if (round === 6) {
+        assert.match(messages.find(message => message.tool_call_id === "metadata-only").content, /bodyMarkdown field/u);
+        return call("report_artifact_read", { artifactId, offset: splitAt }, "report-body");
+      }
+      assert.equal(round, 7);
       return call("make_hotel_guide", guide, "done");
     },
   });

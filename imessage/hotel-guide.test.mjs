@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
-import { hotelGuideSchema } from "./hotel-guide.mjs";
+import { hotelGuideHtml, hotelGuideMarkdown, hotelGuideSchema } from "./hotel-guide.mjs";
 import { writeMessageAttachment } from "./write-message-attachment.mjs";
 
 const source = "https://example.invalid/hotel";
@@ -16,11 +16,11 @@ const guide = {
   currency: "USD", caption: "Two options with full prices and one without.",
   options: [
     { name: "Best fit", room: "King room", fit: "The owner prefers this quiet property.",
-      totalMinor: 56500, trip: { minutes: 18, mode: "walk" }, cancellation: "Free cancellation through January 9.", sources: [source] },
+      totalMinor: 56500, rateKind: "room", recordedOn: null, trip: { minutes: 18, mode: "walk" }, cancellation: "Free cancellation through January 9.", sources: [source] },
     { name: "Price unavailable", room: null, fit: "A third option. <img src=https://example.invalid/probe>",
-      totalMinor: null, trip: null, cancellation: null, sources: [source] },
+      totalMinor: null, rateKind: null, recordedOn: null, trip: null, cancellation: null, sources: [source] },
     { name: "Nearer venue", room: "Twin room", fit: "A shorter walk.",
-      totalMinor: 46854, trip: { minutes: 8, mode: "walk" }, cancellation: "Nonrefundable.", sources: [source] },
+      totalMinor: 46854, rateKind: "room", recordedOn: null, trip: { minutes: 8, mode: "walk" }, cancellation: "Nonrefundable.", sources: [source] },
   ],
 };
 
@@ -32,6 +32,20 @@ test("hotel guide requires comparable totals, dates, and safe links", () => {
   for (const url of ["javascript:alert(1)", "http://example.invalid", "https://user@example.invalid",
     "https://example.invalid/hotel?bookingToken=fixture"]) {
     assert.equal(hotelGuideSchema.safeParse({ ...guide, options: [{ ...guide.options[0], sources: [url] }, guide.options[1]] }).success, false);
+  }
+});
+
+test("a dated recorded starting price cannot stand in for a live room rate", () => {
+  const recorded = { ...guide.options[1], totalMinor: 57500, rateKind: "recorded", recordedOn: "2026-12-09" };
+  const starting = { ...guide.options[1], totalMinor: 49000, rateKind: "starting" };
+  const comparison = { ...guide, options: [guide.options[0], recorded, starting] };
+  assert.equal(hotelGuideSchema.safeParse(comparison).success, true);
+  assert.match(hotelGuideHtml(comparison), /Total recorded on 2026-12-09/u);
+  assert.match(hotelGuideMarkdown(comparison), /Current starting total/u);
+  assert.doesNotMatch(hotelGuideHtml(comparison), /Lowest full-stay total/u);
+  for (const bad of [{ ...recorded, recordedOn: null }, { ...starting, rateKind: "room" },
+    { ...starting, cancellation: "Free cancellation" }, { ...recorded, room: "King room" }, { ...starting, rateKind: null }]) {
+    assert.equal(hotelGuideSchema.safeParse({ ...guide, options: [guide.options[0], bad] }).success, false);
   }
 });
 

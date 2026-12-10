@@ -17,11 +17,18 @@ const option = z.strictObject({
   room: text(140).nullable().describe("Exact room name when the source shows one."),
   fit: text(320).describe("Why this option suits the owner's priorities, grounded in the opened sources."),
   totalMinor: z.number().int().positive().max(1_000_000_000).nullable()
-    .describe("The confirmed total for the full stay, including taxes and mandatory fees, in minor units. Use null for partial or unknown prices."),
+    .describe("The full stay total including taxes and mandatory fees in minor units. Masked prices, nightly amounts, or a total missing known mandatory charges are unknown."),
+  rateKind: z.enum(["room", "starting", "recorded"]).nullable()
+    .describe("room requires an exact room rate shown as currently available. starting is a current property-level total without a bound room. recorded is a saved historical total. Use null when the total is unknown."),
+  recordedOn: z.iso.date().nullable().describe("Source’s recorded date for a saved total. Use null for current or unknown rates."),
   trip: travel.nullable().describe("Verified one-way travel time to the common anchor, using a known mode."),
   cancellation: text(320).nullable().describe("The cancellation terms for this exact room and quote."),
   sources: z.array(hotelSourceUrl).min(1).max(3).describe("Exact HTTPS pages opened during this request."),
-});
+}).refine(rate => (rate.totalMinor === null) === (rate.rateKind === null), "A displayed total needs its rate type.")
+  .refine(rate => (rate.rateKind === "recorded") === (rate.recordedOn !== null), "A recorded total needs its source date.")
+  .refine(rate => rate.rateKind !== "room" || rate.room !== null, "An exact room rate needs the room name.")
+  .refine(rate => !["starting", "recorded"].includes(rate.rateKind) || rate.room === null, "A property-level total cannot name a room.")
+  .refine(rate => rate.rateKind === "room" || rate.cancellation === null, "Only a room rate can carry its cancellation terms.");
 
 export const hotelGuideSchema = z.strictObject({
   title: text(100),
@@ -60,6 +67,13 @@ function totalPrice(currency) {
   return minor => minor === null ? "Total unavailable" : formatter.format(minor / scale);
 }
 
+const rateLabel = option => {
+  if (option.rateKind === "room") return "Current room rate";
+  if (option.rateKind === "starting") return "Current starting total";
+  if (option.rateKind === "recorded") return `Total recorded on ${option.recordedOn}`;
+  return null;
+};
+
 const travelTime = (trip, anchor) => trip ? `${trip.minutes} min ${trip.mode} to ${anchor}` : null;
 
 export function hotelGuideMarkdown(guide) {
@@ -68,7 +82,7 @@ export function hotelGuideMarkdown(guide) {
     `# ${guide.title}`, `${guide.checkIn} through ${guide.checkOut} · ${guide.guests}`,
     `Priorities: ${guide.priorities.join(" · ")}`, "Recheck the exact room, total and terms before booking.",
     ...guide.options.map(hotel => [
-      `## ${hotel.name}`, [price(hotel.totalMinor), travelTime(hotel.trip, guide.anchor)].filter(Boolean).join(" · "),
+      `## ${hotel.name}`, [price(hotel.totalMinor), rateLabel(hotel), travelTime(hotel.trip, guide.anchor)].filter(Boolean).join(" · "),
       hotel.fit, hotel.room ?? "Room type unavailable", hotel.cancellation ?? "Cancellation terms unavailable",
       ...hotel.sources,
     ].join("\n\n")),
@@ -80,7 +94,9 @@ export function hotelGuideHtml(values) {
   const price = totalPrice(guide.currency);
   const comparableMode = new Set(guide.options.flatMap(option => option.trip ? [option.trip.mode] : [])).size === 1;
   const hasComparableTrips = comparableMode && guide.options.filter(option => option.trip).length > 1;
-  const hasComparablePrices = guide.options.filter(option => option.totalMinor !== null).length > 1;
+  const priced = guide.options.filter(option => option.rateKind !== null);
+  const hasComparablePrices = priced.length > 1 && priced.every(option =>
+    option.rateKind === priced[0].rateKind && option.recordedOn === priced[0].recordedOn);
   const sortChoices = [
     '<option value="fit">Best fit</option>',
     ...(hasComparablePrices ? ['<option value="total">Lowest full-stay total</option>'] : []),
@@ -89,9 +105,10 @@ export function hotelGuideHtml(values) {
   const items = guide.options.map((hotel, index) => {
     const total = price(hotel.totalMinor);
     const route = travelTime(hotel.trip, guide.anchor);
+    const basis = rateLabel(hotel);
     return `<article data-fit="${index}" data-total="${hotel.totalMinor ?? ""}" data-trip="${hotel.trip?.minutes ?? ""}">
 <h2>${escape(hotel.name)}</h2>
-<p class="facts"><strong>${escape(total)}</strong>${route ? `<span>${escape(route)}</span>` : ""}</p>
+<p class="facts"><strong>${escape(total)}</strong>${basis ? `<span>${escape(basis)}</span>` : ""}${route ? `<span>${escape(route)}</span>` : ""}</p>
 <p>${escape(hotel.fit)}</p>
 <details><summary>Room, cancellation and sources</summary>
 <dl><dt>Room</dt><dd>${escape(hotel.room ?? "Room type unavailable")}</dd>
