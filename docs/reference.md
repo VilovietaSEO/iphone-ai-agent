@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 133 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 137 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -160,6 +160,10 @@ When each one is offered differs, so the last column says.
 | --- | --- | --- |
 | `format_markdown_document` | Finish with a formatted document and its caption. | In a conversation only, never in background work. |
 | `make_data_visualization` | Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. | Only while the `data-viz` skill is in use, in a conversation only, never in background work. |
+| `make_expense_splitter` | Finish with a private editable group expense splitter attached in Messages. | In a conversation about shared expenses. |
+| `share_expense_file` | Prepare a revocable guest link to an editable expense HTML attachment already sent in this direct chat. | In a conversation only, never in background work. Needs `EA_FILE_SHARE_ORIGIN`. |
+| `list_expense_file_links` | Find active expense-file links issued in this chat. | In a conversation only, never in background work. |
+| `revoke_expense_file_link` | Preview revoking one active expense-file link issued in this chat. | In a conversation only, never in background work. |
 | `recall_search` | Look up current durable memory, saved chats and ongoing or recently completed work. | In a conversation only, never in background work. |
 | `conversation_search` | Search your whole conversation with the owner, including older exchanges that were compacted out of view. | In a conversation only, never in background work. Removed by `EA_TRANSCRIPT=0`. |
 | `conversation_open` | Read an exchange from your conversation with the owner in full, with the exchanges around it. | In a conversation and meeting preparation. Removed by `EA_TRANSCRIPT=0`. |
@@ -673,8 +677,8 @@ Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one
 | `EA_DISCRETIONARY_REVIEWS` | 1 lets the assistant work without being asked: hourly checks, the morning rundown, the nightly tidy-up, background jobs and learning what you prefer. Leave it out and the assistant only answers texts and runs reminders. | `1` |
 | `EA_PRESENCE` | 1 has the assistant open your conversation in Messages when you text it, which marks your text as read and lets a tapback find it, and shows the typing dots while it works. "read" does the first two without the dots. It works by using the Messages window, so this Mac must stay unlocked, on that login, with Messages open, and Terminal needs Accessibility and Automation for Messages and System Events. Read receipts also need Send Read Receipts turned on in Messages. Leave it out on a Mac you also use yourself. | `1` |
 | `EA_TAPBACK` | 1 lets the assistant react to your texts with a tapback. | `1` |
-| `EA_MESSAGE_EFFECTS` | 1 lets the assistant react to your texts with a tapback. Prepare native Confetti and Loud after qualifying them on the receiving iPhone. | `1` |
-| `EA_MESSAGE_EFFECT_HELPER` | 1 lets the assistant react to your texts with a tapback. Prepare native Confetti and Loud after qualifying them on the receiving iPhone. Optional, use an already verified helper executable. | `/absolute/path/to/message-effect` |
+| `EA_MESSAGE_EFFECTS` | Prepare native Confetti and Loud after qualifying them on the receiving iPhone. | `1` |
+| `EA_MESSAGE_EFFECT_HELPER` | Optional, use an already verified helper executable. | `/absolute/path/to/message-effect` |
 
 ### Optional settings
 
@@ -687,7 +691,7 @@ Remove the leading "# " to use one.
 | `EA_MEMORY` | Where the assistant keeps its notes: auto keeps them in the local database and copies them to the vault when MCP Scraper and a vault are set, local never copies them, scraper keeps them only in the vault. The default is auto. | `auto` |
 | `EA_STDIO_SERVERS` | 0 stops the assistant from connecting MCP servers that run as a program on this Mac. Connecting one still needs your approval each time. | `0` |
 | `EA_OWNER_ABOUT` | One or two sentences about you, used once when the assistant is first set up. | Empty |
-| `IMSG_BIN` | Where the imsg program lives, when it is not at /opt/homebrew/bin/imsg. | `/opt/homebrew/bin/imsg` |
+| `IMSG_BIN` | Override the Homebrew default for imsg (/opt/homebrew/bin/imsg on Apple silicon, /usr/local/bin/imsg on Intel). | `/opt/homebrew/bin/imsg` |
 | `EA_DATA_DIR` | Folder for the assistant's notes database, the conversation transcript, usage log, added servers and the skills the assistant writes. Defaults to ~/Library/Application Support/Executive Text Data | Empty |
 | `EA_STATE_PATH` | The path of the note that holds the assistant's state. | `executive-text/worker-state-v1` |
 | `IMESSAGE_OPENROUTER_KEY` | A separate OpenRouter key for the assistant, used in place of OPENROUTER_API_KEY. | Empty |
@@ -739,6 +743,7 @@ Remove the leading "# " to use one.
 | `EA_PILOT_MAILGUN_REGION` | Region of the pilot Mailgun domain (us or eu). Defaults to us. | Empty |
 | `EA_PILOT_MAILGUN_READ_KEY` | Restricted read API key for a dedicated pilot Mailgun account. | Empty |
 | `EA_PILOT_MAILGUN_SEND_KEY` | Optional domain sending key. Leave empty for a read-only pilot inbox. | Empty |
+| `EA_FILE_SHARE_ORIGIN` | Private Files. Optional HTTPS origin of the dedicated private Files gateway. Enables approval-bound expense sharing in Messages. | Empty |
 
 ## Where things are kept
 

@@ -6,6 +6,94 @@
 
 - Prepare optional native Confetti and Loud on the Mac, with a separate setting from Tapbacks. The assistant checks the current conversation and records the delivery receipt when Messages confirms the selected effect.
 
+## [0.39.13] - 2026-12-10
+
+### Fixed
+
+- Check the relevant live record when a requested answer depends on a current fact, even when the owner leaves the source implicit. Requests with sufficient context can proceed directly.
+
+## [0.39.12] - 2026-12-10
+
+### Fixed
+
+- npm installations carry the same dependency lockfile as source installs. Setup can reinstall missing or broken packages at the locked versions and verify them before starting.
+
+## [0.39.11] - 2026-12-10
+
+### Fixed
+
+- Mac setup replaces a broken Playwright Chromium download and verifies that the replacement launches. Startup also checks that the Apple Git required by local skills can run.
+
+## [0.39.10] - 2026-12-10
+
+### Changed
+
+- Daytime review status explains when recent conversation, delivery hours, message spacing, a meeting, or the daily text budget is holding a queued follow-up.
+
+## [0.39.9] - 2026-12-10
+
+### Fixed
+
+- Mac setup checks that Chrome can run and that every declared Node package loads. It repairs missing or broken dependencies in checkout installs and can reinstall a broken Homebrew copy of Chrome.
+
+## [0.39.8] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews withdraw a linked follow-up when its saved interest is no longer active, even if it has no goal.
+
+## [0.39.7] - 2026-12-10
+
+### Fixed
+
+- Mac setup repairs a broken Node or npm installation and can reinstall the Messages tool when an upgrade leaves it unusable.
+
+## [0.39.6] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews can finish quietly when a verified alternate source resolves an earlier failed check. Unresolved checks still show as incomplete.
+
+## [0.39.5] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews keep failed or partial source reads out of follow-up texts and report incomplete checks accurately.
+- When a daytime finding is linked to an open goal, delivery checks the goal again and drops the text if the goal has closed.
+
+## [0.39.4] - 2026-12-10
+
+### Fixed
+
+- Mac startup checks whether GitHub CLI actually runs and repairs missing or broken Homebrew installs before starting. Setup and startup check the same Apple Python interpreter.
+- Setup can find the Messages tool when the checkout is reached through a symbolic link.
+
+## [0.39.3] - 2026-12-10
+
+### Fixed
+
+- Setup picks the same Messages tool as the worker on Apple silicon and Intel. Repairing another dependency reuses npm packages that already match the checkout's lockfile.
+
+## [0.39.2] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews retry a failed start within the same slot and keep the most recently dropped interests in view.
+
+## [0.39.1] - 2026-12-09
+
+### Fixed
+
+- Starting the assistant with npm runs the same dependency repair as the Mac launcher. Startup also checks that the enabled local Node and Python sandboxes and desktop helper can run.
+
+## [0.39.0] - 2026-12-09
+
+### Added
+
+- Ask for a group expense splitter in Messages. Open the attachment to edit costs, choose who shares each expense, and see how to settle up. The attachment opens offline.
+- Create an expiring guest link to a sent expense file. With a private Files HTTPS gateway configured, approve the exact file and expiration in Messages, then share the returned link. Revoke the link from the same chat while keeping the original file.
+- Forget can remove matching saved shares and disable their links after you approve the cleanup. Copies recipients already saved stay with them.
+
 ## [0.38.2] - 2026-12-09
 
 ### Fixed

@@ -75,6 +75,7 @@ export const openGoals = state => (state.autonomy?.goals ?? [])
   .filter(goal => [goalStatus.saved, goalStatus.active, goalStatus.blocked, goalStatus.ready].includes(goal.status));
 export const askedFor = goal => goal.origin !== goalOrigin.inferred;
 export const goalRevision = goal => goal.revision ?? 0;
+export const goalNeedsReview = goal => [goalStatus.saved, goalStatus.active, goalStatus.blocked].includes(goal?.status);
 export const runningGoals = state => (state.autonomy?.goals ?? []).filter(goal => goal.status === goalStatus.active);
 
 export function addGoal(goals, goal) {

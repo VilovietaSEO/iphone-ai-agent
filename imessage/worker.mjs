@@ -533,6 +533,19 @@ export function createWorker({ store, assistant, send, sendEffect, now = Date.no
         if (final?.outcome === "accepted" && final.fromRun) return;
         if (final && final.outcome !== "accepted" && final.totalParts > 0) return;
       }
+      if (result.privateOwnerText) {
+        const current = saved && await store.load().then(({ state }) =>
+          !closing && !pendingApprovalRevocations.size && !pendingForgetChanges.size &&
+          (state.permissionRouting?.revision ?? 0) === request.permissionRevision &&
+          state.forgetSourceRevision === request.privacyRevision, () => false);
+        const outcome = current ? await deliver(result.privateOwnerText, undefined, { chatId: request.chatId }) : "unknown";
+        if (outcome === "accepted") await onItsOwn(result.text);
+        else if (!result.discardPrivateOwnerOutput()) {
+          recordFailure("private_owner_output_revocation_unconfirmed");
+          log("Could not revoke a privately delivered link after its delivery was unconfirmed.");
+        }
+        if (saved) return;
+      }
       const text = saved ? result.text : "I couldn’t save the approved action’s result. Check the source before trying again.";
       const response = await deliver(text, undefined, { chatId: request.chatId });
       if (response === "accepted") await onItsOwn(text);

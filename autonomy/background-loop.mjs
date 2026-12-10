@@ -11,7 +11,7 @@ import {
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
   assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
-  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, noticeUnderCleanup, withdrawGateAdmissions,
+  setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, noticeUnderCleanup, staleReviewNotice, staleReviewSubject, withdrawGateAdmissions,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
 import { openTodos } from "./todos.mjs";
@@ -33,6 +33,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   let cached;
   let busy = false;
   let reviewWork;
+  let reviewRetryAt = 0;
   let learnRetryAt = 0;
   let recentMemoryWork;
   let recentMemoryRetryAt = 0;
@@ -377,10 +378,8 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
 
   function skipStaleReview(state, item) {
     if (item.reviewSlot === undefined) return false;
-    const lastOwnerAt = Math.max(state.autonomy?.gate?.lastOwnerAt ?? 0,
-      latestOwnerMessageAt() ?? 0, state.history?.at(-1)?.at ?? 0);
-    const reason = item.expiresAt <= now() ? "window_expired"
-      : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity" : null;
+    const reason = staleReviewNotice(state, item, { now: now(),
+      observedOwnerAt: latestOwnerMessageAt() ?? 0, pendingOwnerMessages: hasPendingOwnerMessages() });
     if (!reason) return false;
     const receipt = reviewReceipt(state, item);
     if (receipt) {
@@ -665,8 +664,11 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const { state, revision } = await store.load();
       const a = autonomyOf(state);
       const reviews = a.discretionaryReviews ?? [];
-      if (reviewSignal?.aborted || now() >= expiresAt || a.paused ||
-          (reviews.at(-1)?.slot ?? -1) >= slot) return;
+      if ((reviews.at(-1)?.slot ?? -1) >= slot) {
+        cached = structuredClone(state);
+        return;
+      }
+      if (reviewSignal?.aborted || now() >= expiresAt || a.paused) return;
       a.discretionaryReviews = [...reviews.map(item => item.outcome === "started"
         ? { ...item, outcome: "interrupted", finishedAt: now() } : item), { slot, outcome: "started" }].slice(-12);
       return saveCached(state, revision);
@@ -694,12 +696,14 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         receipt.reason = result?.reason ?? "decision_missing";
         if (["look", "decide"].includes(result?.disposition) && result.message && result.eventKey && credentialFree(result.message)) {
           const recentOwnerText = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0));
+          const staleSubject = staleReviewSubject(state, result.goalId, result.interestId, at);
           receipt.outcome = "skipped";
           if (at >= expiresAt) receipt.reason = "window_expired";
           else if (recentOwnerText || (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages()) receipt.reason = "new_owner_activity";
+          else if (staleSubject) receipt.reason = staleSubject;
           else if ((a.gate?.outbox?.length ?? 0) >= 12) receipt.reason = "queue_full";
           else if (submit(state, { kind: result.disposition, message: result.message,
-            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot }, { now: at, zone })) {
+            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot, interestGoalId: result.goalId, interestId: result.interestId }, { now: at, zone })) {
             receipt.outcome = "queued";
             receipt.reason = "useful_finding";
           } else receipt.reason = "already_sent";
@@ -711,11 +715,13 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   }
 
   function startReview(at) {
-    if (!discretionaryReviews || reviewWork || reviewSignal?.aborted) return;
+    if (!discretionaryReviews || reviewWork || reviewSignal?.aborted || at < reviewRetryAt) return;
     const slot = discretionaryReviewSlot(at, zone);
-    if (slot === null || (cached.autonomy?.discretionaryReviews?.at(-1)?.slot ?? -1) >= slot || attempted.review === slot) return;
-    attempted.review = slot;
+    if (slot === null || (cached.autonomy?.discretionaryReviews?.at(-1)?.slot ?? -1) >= slot) return;
     reviewWork = trackBackground(runReview(slot).catch(() => {
+      // A rejected storage call may have committed. The next attempt checks
+      // the durable claim before it runs the model.
+      reviewRetryAt = now() + minute;
       recordDiagnostic("autonomy_pass_failed");
       log("Discretionary review did not finish.");
     }).finally(() => { reviewWork = undefined; }));

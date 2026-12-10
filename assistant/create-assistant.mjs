@@ -1,9 +1,12 @@
+import { listExpenseLinksTool, revokeExpenseLinkTool } from "../files/manage-share.mjs";
+import { SharePreviewError, shareExpenseTool } from "../files/share-approval.mjs";
 import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { createHash } from "node:crypto";
 import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
+import { goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
 import { createConnectedRecall } from "./create-connected-recall.mjs";
@@ -34,12 +37,13 @@ import { previewTools } from "../preview/preview-tool.mjs";
 import { createLargeResultGate } from "./create-large-result-gate.mjs";
 import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
-import { quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
+import { canReviewInterest, quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
 import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "../models/model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
 import { effectText, messageEffectReply } from "../imessage/message-effect.mjs";
+import { expenseSplitterSchema, splitExpenses } from "../imessage/expense-splitter.mjs";
 import { readZoomTranscript } from "./read-zoom-transcript.mjs";
 import { runCodeSchema } from "../harness/run-contract.mjs";
 
@@ -62,6 +66,11 @@ const chartTool = {
   name: "make_data_visualization", schema: chartSchema,
   description: "Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. Use verified values and an attributable source.",
 };
+const expenseSplitterTool = {
+  name: "make_expense_splitter", schema: expenseSplitterSchema,
+  description: "Finish with a private editable group expense splitter attached in Messages. Use the owner's named people, currency and actual costs. Leave expenses empty for a blank calculator. Ask if the currency or who shares a cost matters and cannot be determined. The file calculates suggested settlements only.",
+};
+const expenseRequest = /\b(?:expenses?|splitter|owes?|settle up|split.{0,28}(?:cost|bill|tab|rent|check))\b/iu;
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
   description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
@@ -95,7 +104,9 @@ const discretionaryReviewTool = {
   name: "report_discretionary_review",
   description: "Finish the read-only daytime review. Record why you stayed quiet or report one verified finding with a concrete next step.",
   schema: z.discriminatedUnion("disposition", [
-    z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason }),
+    z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason,
+      evidenceId: z.string().min(1).max(160).optional()
+        .describe("If a read failed or was partial, give the exact evidenceId of a later successful source that settled the same question.") }),
     z.strictObject({ disposition: z.literal("unavailable") }),
     z.strictObject({
       disposition: z.enum(["look", "decide"]),
@@ -103,6 +114,8 @@ const discretionaryReviewTool = {
       nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
       evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
+      interestId: z.uuid().optional().describe("If this finding is about a saved interest listed in the review context, copy that interest's ID, even if it also has a goal."),
+      goalId: z.uuid().optional().describe("If this finding is about an open goal listed in the review context, copy that goal's ID."),
     }),
   ]),
 };
@@ -259,7 +272,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -455,7 +468,9 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       { role: "system", content: [
         "Write a brief, natural message for Alex using the supplied saved daytime review receipts.",
         "Answer only when the entire request is about the saved receipts or the timing of these reviews. If it asks for a new check, a change, or any other work, return exactly " + useNormalAssistant + ".",
-        "Translate the reason into ordinary words. A quiet review sent no text. A queued review is not evidence of a send. Use the next time exactly as supplied and never infer a delivery or source read.",
+        "Translate reasons into ordinary words. The review reason says why the review stayed quiet or chose a finding. The queue reason says what is currently holding a text, such as the cooldown after we talked, spacing since another text, or the daily text budget.",
+        "If the queue is awaiting cleanup, explain why that finding should be withdrawn. The cleanup still has to settle.",
+        "A quiet review sent no text. A queued or missing queue record does not establish whether Messages ever accepted a send. Only the saved delivery receipt establishes its outcome. Use the next time as supplied and never infer a delivery or source read.",
       ].join("\n") },
       { role: "user", content: withoutSavedValues(JSON.stringify({ request: text, timeZone: state.zone, receipt })) },
     ];
@@ -502,7 +517,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       "crm_person_search", "crm_person_get", "crm_organization_search", "crm_organization_get", "crm_work_search",
       "gmail_search_messages", "gmail_get_thread", "gmail_get_message", "slack_search_messages", "slack_get_thread"]);
     const reviewReads = new Set();
-    const reviewEvidence = new Set();
+    const reviewEvidence = new Map();
     const reviewPreviews = new Set(["search_serp", "search_serp_status", "news_search", "youtube_harvest",
       "crm_person_search", "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"]);
     function hasReviewContent(name, args, result) {
@@ -516,7 +531,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       }
       return true;
     }
-    let reviewReadIncomplete = false;
+    let reviewReadFailures = 0;
     let reviewEvidenceMissing = false;
     const safeReviewArguments = (name, args) => {
       if (!review || !reviewSources.has(name)) return true;
@@ -603,6 +618,14 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       if (!runRequest && pilotMail.send && permissionRouter?.supports(pilotMail.send.name)) {
         tools.set(pilotMail.send.name, pilotMail.send);
       }
+    }
+    if (!runRequest && hooks?.permissionChat && expenseSharing && permissionRouter?.supports(shareExpenseTool.name)) {
+      tools.set(shareExpenseTool.name, shareExpenseTool);
+    }
+    if (!runRequest && hooks?.permissionChat && expenseShareManagement) {
+      tools.set(listExpenseLinksTool.name, { ...listExpenseLinksTool,
+        run: fields => expenseShareManagement.list({ ...fields, chatId: hooks.permissionChat }) });
+      if (permissionRouter?.supports(revokeExpenseLinkTool.name)) tools.set(revokeExpenseLinkTool.name, revokeExpenseLinkTool);
     }
     if (!runRequest) tools.set("approval_status", { name: "approval_status", schema: z.strictObject({}), readOnly: true,
       description: "Read the owner's approval preference and the Messages commands for changing it.",
@@ -1050,7 +1073,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       ]);
     if (inspection) for (const message of previous) identify(message, "recent_conversation", undefined, true);
     const request = identify({ role: "user", content: text }, "owner_request");
-    const terminalTools = () => [documentTool, ...(hooks?.messageEffects && !tapped ? [messageEffectTool] : []), ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
+    const terminalTools = () => [documentTool,
+      ...(hooks?.messageEffects && !tapped ? [messageEffectTool] : []),
+      ...(expenseRequest.test(said()) ? [expenseSplitterTool] : []),
+      ...(activeSkills.has("data-viz") ? [chartTool] : []),
+      ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
@@ -1363,7 +1390,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (continued) return continued;
           signal.throwIfAborted();
         }
-        let result;
+        let result, reviewSourceResult;
         let upstreamOnly = false;
         try {
           if (position >= atOnce) throw new Error("Too many tools in one step.");
@@ -1411,21 +1438,43 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           };
           if (name === chartTool.name) return { title: parsed.title, format: "html", chart: parsed,
             markdown: chartMarkdown(parsed) };
+          if (name === expenseSplitterTool.name) {
+            const encoded = JSON.stringify(parsed);
+            if (withoutSavedValues(encoded) !== encoded) throw new Error("Keep credentials out of an expense file.");
+            const { total, payments } = splitExpenses(parsed.people, parsed.expenses);
+            const money = new Intl.NumberFormat("en-US", { style: "currency", currency: parsed.currency, currencyDisplay: "code" });
+            const scale = 10 ** money.resolvedOptions().maximumFractionDigits;
+            const caption = parsed.expenses.length
+              ? `Here’s the expense splitter for ${money.format(total / scale)} in shared costs.`
+              : "Here’s the expense splitter. Add the costs and choose who shares each one.";
+            const transfers = payments.map(({ from, to, amount }) =>
+              `- ${parsed.people[from]} pays ${parsed.people[to]} ${money.format(amount / scale)}`);
+            return { title: parsed.title, format: "html", expenseSplitter: parsed, caption,
+              markdown: `# ${parsed.title}\n\n${caption}\n\n${transfers.join("\n") || (parsed.expenses.length ? "Everyone is settled up." : "No expenses entered.")}` };
+          }
           const handed = name === fileTool?.name ? await fileTool.run(parsed) : null;
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
           else if (name === finish.name) {
             if (review) {
               const sources = [...reviewReads];
-              if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadIncomplete)) {
+              if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadFailures > 0 &&
+                  reviewEvidence.get(parsed.evidenceId) !== reviewReadFailures)) {
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
               if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
+              if (parsed.interestId && !canReviewInterest(state, parsed.interestId, now())) {
+                return { disposition: "quiet", reason: "interest_inactive", sources };
+              }
+              if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
+                goal.id === parsed.goalId && goalNeedsReview(goal))) {
+                return { disposition: "quiet", reason: "already_handled", sources };
+              }
               if (["look", "decide"].includes(parsed.disposition) && reviewEvidence.has(parsed.evidenceId)) {
                 return { disposition: parsed.disposition, sources,
                   message: withoutSavedValues(`${parsed.message}
 
-${parsed.nextStep}`), eventKey: parsed.eventKey };
+${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.interestId ? { interestId: parsed.interestId } : {}), ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
               }
               reviewEvidenceMissing = true;
               result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
@@ -1470,6 +1519,19 @@ ${parsed.nextStep}`), eventKey: parsed.eventKey };
               }
             } else if (effect(name) && made.has(`${name}\n${given[position]}`)) {
               result = { error: "You already made this exact change in this turn." };
+            } else if (name === shareExpenseTool.name && hooks?.permissionChat && !runRequest) {
+              try {
+                const proposal = await permissionRouter.prepare(name, { ...parsed, chatId: hooks.permissionChat }, { signal });
+                if (proposal) return { permissionReview: proposal };
+                result = { error: "The file sharing request could not be prepared. No link was created." };
+              } catch (error) {
+                if (!(error instanceof SharePreviewError)) throw error;
+                result = { error: error.message };
+              }
+            } else if (name === revokeExpenseLinkTool.name && hooks?.permissionChat && !runRequest) {
+              const proposal = await permissionRouter.prepare(name, { ...parsed, chatId: hooks.permissionChat }, { signal });
+              if (proposal) return { permissionReview: proposal };
+              result = { error: "No active expense link matches that ID in this chat." };
             } else if (name === pilotMail?.send?.name && hooks?.permissionChat && !runRequest) {
               const proposal = await permissionRouter.prepare(name, parsed, { signal });
               if (proposal) return { permissionReview: proposal };
@@ -1555,13 +1617,14 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                 : `Saved “${result.title}”. Next run ${localTime}.`;
               if (localTime && !result.deleted) result = { ...result, nextRunLocal: localTime };
             }
-            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
+            if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false &&
+                result.isError !== true && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
               if (review && !upstreamOnly && scopedConnectorReads.has(tool) && result.partial !== true &&
                   !result.delivery?.artifacts?.length &&
                   !["pending", "queued", "running", "processing", "failed", "unavailable", "error"].includes(result.status)) {
                 reviewReads.add(name);
-                if (hasReviewContent(name, parsed, result)) reviewEvidence.add(call.id);
+                if (hasReviewContent(name, parsed, result)) reviewEvidence.set(call.id, reviewReadFailures);
               }
               if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
                 crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);
@@ -1574,6 +1637,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
               if (name === "extract_url" && typeof parsed.url === "string") {
                 verifiedPages.add(new URL(parsed.url).href);
               }
+              if (review && reviewSources.has(name)) reviewSourceResult = result;
               result = review && !reviewEvidence.has(call.id) ? { data: result } : { evidenceId: call.id, data: result };
             }
             if (meetingMemoryTools.includes(tool) && (result?.matches?.length || result?.recent?.length || result?.exchanges?.length)) {
@@ -1591,8 +1655,13 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
           const metadata = result && typeof result === "object" && !Array.isArray(result) ? result : { data: result };
           result = { ...metadata, argumentValidation: "upstream-only" };
         }
-        if (review && reviewSources.has(call.function.name) && (result?.error || result?.ok === false || result?.success === false ||
-            result?.delivery?.sourceIsError === true || result?.partial === true || ["failed", "unavailable", "error"].includes(result?.status))) reviewReadIncomplete = true;
+        if (review && reviewSources.has(call.function.name)) {
+          const source = reviewSourceResult ?? result;
+          if (source?.error || source?.ok === false || source?.success === false || source?.isError === true ||
+              source?.delivery?.sourceIsError === true || source?.partial === true || ["failed", "unavailable", "error"].includes(source?.status)) {
+            reviewReadFailures++;
+          }
+        }
         if (call.function.name === "run_code") {
           call.function.arguments = JSON.stringify({ code: "The original code was handled by the private run workspace." });
         }
@@ -1606,7 +1675,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
       }
     }
     if (review) return { disposition: "unavailable", sources: [...reviewReads],
-      reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadIncomplete ? "source_unavailable" : "decision_missing" };
+      reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadFailures > 0 ? "source_unavailable" : "decision_missing" };
     if (runRequest) return { disposition: "unavailable" };
     const continued = await continueWhen(continuation?.hasProgress());
     if (continued) return continued;

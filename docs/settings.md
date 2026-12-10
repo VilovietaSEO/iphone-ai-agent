@@ -104,7 +104,7 @@ The typing dots are made by typing a full stop into the message box and clearing
 
 Native effects are off by default. To prepare them on a dedicated Mac with an unlocked Messages session, enable `EA_MESSAGE_EFFECTS` and run the dependency installer. A verified executable can be supplied through `EA_MESSAGE_EFFECT_HELPER`. Setup checks the current desktop separately and reports whether to switch accounts, unlock the desktop, grant macOS Accessibility, or bring a Messages window forward. After restarting, ask iPhone Agent to turn on message effects in your direct chat. Before rolling back to a version without native effects, ask iPhone Agent to turn them off and wait for its confirmation.
 
-Confetti can fit a celebration, and Loud can fit a playful shout. Routine replies, approvals and serious news use plain text. The assistant waits for its typing indicator to clear and confirms the direct chat before sending an effect. If Messages might have sent it, the assistant waits for a delivery receipt before claiming success.
+Confetti can fit a celebration, and Loud can fit a playful shout. Routine replies, approvals and serious news use plain text. Startup checks native effects independently of the local code harness. If the optional helper cannot start, routine Messages delivery is still available. The assistant waits for its typing indicator to clear and confirms the direct chat before sending an effect. If Messages might have sent it, the assistant waits for a delivery receipt before claiming success.
 
 Only the six standard tapbacks can be sent. Any-emoji reactions need a mode of the `imsg` program that requires System Integrity Protection to be turned off, which this project does not use.
 

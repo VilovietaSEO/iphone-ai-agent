@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 const bin = new URL("./iphone-ai-agent.mjs", import.meta.url).pathname;
-const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const { version, scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 test("version prints the package version", () => {
   const run = spawnSync(process.execPath, [bin, "version"], { encoding: "utf8" });
@@ -26,21 +26,24 @@ test("an unknown command exits with 2 and shows the usage", () => {
   assert.match(run.stderr, /Unknown command: nope/);
 });
 
-test("start reads the settings written for this install", () => {
+test("the CLI and npm start both use the prepared launch path and installed settings", () => {
   const directory = mkdtempSync(join(tmpdir(), "iphone-agent-bin-"));
   try {
     mkdirSync(join(directory, "bin"));
     mkdirSync(join(directory, "tools"));
     copyFileSync(bin, join(directory, "bin", "iphone-ai-agent.mjs"));
-    writeFileSync(join(directory, "package.json"), JSON.stringify({ version }));
-    writeFileSync(join(directory, "tools", "prepare-launch.sh"), 'prepare_launch() { [ -f "$2" ]; }');
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ version, scripts: { start: scripts.start } }));
+    writeFileSync(join(directory, "tools", "prepare-launch.sh"), 'prepare_launch() { [ -f "$2" ] && echo prepared; }');
     writeFileSync(join(directory, "main.mjs"), 'console.log(process.env.EA_PROVIDER, process.argv[2]);');
     const env = { ...process.env, AA_CONFIG_DIR: directory };
     delete env.EA_PROVIDER;
     writeFileSync(join(directory, "env"), "EA_PROVIDER=fixture-provider\n");
     const run = spawnSync(process.execPath, [join(directory, "bin", "iphone-ai-agent.mjs"), "start"], { encoding: "utf8", env });
     assert.equal(run.status, 0);
-    assert.equal(run.stdout.trim(), "fixture-provider run");
+    assert.equal(run.stdout.trim(), "prepared\nfixture-provider run");
+    const npm = spawnSync("npm", ["--silent", "start"], { cwd: directory, encoding: "utf8", env });
+    assert.equal(npm.status, 0, npm.stderr);
+    assert.equal(npm.stdout.trim(), "prepared\nfixture-provider run");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
