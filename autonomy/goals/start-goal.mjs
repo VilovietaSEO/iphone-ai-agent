@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { durableTextIsSafe } from "../../durable-memory/check-durable-text.mjs";
 import { autonomyOf } from "../autonomy-state.mjs";
-import { addGoal, askedFor, goalHandoffSchema, goalKind, goalStatus, openGoals, runningGoals } from "./goal.mjs";
+import { askedFor, goalHandoffSchema, goalIntakeChoiceLimit, goalKind, goalStatus, openGoals } from "./goal.mjs";
 import { usualBudget } from "./goal-pace.mjs";
 import { normalizeResearchPlan, researchRequestSchema } from "../research/research-plan.mjs";
 import { beginWait, goalWaitRequestSchema } from "./goal-wait.mjs";
@@ -40,20 +40,32 @@ const sameCadence = (left, right) => (left.kind ?? goalKind.goal) === (right.kin
   left.everyMinutes === right.everyMinutes;
 const directAssignment = /^(?:(?:please|in the background,?|(?:can|could|would|will) you)\s+)*(?:analy[sz]e|audit|build|check|collect|compare|compile|continue|create|do|draft|find|finish|fix|go through|keep|let|look into|make|monitor|organize|prepare|put together|read|research|review|run|sort|summari[sz]e|track|watch|write)\b/iu;
 const recurringRequest = /\b(?:every|each|daily|weekly|monthly|repeatedly|keep (?:checking|checking on|monitoring|watching))\b/iu;
+const explicitStart = /^(?:please\s+)?(?:start|begin|create|set up)\s+(?:(?:a|another|new|background|separate)\s+)*goal\b/iu;
 const explicitSave = /^(?:please\s+)?(?:save|park|set aside)\b[^.!?]*\b(?:goal|project|assignment)\b/iu;
 const pauseInstruction = /\b(?:don['’]t (?:start|do|run)|do not (?:start|do|run)|hold off)\b/iu;
 const commissionedResearch = text => directAssignment.test(text.trim()) ||
   /^(?:please\s+)?(?:wide|parallel)[ -]research\s+on\b/iu.test(text.trim());
 const deferredOrTentative = /\b(?:for later|whether we should|whether i should|don['’]t (?:start|do|run)|hold off|thinking about|what if|would it make sense|just curious)\b/iu;
 
+export const isExplicitNewGoal = text => explicitStart.test(text.trim()) && !pauseInstruction.test(text);
+
 export const isExplicitGoalSave = text => explicitSave.test(text.trim()) && (/\bfor later\b/iu.test(text) || pauseInstruction.test(text));
 
-export function startGoalTool({ state, mutate, text, ownerText = () => text, now, inUse, limits, judge, canStart, assignBudget, researchReady = () => false }) {
+export function startGoalTool({ state, mutate, text, ownerText = () => text, now, inUse, judge, canStart, assignBudget, researchReady = () => false }) {
   const goalsOf = target => autonomyOf(target).goals ??= [];
-  const capacityMessage = "Three goals are already running. Finish or cancel one first, and tell Alex.";
-  const atCapacity = () => runningGoals(state).length >= limits.activeGoals;
 
   const candidates = () => openGoals(state).filter(askedFor);
+  const intakeCandidates = (asked, { title, objective }) => {
+    const open = candidates();
+    if (open.length <= goalIntakeChoiceLimit) return open;
+    const terms = value => new Set(normalized(value).match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+    const wanted = terms(`${title} ${objective} ${asked}`);
+    const score = value => [...terms(value)].filter(term => wanted.has(term)).length;
+    return open.map(goal => ({ goal, match: 2 * score(goal.title) + score(`${goal.objective} ${goal.asked}`) }))
+      .sort((left, right) => right.match - left.match || right.goal.updatedAt - left.goal.updatedAt)
+      .slice(0, goalIntakeChoiceLimit)
+      .map(({ goal }) => goal);
+  };
   const exactObjective = work => candidates().find(goal => sameCadence(goal, work) &&
     normalized(goal.asked) === normalized(work.asked) && normalized(goal.objective) === normalized(work.objective));
   const existingResult = goal => ({ started: false, reused: true, id: goal.id, status: goal.status,
@@ -63,7 +75,6 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
     if (canStart?.() === false) return { error: "This request is no longer active." };
     const match = exactObjective(work);
     if (match) return existingResult(match);
-    if (work.mode !== "save" && atCapacity()) return { error: capacityMessage };
   }
 
   function newGoal({ title, objective, notes }, asked) {
@@ -74,15 +85,8 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
   }
 
   function saveGoal(goal) {
-    const next = addGoal(goalsOf(state), structuredClone(goal));
-    if (!next) return false;
-    mutate(target => {
-      const latest = addGoal(goalsOf(target), structuredClone(goal));
-      if (latest) autonomyOf(target).goals = latest;
-    });
-    return true;
+    mutate(target => goalsOf(target).push(structuredClone(goal)));
   }
-  const storageFull = { error: "There is no room for another goal. Ask Alex which saved or open goal to cancel." };
 
   async function continueInBackground(request) {
     const parsed = continueGoalSchema.safeParse(request);
@@ -103,7 +107,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
     if (!asked || asked.length > 600 || ![original, title, objective, notes, ...titles].every(durableTextIsSafe)) {
       return { error: "The original request or saved progress cannot be carried into a background goal." };
     }
-    const open = candidates();
+    const open = intakeCandidates(original, { title, objective });
     if (open.length && judge) {
       const verdict = await judge(original, { title, objective }, open);
       if (verdict !== "new_work") return { error: "Check the existing goals and answer in the current conversation." };
@@ -112,12 +116,12 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
       if (changed) return changed;
     }
     const goal = { ...newGoal({ title, objective, notes }, asked), handoff, budget: usualBudget };
-    if (!saveGoal(goal)) return storageFull;
+    saveGoal(goal);
     return { started: true, id: goal.id, final: "I saved this as a background goal and will continue there." };
   }
 
   return { name: "goal_start", schema: goalStartSchema,
-    description: "For explicit wide or parallel public research, set research with the independent named subjects and shared fields. Start commissioned work in the background, or save a goal for later without starting it. Use it only for work Alex commissioned that needs to continue beyond this reply. Answer questions and explore possibilities in chat. Check self_status if he may mean a goal that already exists. Use goal_update to correct that goal. A running goal ends this reply with your text and carries on. Use mode save when he expressly asks to set the goal aside. A saved goal only starts through goal_update. A running goal is given a number of steps to work with, texts him a short update every so often, and when its steps are used it is judged against the objective and carries on by itself if that is not met. Before you call this, be sure you know what finished looks like for a goal, or when to stop for a loop: if he has not said and it is not plain from what he asked, ask him that one thing first, in a short friendly line, and start when he answers. When you have just started something slow elsewhere and need to come back to it, start a goal for that with startAfterMinutes, or with waitFor so it is checked on a timer without using steps.",
+    description: "For explicit wide or parallel public research, set research with the independent named subjects and shared fields. Start commissioned work in the background, or save a goal for later without starting it. Use it only for work Alex commissioned that needs to continue beyond this reply. A waiting or blocked goal does not prevent starting different work. Call this tool before reporting a start or explaining why a new goal could not start. Answer questions and explore possibilities in chat. Check self_status if he may mean a goal that already exists. Use goal_update to correct that goal. A running goal ends this reply with your text and carries on. Use mode save when he expressly asks to set the goal aside. A saved goal only starts through goal_update. A running goal is given a number of steps to work with, texts him a short update every so often, and when its steps are used it is judged against the objective and carries on by itself if that is not met. Before you call this, be sure you know what finished looks like for a goal, or when to stop for a loop: if he has not said and it is not plain from what he asked, ask him that one thing first, in a short friendly line, and start when he answers. When you have just started something slow elsewhere and need to come back to it, start a goal for that with startAfterMinutes, or with waitFor so it is checked on a timer without using steps.",
     continueInBackground,
     run: async ({ title, objective, notes, text: reply, mode = "run", kind, everyMinutes, checkInEvery, startAfterMinutes, waitFor, research }) => {
       const asked = ownerText();
@@ -137,7 +141,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
           return { error: "Use only the public subjects Alex explicitly named." };
         }
       }
-      const open = candidates();
+      const open = intakeCandidates(asked, { title, objective });
       const verdict = await judge?.(asked, { title, objective, mode, kind, everyMinutes }, open);
       if (canStart?.() === false || ownerText() !== asked) {
         return { error: "This request changed while deciding what to do. Use Alex’s latest message." };
@@ -157,7 +161,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
         if (blocked) return blocked;
         const goal = { ...newGoal({ title, objective, notes }, work.asked), status: goalStatus.saved,
           ...(kind === goalKind.loop ? { kind, everyMinutes } : {}), ...(checkInEvery ? { checkInEvery } : {}) };
-        if (!saveGoal(goal)) return storageFull;
+        saveGoal(goal);
         return { started: false, saved: true, id: goal.id, status: goal.status,
           final: `Saved “${goal.title}” for later. I’ll wait for you to tell me to start.` };
       }
@@ -166,7 +170,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
       }
       if (verdict === "discussion") return { error: "No running goal was requested. Respond in the current conversation." };
       if (verdict === "clarify" || (verdict !== "new_work" &&
-          (!(researchPlan ? commissionedResearch(asked) : directAssignment.test(asked.trim())) || deferredOrTentative.test(asked) ||
+          (!(researchPlan ? commissionedResearch(asked) : directAssignment.test(asked.trim()) || isExplicitNewGoal(asked)) || deferredOrTentative.test(asked) ||
             (kind === goalKind.loop && !recurringRequest.test(asked))))) {
         return { error: "A running goal was not confirmed. Answer what you can and ask one focused question if a decision is needed." };
       }
@@ -182,7 +186,7 @@ export function startGoalTool({ state, mutate, text, ownerText = () => text, now
       if (ownerText() !== asked) return { error: "Alex added a message while starting this goal. Read his latest text first." };
       const changed = admit(work);
       if (changed) return changed;
-      if (!saveGoal(goal)) return storageFull;
+      saveGoal(goal);
       return { started: true, id: goal.id, final: researchPlan ? `I’ve started research on ${researchPlan.items.length} subjects. I’ll send the findings and any gaps when it finishes.` : reply };
     } };
 }

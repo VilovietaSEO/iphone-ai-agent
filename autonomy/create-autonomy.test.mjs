@@ -2065,13 +2065,18 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
   assert.equal((await store.load()).state.autonomy.goals[0].status, "done");
 
   const state = fresh();
-  const chat = autonomy.session({ state, text: "Do three big things.", supported: new Set() });
-  const begin = name => run(chat, "goal_start", { title: name, objective: "Finish " + name + " completely.", notes: "Not started.", text: "On it." });
-  for (const name of ["one", "two", "three"]) assert.equal((await begin(name)).started, true);
-  assert.match((await begin("four")).error, /Three goals are already running/);
-  assert.equal(run(chat, "goal_update", { id: state.autonomy.goals[0].id, action: "cancel" }).status, "cancelled");
-  assert.equal((await begin("four")).started, true);
-  assert.deepEqual(autonomy.status(state).goals.map(item => item.title), ["two", "three", "four"]);
+  const chat = autonomy.session({ state, text: "Do these independent jobs.", supported: new Set() });
+  const begin = (name, startAfterMinutes) => run(chat, "goal_start", {
+    title: name, objective: "Finish " + name + " completely.", notes: "Not started.", text: "On it.", startAfterMinutes,
+  });
+  for (const name of ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]) {
+    assert.equal((await begin(name, 60)).started, true);
+  }
+  const waiting = structuredClone(state.autonomy.goals);
+  assert.equal((await begin("ten")).started, true);
+  assert.deepEqual(state.autonomy.goals.slice(0, 9), waiting);
+  assert.equal(state.autonomy.goals[9].resumeAt, undefined);
+  assert.equal(autonomy.status(state).goals.length, 10);
 });
 
 test("a long turn drops its oldest tool results instead of growing without limit", async () => {
@@ -4061,8 +4066,8 @@ test("goal execution, attachment availability, and transport acceptance stay dis
     assert.equal(unsized.autonomy.goals[0].budget, 24);
   });
 
-  await t.test("a runtime handoff retains its checkpoint across restart and respects pause and capacity", async () => {
-    const { autonomy } = await started({ at: lifecycleInstant, judge: async () => assert.fail("Automatic sizing must not call the judge") });
+  await t.test("a runtime handoff retains its checkpoint across restart and respects pause and can queue alongside other goals", async () => {
+    const { autonomy } = await started({ at: lifecycleInstant, judge: async kind => { assert.equal(kind, "goal_intake"); return "new_work"; } });
     const state = fresh();
     const text = "In the background, review my open to-dos and prepare the report.";
     const request = { sourceRow: 6, title: "Review tasks", objective: text, notes: "Local to-do snapshot saved.",
@@ -4093,8 +4098,30 @@ test("goal execution, attachment availability, and transport acceptance stay dis
       goal({ id: "bbbbbbbb-2222-4444-8444-444444444444" }),
       goal({ id: "cccccccc-2222-4444-8444-444444444444" }),
     ];
-    assert.match((await begin(full)).error, /already running/);
-    assert.equal(full.autonomy.goals.length, 3);
+    const existing = structuredClone(full.autonomy.goals);
+    assert.equal((await begin(full)).started, true);
+    assert.deepEqual(full.autonomy.goals.slice(0, 3), existing);
+    assert.equal(full.autonomy.goals.length, 4);
+  });
+
+  await t.test("a ready goal advances without changing an older goal's wait after restart", async () => {
+    const waiting = goal({ resumeAt: lifecycleInstant + 60 * minute, updatedAt: lifecycleInstant - minute });
+    const ready = goal({ id: "aaaaaaaa-2222-4444-8444-444444444444", updatedAt: lifecycleInstant });
+    const state = seeded(waiting);
+    state.autonomy.goals.push(ready);
+    const home = lifecycleFixture({ initial: state });
+    const ran = [];
+    home.run = (_snapshot, task) => {
+      ran.push(task.goal.id);
+      return { status: "continue", notes: "Ready goal advanced." };
+    };
+    const worker = await home.restart();
+    await worker.tick();
+    assert.deepEqual(ran, [ready.id]);
+    const after = (await home.read()).state.autonomy;
+    assert.deepEqual(after.goals[0], waiting);
+    assert.equal(after.goals[1].steps, ready.steps + 1);
+    assert.notEqual(after.paused, true);
   });
 
   await t.test("a loop needs its interval, and waits that long between passes", async () => {

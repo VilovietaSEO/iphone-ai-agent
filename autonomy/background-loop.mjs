@@ -599,10 +599,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         if (a.interests.some(same)) continue;
         const interest = { id: randomUUID(), title: found.title, quote: found.quote, at, status: "inferred" };
         if (!discretionaryReviews) {
-          if (a.goals.filter(goal => goal.status === goalStatus.active).length >= selfLimits.activeGoals) break;
+          if (a.goals.filter(goal => goal.status === goalStatus.active && goal.origin === goalOrigin.inferred).length >= selfLimits.inferredGoalLimit) break;
           const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: goalStatus.active,
             notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: goalOrigin.inferred };
-          a.goals = [...a.goals, goal].slice(-8);
+          a.goals.push(goal);
           interest.goalId = goal.id;
         }
         a.interests.push(interest);
@@ -871,7 +871,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         const active = goalSteps.dayIsSpent(cached, now()) ? [] : runningGoals(cached);
         if (active.some(goal => !goalSteps.waiting(goal, now()))) return now() + 500;
         if (cached.autonomy?.goals?.some(goalResults.pending)) return now() + selfLimits.goalDeliveryRetryMs;
-        if (active.length) return Math.min(...active.map(goalSteps.nextAt));
+        if (active.length) return active.reduce((earliest, goal) => Math.min(earliest, goalSteps.nextAt(goal)), Infinity);
       } finally {
         busy = false;
       }

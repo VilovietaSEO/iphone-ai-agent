@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
 import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
-import { isExplicitGoalSave } from "../autonomy/goals/start-goal.mjs";
+import { isExplicitGoalSave, isExplicitNewGoal } from "../autonomy/goals/start-goal.mjs";
 import { goalCompletedForReview, goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
 import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
@@ -1283,6 +1283,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     };
     const secondLook = goAhead.secondLookHint;
     let settled;
+    let goalStartRetry = false;
+    let attemptedGoalStart = false;
     const made = new Set();
     for (let round = 0; round < rounds; round++) {
       trimExchange(exchange);
@@ -1342,6 +1344,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           throw failure("Empty assistant reply.", "reply");
         }
         const said = reply.content.trim();
+        if (!finalRound && !goalStartRetry && !attemptedGoalStart && isExplicitNewGoal(steered.at(-1) ?? text) && tools.has("goal_start")) {
+          goalStartRetry = true;
+          exchange.push({ role: "user", content: "The current message asks for a new background goal. An existing goal waiting for input or a timer does not occupy a goal slot. Call goal_start for the requested work if its outcome is clear, or ask for the one missing decision needed to identify it. Use the tool result for any claim about a goal failing to start." });
+          continue;
+        }
         if (!nudged && judge && said.length < 280 && !exchange.some(item => item.role === "tool") &&
             await judge("announcement", `What Alex just texted:\n${text}\n\nThe reply about to be sent:\n${said}`, { background: talk }) === "announcement") {
           nudged = true;
@@ -1400,6 +1407,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         try {
           if (position >= atOnce) throw new Error("Too many tools in one step.");
           const name = call.function.name;
+          if (name === "goal_start") attemptedGoalStart = true;
           const args = JSON.parse(given[position]);
           const tool = offered.find(tool => tool.name === name);
           if (!tool || !permittedInTurn(tool) || !args || Array.isArray(args) || typeof args !== "object" ||
@@ -1630,6 +1638,7 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
             if (name === "offer_respond" && result?.finalDocument) {
               return { ...result.finalDocument, markdown: withoutSavedValues(result.finalDocument.markdown) };
             }
+            if (name === "goal_start") log(`Goal start tool returned ${result?.error ? "a rejection" : result?.started ? "started" : result?.saved ? "saved" : "status"}.`);
             if (typeof result?.final === "string") return name === "offer_respond" ? withoutSavedValues(result.final) : result.final;
             if (todoEffect(name) && !result.error) {
               const { item, completed, duplicate, updated } = result;

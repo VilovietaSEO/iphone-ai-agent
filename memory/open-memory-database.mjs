@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { migrateDurableMemory } from "../durable-memory/migrate-durable-memory.mjs";
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 
 const schema = [
   "create table if not exists notes(path text primary key, content text not null, revision integer not null check (revision > 0), updated_at integer not null)",
@@ -30,6 +30,16 @@ export function openMemoryDatabase({ file }) {
       if (found > schemaVersion) throw new Error("This memory database was made by a newer version.");
       if (found < 1) for (const statement of schema) database.exec(statement);
       if (found < 2) migrateDurableMemory(database);
+      if (found < 3) database.exec(`
+        CREATE TABLE worker_goals (
+          state_path TEXT NOT NULL REFERENCES notes(path) ON DELETE CASCADE,
+          goal_id TEXT NOT NULL,
+          position INTEGER NOT NULL CHECK (position >= 0),
+          payload TEXT NOT NULL CHECK (json_valid(payload)),
+          PRIMARY KEY (state_path, goal_id)
+        ) STRICT;
+        CREATE INDEX worker_goals_order ON worker_goals(state_path, position);
+      `);
       database.exec(`PRAGMA user_version = ${schemaVersion}`);
       database.exec("COMMIT");
     }

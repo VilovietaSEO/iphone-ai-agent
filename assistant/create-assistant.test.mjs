@@ -1594,6 +1594,31 @@ const longResearch = "In the background, research 20 solar installers.";
 const longTodoReview = "Review my open to-dos and compile a report covering 20 tasks.";
 const deferredResearch = "Take a proper look at the solar installers in Denver and get back to me.";
 
+test("a stale draft does not block an explicit new goal while an existing one waits", async () => {
+  const waiting = { id: "c1dcc315-4921-4522-aea7-4d3d259ad843", title: "Vendor quote", asked: "Get a vendor quote.",
+    objective: "Obtain an updated vendor quote.", status: "active", steps: 1, failures: 0,
+    notes: "Waiting on the vendor.", createdAt: instant, updatedAt: instant, resumeAt: instant + 3_600_000 };
+  const prompt = "Start a new background goal called Release checklist. Prepare a checklist for reviewing the release.";
+  const { assistant, store, now } = await continuationFixture({
+    state: { ...initialState(), autonomy: { goals: [waiting] } },
+    complete: async (messages, tools) => {
+      assert.ok(tools.some(tool => tool.function.name === "goal_start"));
+      if (!messages.some(message => message.content?.includes("does not occupy a goal slot"))) {
+        return { content: "Please pause Vendor quote first." };
+      }
+      return call("goal_start", { title: "Release checklist", objective: "Prepare a checklist for reviewing the release.",
+        notes: "Checklist requested.", text: "I’ve started the release checklist." });
+    },
+  });
+  const sent = [];
+  const worker = createWorker({ assistant, store, now, send: async text => sent.push(text) });
+  await worker.receive(6, prompt);
+  const { state } = await store.load();
+  assert.deepEqual(state.autonomy.goals[0], waiting);
+  assert.equal(state.autonomy.goals[1].title, "Release checklist");
+  assert.deepEqual(sent, ["I’ve started the release checklist."]);
+});
+
 test("background intent classifies indirect research and preserves the foreground fallback", async t => {
   const cases = [
     { label: "background", prompt: deferredResearch, verdict: "background", classified: true, saved: true },
