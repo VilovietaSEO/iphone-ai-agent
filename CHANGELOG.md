@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Set up the Claude chat bridge on a connected Mac or Linux computer with one command that installs and verifies its pinned dependencies.
+
 ## [0.38.0] - 2026-12-09
 
 ### Added
