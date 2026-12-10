@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { parseEnv } from "node:util";
 import { createLocalRuntime } from "../harness/local-runtime.mjs";
-import { verifyDesktopSetup } from "../main.mjs";
+import { verifyDesktopSetup, verifyMessageEffectSetup } from "../main.mjs";
 
 const settings = await readFile(process.argv[2], "utf8").catch(error => {
   if (error.code !== "ENOENT") throw error;
@@ -35,3 +35,13 @@ for (const [name, check, repair] of checks) {
 }
 if (failed && env.EA_CODE_HARNESS === "1") process.exitCode = 1;
 if (failed && !process.exitCode) console.error("Messaging setup can continue. Repair these dependencies before enabling the local code harness.");
+
+if (env.EA_MESSAGE_EFFECTS === "1" || env.EA_MESSAGE_EFFECT_HELPER?.trim()) {
+  try {
+    await verifyMessageEffectSetup(env);
+    console.log("Native Messages effect helper is ready.");
+  } catch {
+    console.error("Native Messages effects are unavailable. Repair Apple's Swift tools or configure a verified helper.");
+    process.exitCode = 1;
+  }
+}

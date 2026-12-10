@@ -1,5 +1,6 @@
 import { credentialEntry } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
+import { effectText } from "./message-effect.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
@@ -65,6 +66,7 @@ function closingQuestion(markdown) {
 }
 
 export function formatDelivery(body) {
+  if (body?.messageEffect) return [{ text: effectText(body.messageEffect)?.text ?? "" }];
   if (typeof body !== "string") {
     const followUp = body.followUp?.trim() ?? (body.format === "markdown" && body.markdown?.length > 24_000 ? closingQuestion(body.markdown) : undefined);
     return [{ text: body.caption?.trim() || `${body.title} is attached.`, attachment: body },
@@ -114,7 +116,7 @@ function settleOwnerRows(state, pending, rows, highestOfferedOwnerRow) {
   return { cursor, settledOwnerRows };
 }
 
-export function createWorker({ store, assistant, send, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
+export function createWorker({ store, assistant, send, sendEffect, now = Date.now, log = () => {}, recordFailure = () => {}, connectGmail, countGmail, zone, summarize, publishSite, autonomy, agents, react, presence, preservesDesktop = () => false, transcript, checkpoint, judge, initialOwnerSettlement, captureOwnerTurn, permissionRouter, harnessContinuation, writeCheckIn, credentialIntake, progressAfterMs = 25_000, parallelRequests = false }) {
   if (harnessContinuation && !permissionRouter?.supports(harnessContinuation.adapter.name)) {
     throw new TypeError("The Messages continuation requires its registered adapter.");
   }
@@ -304,7 +306,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     });
   }
 
-  async function deliver(body, attachment, { reportUnknown = true, chatId, promptCode, promptRow = highestOfferedOwnerRow } = {}) {
+  async function deliver(body, attachment, { reportUnknown = true, chatId, promptCode, promptRow = highestOfferedOwnerRow, effect, effectRow } = {}) {
     if (deadline.signal.aborted) return "unknown";
     try {
       const text = replyStyle(body ?? "");
@@ -312,6 +314,11 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       // A later outbound message removes focus, even if its delivery is uncertain.
       const delivery = ++messageDelivery;
       approvalFocus = undefined;
+      if (effect && !attachment && !promptCode && effectRow === highestOfferedOwnerRow && typeof sendEffect === "function") {
+        const outcome = await sendEffect({ chatId, rowid: effectRow, text, effect, signal: deadline.signal });
+        if (outcome === "accepted") return "effect-accepted";
+        if (outcome !== "not-sent") throw new Error("Native Messages effect acceptance unknown.");
+      }
       if (chatId === undefined) await send(text, attachment);
       else await send(text, attachment, { chatId });
       if (promptCode && messageDelivery === delivery && highestOfferedOwnerRow === promptRow) {
@@ -325,15 +332,17 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     }
   }
 
-  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt) {
+  async function deliverAnswer(body, parts = formatDelivery(body), chatId, permissionPrompt, effectOptions) {
     const accepted = [];
     for (const part of parts) {
       const receipt = await deliver(part.text, part.attachment, {
         chatId, ...(accepted.length === parts.length - 1 ? permissionPrompt : {}),
+        ...(parts.length === 1 ? effectOptions : {}),
       });
-      if (receipt !== "accepted") break;
+      if (receipt !== "accepted" && receipt !== "effect-accepted") break;
       // The attachment formatter can change the caption when it falls back to Markdown.
-      accepted.push(part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text));
+      const text = part.attachment ? `[Messages accepted the attachment “${part.attachment.title}”.]` : replyStyle(part.text);
+      accepted.push(receipt === "effect-accepted" ? `${text}\n[Messages accepted the ${effectOptions.effect} effect.]` : text);
     }
     const acceptedParts = accepted.length;
     const totalParts = parts.length;
@@ -430,6 +439,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
       await reaction;
       await presence.stopTyping();
     }).catch(() => {}).finally(() => { presenceCleanup = undefined; }));
+    return presenceCleanup;
   }
 
   function publishHarnessApproval({ actor, name, args, signal }, origin) {
@@ -666,6 +676,8 @@ ${link}`);
     const turn = running = { rowid, working: true, done: Promise.withResolvers(), controller: new AbortController(), inbox: [], taken: [], stops: [], pendingSteering: new Set(),
       text, steps, checkedSteps: [], talk: recentTalk(workerState.history) };
     const originChat = Number.isSafeInteger(origin.chatId) && origin.chatId > 0 ? origin.chatId : undefined;
+    const messageEffectTransport = Boolean(originChat && typeof sendEffect === "function");
+    const messageEffects = visualPresence && messageEffectTransport && workerState.autonomy?.settings?.messageEffects === true;
     if (harnessContinuation && originChat) {
       turn.harnessWaits = 0;
       turn.harnessReply = Promise.withResolvers();
@@ -715,7 +727,7 @@ ${link}`);
     };
     timing.modelStarted = performance.now();
     try {
-      answer = await assistant.reply(proposedWorkerState, text, { onProgress,
+      answer = await assistant.reply(proposedWorkerState, text, { onProgress, messageEffects, messageEffectTransport,
         deliveredMessages: checkIns.delivered,
         skillsLoaded: (names, revisions) => {
           let announced = skillNotices.get(originChat);
@@ -864,7 +876,7 @@ ${link}`);
     }
     let observed = committed.state;
     await checkIns.settled();
-    clearPresence(rowid, reactionDispatched ? gesture.sent : undefined);
+    const retiringPresence = clearPresence(rowid, reactionDispatched ? gesture.sent : undefined) ?? presenceCleanup;
     let receipt = null;
     let receiptPersisted = null;
     let transcriptText = tapbackText;
@@ -873,7 +885,14 @@ ${link}`);
       ? `[At ${item.at}, Messages accepted the ${item.reaction} Tapback.]`
       : `[Sent at ${item.at}] ${item.text}`).join("\n");
     if (!tapbackText) {
-      const delivery = await deliverAnswer(answer, undefined, permissionChat, permissionPrompt);
+      const pick = effectText(answer?.messageEffect);
+      const canTryEffect = pick && messageEffects && !reactionDispatched && !earlier.some(item => item.reaction) &&
+        !absorbed.length && !permissionPrompt && !continuation;
+      if (canTryEffect) await retiringPresence;
+      const freshAllowsEffect = canTryEffect && rowid === highestOfferedOwnerRow &&
+        await store.load().then(({ state }) => state.autonomy?.settings?.messageEffects === true, () => false);
+      const delivery = await deliverAnswer(answer, undefined, pick ? originChat : permissionChat, permissionPrompt,
+        freshAllowsEffect ? { effect: pick.effect, effectRow: rowid } : undefined);
       timing.sent = performance.now();
       deadline.signal.throwIfAborted();
       receipt = delivery.receipt;

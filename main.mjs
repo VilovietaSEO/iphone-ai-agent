@@ -188,6 +188,11 @@ async function swiftBridgingOverlay(path, env) {
 }
 
 async function prepareDesktopHelper({ helper, dataDir }) {
+  return prepareShippedSwiftHelper({ helper, dataDir, stem: "harness-desktop-helper",
+    source: new URL("./harness/macos-computer-use.swift", import.meta.url), options: ["-parse-as-library"] });
+}
+
+async function prepareShippedSwiftHelper({ helper, dataDir, stem, source, options }) {
   if (process.platform !== "darwin") throw new HarnessOperationBlocked("desktop_helper_requires_macos");
   if (helper) {
     if (!helperExecutable(await lstat(helper).catch(() => null))) throw new HarnessOperationBlocked("desktop_helper_unavailable");
@@ -195,9 +200,8 @@ async function prepareDesktopHelper({ helper, dataDir }) {
   }
 
   // Build only the shipped Swift source and publish the result atomically.
-  const source = fileURLToPath(new URL("./harness/macos-computer-use.swift", import.meta.url));
   const hash = sha256(await readFile(source));
-  const ready = join(dataDir, "harness-desktop-helper-" + hash.slice(0, 24));
+  const ready = join(dataDir, stem + "-" + hash.slice(0, 24));
   if (helperExecutable(await lstat(ready).catch(() => null))) return ready;
   const temporary = ready + "-" + randomUUID();
   const overlay = temporary + ".json";
@@ -205,7 +209,7 @@ async function prepareDesktopHelper({ helper, dataDir }) {
   try {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const compilerOptions = await swiftBridgingOverlay(overlay, env);
-    await execBounded("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", ...compilerOptions, source, "-o", temporary], {
+    await execBounded("/usr/bin/xcrun", ["swiftc", "-O", ...options, ...compilerOptions, fileURLToPath(source), "-o", temporary], {
       cwd: dataDir, env, timeout: 90_000, maxBuffer: 64_000,
     });
     if (!helperExecutable(await lstat(temporary))) throw new HarnessOperationBlocked("desktop_helper_build_failed");
@@ -216,6 +220,25 @@ async function prepareDesktopHelper({ helper, dataDir }) {
   } finally {
     await Promise.all([temporary, overlay, overlay + ".empty"].map(file => unlink(file).catch(() => {})));
   }
+}
+
+export async function verifyMessageEffectSetup(env) {
+  const helper = env.EA_MESSAGE_EFFECT_HELPER?.trim();
+  if (env.EA_MESSAGE_EFFECTS !== "1" && !helper) return;
+  if (helper && !isAbsolute(helper)) throw new SetupError("EA_MESSAGE_EFFECT_HELPER requires an absolute path.");
+  const dataDir = env.EA_DATA_DIR || join(homedir(), "Library/Application Support/Executive Text Data");
+  const binary = await prepareShippedSwiftHelper({ helper, dataDir, stem: "message-effect-helper",
+    source: new URL("./imessage/macos-message-effect.swift", import.meta.url), options: [] });
+  // An empty request must be rejected before Messages or its composer is opened.
+  await new Promise((resolve, reject) => {
+    const child = execFile(binary, ["--worker"], { env: {}, timeout: 5_000, maxBuffer: 512 }, (error, stdout) => {
+      if (error?.code === 2 && stdout.trim() === "blocked_before_send invalid_request") resolve();
+      else reject(new Error("Unexpected native Messages helper response."));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end();
+  });
+  return binary;
 }
 
 export async function verifyDesktopSetup(env) {
@@ -1071,7 +1094,11 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       }
     }
     const ownerContext = await loadOwnerContext(memoryPort, vault);
-    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
+    const nativeEffectHelper = await verifyMessageEffectSetup(runtimeEnv).catch(() => {
+      log("Native Messages effects could not be started. Check local dependencies and the configured helper.");
+      return undefined;
+    });
+    const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, nativeEffectHelper, log });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
     if (!config.thorbitEnabled) hideSkills(["thorbit"]);
@@ -1195,6 +1222,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const worker = createWorker({
       store, assistant, send: messages.send, log, recordFailure, zone, publishSite: cloud?.publish, autonomy, agents, permissionRouter,
       harnessContinuation: harness?.continuation,
+      sendEffect: messages.sendEffect && (async args => await canUseConsole() ? messages.sendEffect(args) : "not-sent"),
       initialOwnerSettlement: state,
       react: config.tapbacksEnabled ? async (...args) => await canUseConsole() ? messages.react(...args) : "unavailable" : undefined,
       presence: config.presence ? createPresence({ owner, level: config.presence, log, recordFailure, canUseConsole }) : undefined,

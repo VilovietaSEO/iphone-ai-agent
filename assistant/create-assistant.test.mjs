@@ -2969,6 +2969,89 @@ test("a saved Tapback preference also suppresses the opening reaction", async ()
   assert.deepEqual(sent, ["I’ll check.", "Done."]);
 });
 
+test("the assistant can choose a native effect only when the transport offers it", async () => {
+  const assistant = createAssistant({
+    mcp: createNullMcpClient(), statePath: "ea/state",
+    async complete(_messages, tools) {
+      if (!tools.some(tool => tool.function.name === "finish_with_message_effect")) return { content: "You did it!" };
+      return call("finish_with_message_effect", { effect: "confetti", text: "You did it!" });
+    },
+  });
+  const prompt = "I finished my first marathon.";
+  assert.equal(await assistant.reply(initialState(), prompt, {}), "You did it!");
+  assert.deepEqual(await assistant.reply(initialState(), prompt, { messageEffects: true }), {
+    messageEffect: { effect: "confetti", text: "You did it!" },
+  });
+});
+
+test("native effect delivery falls back only when the transport confirms no dispatch", async t => {
+  for (const [enabled, outcome, expected] of [
+    [true, "accepted", []], [true, "not-sent", ["You did it!"]], [true, "unknown", []],
+    [false, "not-sent", ["You did it!"]],
+  ]) await t.test(enabled ? outcome : "disabled independently of Tapbacks", async () => {
+    const state = initialState();
+    state.autonomy = { settings: { tapbacks: false, messageEffects: enabled } };
+    const store = ownerReplayStore(state);
+    const sent = [];
+    let effects = 0;
+    const worker = createWorker({ store, initialOwnerSettlement: state,
+      assistant: { async reply(_state, _text, hooks) {
+        assert.equal(hooks.messageEffects, enabled);
+        return { messageEffect: { effect: "confetti", text: "You did it!" } };
+      } },
+      send: async text => { sent.push(text); },
+      sendEffect: async ({ chatId, rowid, text, effect }) => {
+        ++effects;
+        assert.deepEqual({ chatId, rowid, text, effect }, { chatId: 14, rowid: 6, text: "You did it!", effect: "confetti" });
+        assert.equal((await store.load()).state.cursor, 6);
+        return outcome;
+      },
+    });
+    await worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+    await worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+    assert.equal(effects, enabled ? 1 : 0);
+    assert.deepEqual(sent, expected);
+    const history = (await store.load()).state.history.at(-1).assistant;
+    assert.equal(history.includes("receipt unknown"), outcome === "unknown");
+    assert.equal(history.includes("accepted the confetti effect"), outcome === "accepted");
+  });
+});
+
+test("the native effect waits for typing cleanup and checks the preference again", { timeout: 2000 }, async () => {
+  const state = initialState();
+  state.autonomy = { settings: { tapbacks: false, messageEffects: true } };
+  const store = ownerReplayStore(state);
+  const cleaning = Promise.withResolvers();
+  const cleaned = Promise.withResolvers();
+  const sent = [];
+  const effects = [];
+  const worker = createWorker({
+    store, initialOwnerSettlement: state,
+    assistant: { async reply() { return { messageEffect: { effect: "confetti", text: "You did it!" } }; } },
+    presence: {
+      async noticeOwnerText() {},
+      async stopTyping() { cleaning.resolve(); await cleaned.promise; },
+    },
+    send: async text => { sent.push(text); },
+    sendEffect: async effect => { effects.push(effect); return "accepted"; },
+  });
+  const turn = worker.arrive(6, "I finished my first marathon.", { chatId: 14 });
+  try {
+    await cleaning.promise;
+    await setImmediate();
+    assert.deepEqual(effects, []);
+    assert.deepEqual(sent, []);
+    const current = await store.load();
+    current.state.autonomy.settings.messageEffects = false;
+    await store.save(current.state, current.revision);
+  } finally {
+    cleaned.resolve();
+    await turn;
+  }
+  assert.deepEqual(effects, []);
+  assert.deepEqual(sent, ["You did it!"]);
+});
+
 test("a relevant payment request exposes only a read-only Link handoff", async () => {
   const calls = [];
   const assistant = createAssistant({

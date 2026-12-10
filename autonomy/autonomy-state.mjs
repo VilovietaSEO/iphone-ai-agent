@@ -37,6 +37,7 @@ export const modelsSchema = z.strictObject({
 
 export const settingsSchema = z.strictObject({
   tapbacks: z.boolean().optional(),
+  messageEffects: z.boolean().optional(),
   sweeps: z.boolean().optional(),
   learning: z.boolean().optional(),
   dailyTexts: z.number().int().min(0).max(10).optional(),
@@ -75,7 +76,7 @@ export const settingsSchema = z.strictObject({
 });
 
 export const defaultSettings = {
-  tapbacks: true, sweeps: true, learning: true, dailyTexts: 3, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
+  tapbacks: true, messageEffects: false, sweeps: true, learning: true, dailyTexts: 3, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
   sweepEveryHours: 1, sweepStartHour: 8, sweepEndHour: 17, sweepWeekends: true, deliverFrom: "08:00", deliverUntil: "21:00",
   meetingReminderMinutes: [30, 10], replyReminders: true, meetingPrep: true, meetingDebrief: true,
   interestFollowUps: true, interestsPerDay: 2, goalCheckInEvery: 24, goalStepsPerDay: 144,

@@ -38,6 +38,7 @@ import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
 import { tapbacks } from "../imessage/mac-messages.mjs";
+import { effectText, messageEffectReply } from "../imessage/message-effect.mjs";
 import { readZoomTranscript } from "./read-zoom-transcript.mjs";
 import { runCodeSchema } from "../harness/run-contract.mjs";
 
@@ -63,6 +64,11 @@ const chartTool = {
 const documentTool = {
   name: "format_markdown_document", schema: documentSchema,
   description: "Finish with a formatted document and its caption. Put a meaningful recommendation and question in followUp so they get their own text.",
+};
+const messageEffectTool = {
+  name: "finish_with_message_effect",
+  schema: messageEffectReply,
+  description: "Finish with one short iMessage text and a native effect. Confetti fits a real celebration. Loud fits a playful shouted line. Keep the words clear on their own. Use ordinary text for serious news, receipts, instructions, deadlines, or approvals. Skip the effect if a Tapback already says enough.",
 };
 
 const reportSchema = z.discriminatedUnion("disposition", [
@@ -1020,7 +1026,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       ]);
     if (inspection) for (const message of previous) identify(message, "recent_conversation", undefined, true);
     const request = identify({ role: "user", content: text }, "owner_request");
-    const terminalTools = () => [documentTool, ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
+    const terminalTools = () => [documentTool, ...(hooks?.messageEffects && !tapped ? [messageEffectTool] : []), ...(activeSkills.has("data-viz") ? [chartTool] : []), ...(fileTool && tools.has("computer_setup_file") ? [fileTool] : [])];
     const exchange = buildSkillToolMessages(loadedSkills);
 
     const supported = new Set();
@@ -1111,7 +1117,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       enableHarness(harnessScopes);
       ambient = await harnessOwner.context.read(text, { scopes: harnessScopes, signal });
     }
-    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed, skills: () => [...activeSkills],
+    const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed,
+      messageEffectTransport: hooks?.messageEffectTransport === true, skills: () => [...activeSkills],
       said, talk: () => talk, canStartGoal: () => !hooks?.signal?.aborted && hooks?.canStartGoal?.() !== false });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
     const finish = review ? discretionaryReviewTool : session?.report ?? report;
@@ -1344,6 +1351,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           }
           if (!safeReviewArguments(name, args)) throw new Error("Use a safe search or an exact source ID.");
           const parsed = tool.schema ? tool.schema.parse(args) : args;
+          if (name === messageEffectTool.name) {
+            const composed = effectText({ ...parsed, text: withoutSavedValues(parsed.text) });
+            if (tapped || calls.length !== 1 || !composed) throw new Error("Use a single safe final text for a message effect.");
+            return { messageEffect: composed };
+          }
           if (name === "permission_set_limit") {
             const verdict = await judge?.("standing_permission_limit", JSON.stringify({ ownerText: said(), proposedLimit: parsed.limit }), { signal });
             signal.throwIfAborted();

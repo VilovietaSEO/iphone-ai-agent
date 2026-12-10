@@ -210,3 +210,30 @@ process.stdout.write(JSON.stringify({ status: "sent" }));
   }
   await assert.rejects(access(receipt), { code: "ENOENT" }, "nothing reached Messages for a file that is missing or is not a setup file");
 });
+
+test("Messages effects only reach the native adapter for the current owner in a direct iMessage chat", async t => {
+  const directory = await tempDirectory(t);
+  const owner = "+12025550123";
+  const binary = await executableFixture(directory, "imessage.mjs", `
+const [command, , chat] = process.argv.slice(2);
+if (command === "group") console.log(JSON.stringify({ service: "iMessage", is_group: chat === "8" }));
+else if (command === "history") console.log(JSON.stringify({
+  chat_id: Number(chat), id: 41, is_from_me: false, is_group: false,
+  sender: chat === "9" ? "+12025550199" : ${JSON.stringify(owner)},
+}));
+else process.exit(1);
+`);
+  const calls = [];
+  const messages = macMessages(binary, owner, {
+    async sendNativeEffect(request) { calls.push(request); return "accepted"; },
+  });
+  assert.equal(macMessages(binary, owner).sendEffect, undefined);
+  const request = { chatId: 7, rowid: 41, text: "You did it!", effect: "confetti" };
+  assert.equal(await messages.sendEffect({ ...request, chatId: 8 }), "not-sent");
+  assert.equal(await messages.sendEffect({ ...request, chatId: 9 }), "not-sent");
+  assert.equal(await messages.sendEffect({ ...request, rowid: 40 }), "not-sent");
+  assert.equal(await messages.sendEffect({ ...request, effect: "unknown" }), "not-sent");
+  assert.deepEqual(calls, []);
+  assert.equal(await messages.sendEffect(request), "accepted");
+  assert.deepEqual(calls, [{ ...request, owner, signal: undefined }]);
+});
