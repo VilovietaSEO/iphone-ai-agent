@@ -96,7 +96,10 @@ export function judge(item, g, { now, zone, window = gateLimits.window, limits =
     return (g.prepared ?? 0) < limits.preparedBudget ? { action: "send", reason: "prepared" }
       : { action: "rollup", reason: "daily budget" };
   }
-  if ((g.sent ?? 0) >= limits.dailyBudget) return { action: item.offerIds ? "hold" : "rollup", reason: "daily budget" };
+  if ((g.sent ?? 0) >= limits.dailyBudget) {
+    // Review text is tied to this slot and must not outlive its evidence.
+    return { action: item.offerIds || item.reviewSlot !== undefined ? "hold" : "rollup", reason: "daily budget" };
+  }
   return { action: "send", reason: "clear" };
 }
 
@@ -130,7 +133,10 @@ export function submit(state, { kind, message, key, urgent = false, expiresAt, d
     const index = Math.max(0, rest.findIndex(held => !held.urgent));
     const [removed] = rest.splice(index, 1);
     if (removed.offerIds) settleOffers(state, removed.offerIds, "stale", "The proactive queue was full.");
-    else roll(g, removed.message);
+    else if (removed.reviewSlot !== undefined) {
+      const review = reviewReceipt(state, removed);
+      if (review) Object.assign(review, { outcome: "skipped", reason: "queue_full" });
+    } else roll(g, removed.message);
   }
   g.outbox = [...rest, item];
   return true;
@@ -159,10 +165,7 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
       kept.push(item);
       continue;
     }
-    if (action === "rollup") {
-      roll(g, item.message);
-      if (review) Object.assign(review, { delivery: "batched", deliveryAt: now });
-    }
+    if (action === "rollup") roll(g, item.message);
     else if (action === "hold" || (!item.urgent && routineSent)) kept.push(item);
     else {
       send.push(item);
