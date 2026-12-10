@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Treat a shared Maps pin as a reference for the current request. Require separate, fresh evidence before describing it as the owner’s current location.
+
 ## [0.38.2] - 2026-12-09
 
 ### Fixed

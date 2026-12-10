@@ -12,7 +12,7 @@ import { learnPackets, learningInstructions } from "./learn-packets.mjs";
 import { contextPacketSpecs, packetNames, packetSkillName } from "./packet-registry.mjs";
 import { plainSystemText } from "./plain-prompt.mjs";
 import { renderPackets } from "./render-packets.mjs";
-import { dependencyRule, recallRule, systemText } from "./system-text.mjs";
+import { dependencyRule, locationEvidenceRule, recallRule, systemText } from "./system-text.mjs";
 
 test("systemText is a non-empty string with no date, time or year in it", () => {
   assert.equal(typeof systemText, "string");
@@ -43,6 +43,15 @@ test("both system prompts tell the agent to make verified dependency fixes repro
   for (const prompt of [systemText, plainSystemText]) {
     assert.equal(prompt.split(dependencyRule).length, 2);
   }
+});
+
+test("both prompts distinguish a shared place from an authorized current observation", () => {
+  for (const prompt of [systemText, plainSystemText]) {
+    assert.equal(prompt.split(locationEvidenceRule).length, 2);
+  }
+  assert.match(locationEvidenceRule, /A pin can point anywhere/u);
+  assert.match(locationEvidenceRule, /observation time and sufficient accuracy/u);
+  assert.match(locationEvidenceRule, /out of standing memory, background reviews/u);
 });
 
 test("systemText names every packet skill", () => {

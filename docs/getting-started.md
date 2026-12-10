@@ -297,6 +297,10 @@ Thorbit is a paid website growth service from the people who built this assistan
 - **Connecting as a customer.** Thorbit gives each customer one key. Text the assistant "connect Thorbit with this key" followed by the key from Thorbit, once. From then on it can read what Thorbit has done for your site, read your Reviews comments, Inbox and progress, and send the team a reply when you ask for one. The key is kept on your Mac, in the assistant's data folder. "Disconnect Thorbit" forgets it.
 - **Switching it off.** Put `EA_THORBIT=0` in your settings file, `~/.config/aa-personal-assistant/env`, and restart the assistant. That removes the Thorbit offer, data and Reviews tools and the Thorbit skill. If you had connected a key, text "disconnect Thorbit" before you switch it off.
 
+## Use a place in a request
+
+Send an Apple Maps link in the same text as the request, such as “Use this park as the starting point for lunch options.” A map link supplies a place reference. If you want help based on where you are right now, tell iPhone Agent the current area or nearest landmark. It can use the location you state for that request. Texts you send follow normal conversation retention.
+
 ## Stopping, updating and removing it
 
 - **Stop:** close the assistant's Terminal window.
