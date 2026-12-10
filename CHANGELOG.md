@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-09
+
 ### Added
 
 - Ask the assistant to forget saved information in Messages. It previews the scope, checks your confirmation in the same chat, and verifies the cleanup before reporting success.
