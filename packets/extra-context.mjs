@@ -150,7 +150,7 @@ export function buildTail({ state: source, now, zone, task: runRequest, records 
       [item.title, item.due && `due ${item.due}`, item.note?.slice(0, 130), `id ${item.id}`].filter(Boolean).join(" · "))),
     (!runRequest?.discretionaryReview || settings.interestFollowUps) ? block("Things he said he is interested in", interests.filter(item => item.status !== "dismissed").slice(0, 8).map(item =>
       `${item.title}: ${interestStatus(item)}. He said: “${item.quote.slice(0, 160)}”`)) : null,
-    runRequest?.discretionaryReview ? block("Dropped interests to leave alone", interests.filter(item => item.status === "dismissed").slice(-8)
+    runRequest?.discretionaryReview ? block("Dropped interests to leave alone", interests.filter(item => item.status === "dismissed").slice(0, 8)
       .map(item => JSON.stringify(item.title))) : null,
     block(`People waiting on Alex's reply (${openReplies(a.replies).filter(item => !item.kind).length})`, openReplies(a.replies).filter(item => !item.kind).slice(0, 14).map(item =>
       [item.who, item.about, `${item.level.replace("_", " ")}: ${levelMeaning[item.level]}`, `waiting since ${moment(item.since, zone)}`,

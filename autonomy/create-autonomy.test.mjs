@@ -5333,6 +5333,68 @@ test("daytime review status reports its next local slot and respects pause witho
   assert.equal(paused.recent[0].outcome, "quiet");
 });
 
+test("daytime review retries an unsaved claim once it can read current state again", async () => {
+  const slot = Date.parse("2026-12-09T16:00:00Z");
+  const fixture = lifecycleFixture({ at: slot, mail: false, discretionaryReviews: true });
+  let failClaim = true;
+  fixture.beforeSave = state => {
+    if (failClaim && state.autonomy?.discretionaryReviews?.at(-1)?.outcome === "started") {
+      failClaim = false;
+      throw new Error("Fixture could not save the review claim");
+    }
+  };
+  fixture.script.push(call("report_discretionary_review", { disposition: "quiet", reason: "already_handled" }));
+  const loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  assert.equal((await fixture.read()).state.autonomy.discretionaryReviews, undefined);
+  assert.equal(fixture.saves.length, 1);
+  await loop.tick();
+  assert.equal(fixture.saves.length, 1, "retry waits for the backoff");
+  fixture.at += minute;
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.deepEqual((await fixture.read()).state.autonomy.discretionaryReviews, [
+    { slot, outcome: "quiet", reason: "already_handled", sources: [], finishedAt: fixture.at },
+  ]);
+  assert.equal(fixture.script.length, 0);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
+test("daytime review never repeats a claim after an ambiguous save already committed", async () => {
+  const slot = Date.parse("2026-12-09T16:00:00Z");
+  const fixture = lifecycleFixture({ at: slot, mail: false, discretionaryReviews: true });
+  fixture.afterSave = state => {
+    if (state.autonomy?.discretionaryReviews?.at(-1)?.outcome === "started") {
+      throw new Error("Fixture lost the save acknowledgment");
+    }
+  };
+  let runs = 0;
+  fixture.beforeRun = () => { runs++; };
+  const loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  fixture.at += minute;
+  await loop.tick();
+  await fixture.background;
+  assert.deepEqual((await fixture.read()).state.autonomy.discretionaryReviews, [{ slot, outcome: "started" }]);
+  assert.equal(fixture.saves.length, 1);
+  assert.equal(runs, 0);
+  assert.deepEqual(fixture.deliveries, []);
+});
+
+test("daytime review sees the most recent dropped interests when context is full", () => {
+  const state = fresh();
+  state.autonomy = { interests: Array.from({ length: 9 }, (_, index) => ({
+    id: gateFixtureId(index + 1), title: `Dropped fixture ${index}`, quote: "Drop this one.",
+    at: morning - (10 - index) * minute, status: "dismissed",
+  })) };
+  const tail = buildTail({ state, now: morning, zone, task: { discretionaryReview: true } });
+  assert.match(tail, /Dropped interests to leave alone\n- "Dropped fixture 8"/);
+  assert.doesNotMatch(tail, /Dropped fixture 0/);
+});
+
 test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
   const report = (fields) => call("report_discretionary_review", fields, "result");
   const quiet = { disposition: "quiet", reason: "no_material_change" };

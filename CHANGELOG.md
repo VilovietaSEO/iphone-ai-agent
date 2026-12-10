@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.2] - 2026-12-10
+
+### Fixed
+
+- Daytime reviews retry a failed start within the same slot and keep the most recently dropped interests in view.
+
 ## [0.39.1] - 2026-12-09
 
 ### Fixed
