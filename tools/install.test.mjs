@@ -230,6 +230,24 @@ test("Chrome setup detects a broken executable and repairs the Homebrew cask", a
   assert.doesNotThrow(() => run("chrome_runtime_ready", chrome));
 });
 
+test("Chromium repair replaces cached files using the installed Playwright CLI", async t => {
+  const root = await mkdtemp(join(tmpdir(), "aa-playwright-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const playwright = join(root, "node_modules", "playwright");
+  const runtime = fileURLToPath(new URL("./runtime-path.sh", import.meta.url));
+  await mkdir(playwright, { recursive: true });
+  await writeFile(join(playwright, "package.json"), JSON.stringify({
+    name: "playwright", exports: { "./package.json": "./package.json" },
+  }));
+  await writeFile(join(playwright, "cli.js"), `
+    if (JSON.stringify(process.argv.slice(2)) !== '["install","--force","chromium"]') process.exit(9);
+    console.log("replacement requested");
+  `);
+  assert.equal(execFileSync("/bin/bash", ["-c", '. "$1"; repair_playwright_chromium', "browser repair", runtime], {
+    cwd: root, encoding: "utf8",
+  }).trim(), "replacement requested");
+});
+
 test("package readiness checks every dependency declared by an installed package", async t => {
   const root = await mkdtemp(join(tmpdir(), "aa-package-readiness-"));
   t.after(() => rm(root, { recursive: true, force: true }));

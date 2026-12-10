@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.11] - 2026-12-10
+
+### Fixed
+
+- Mac setup replaces a broken Playwright Chromium download and verifies that the replacement launches. Startup also checks that the Apple Git required by local skills can run.
+
 ## [0.39.10] - 2026-12-10
 
 ### Changed
