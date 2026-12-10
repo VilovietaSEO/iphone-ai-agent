@@ -140,6 +140,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
   let condensing;
   let running;
   const pendingOwnerRows = new Set();
+  let latestOwnerArrival;
   const pendingApprovalRevocations = new Set();
   let highestOfferedOwnerRow = 0;
   let approvalFocus;
@@ -200,6 +201,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     deadline.signal.throwIfAborted();
     try {
       if (rows) {
+        if (latestOwnerArrival !== undefined) loop?.ownerSpoke(state, latestOwnerArrival);
         const { cursor, settledOwnerRows } = settleOwnerRows(state, pendingOwnerRows, rows, highestOfferedOwnerRow);
         if (settledOwnerRows.length > maxSettledOwnerRows) throw new Error("Owner row settlement exceeds its receipt limit.");
         state.cursor = cursor;
@@ -365,7 +367,8 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
     return receipt;
   }
 
-  const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false, hasPendingOwnerMessages: () => pendingOwnerRows.size > 0 });
+  const loop = autonomy?.attach({ store, serial, assistant, deliver: deliverUnprompted, mail: false, hasPendingOwnerMessages: () => pendingOwnerRows.size > 0,
+    latestOwnerMessageAt: () => latestOwnerArrival, trackBackground: track, reviewSignal: captureShutdown.signal });
 
   let agentNotices;
   function notifyFinishedAgents() {
@@ -620,7 +623,7 @@ export function createWorker({ store, assistant, send, now = Date.now, log = () 
 ${link}`);
       return;
     }
-    loop?.ownerSpoke(workerState);
+    loop?.ownerSpoke(workerState, latestOwnerArrival);
     if (autonomy && workerState.proactivePreference) await autonomy.adoptPreference(workerState).catch(() => log("The saved preference could not be moved into the preferences note."));
     await transcript?.seed(workerState.history).catch(() => log("The conversation transcript could not be seeded."));
     deadline.signal.throwIfAborted();
@@ -973,6 +976,7 @@ ${link}`);
       pendingOwnerRows.delete(rowid);
       return;
     }
+    latestOwnerArrival = Math.max(latestOwnerArrival ?? 0, now());
     const credential = credentialIntake && credentialEntry(text);
     if (credential) return serial(async () => {
       const { state, revision } = await store.load();

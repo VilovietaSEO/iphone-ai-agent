@@ -87,6 +87,26 @@ export function firstInstantAtWallTime(target, zone) {
   return Math.min(...matches);
 }
 
+const reviewHours = [9, 11, 13, 15, 17, 19];
+const hourMs = 3_600_000;
+
+export function discretionaryReviewSlot(at, zone) {
+  const wall = wallTime(at, zone);
+  const hour = new Date(wall).getUTCHours();
+  return reviewHours.includes(hour) ? at - (wall % hourMs) - (at % 1000) : null;
+}
+
+export function nextDiscretionaryReviewSlot(after, zone) {
+  const midnight = new Date(wallTime(after, zone)).setUTCHours(0, 0, 0, 0);
+  for (const date of [midnight, midnight + day]) {
+    for (const hour of reviewHours) {
+      const instant = firstInstantAtWallTime(date + hour * hourMs, zone);
+      if (Number.isFinite(instant) && instant > after) return instant;
+    }
+  }
+  return null;
+}
+
 export function nextOccurrence(task, after, zone) {
   const initial = Date.parse(task.firstAt);
   if (initial > after) return initial;

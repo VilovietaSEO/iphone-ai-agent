@@ -123,7 +123,7 @@ async function started(options = {}) {
   return { autonomy, mcp, tick: ms => { clock += ms; }, set: at => { clock = at; } };
 }
 
-function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), memoryPort, dataDir, mail = true, judge = async name => name === "fact" ? "fact" : null } = {}) {
+function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fakeVault(), memoryPort, dataDir, mail = true, discretionaryReviews = false, judge = async name => name === "fact" ? "fact" : null } = {}) {
   const seeded = structuredClone(initial);
   const a = seeded.autonomy ??= {};
   a.settings = { sweeps: false, learning: false, meetingReminderMinutes: [], replyReminders: false, meetingPrep: false,
@@ -151,12 +151,13 @@ function lifecycleFixture({ initial = fresh(), at = lifecycleInstant, mcp = fake
       return reply;
     };
     const autonomy = createAutonomy({ mcp, memoryPort, vault: memoryPort ? "Private" : undefined, zone, dataDir, now, complete, judge,
-      log: line => fixture.logs.push(line) });
+      log: line => fixture.logs.push(line), discretionaryReviews });
     fixture.autonomy = autonomy;
     await autonomy.start();
     const assistant = createAssistant({ mcp, zone, now, complete, autonomy, statePath: "fixture/autonomy-state" });
     let tail = Promise.resolve();
-    const loop = autonomy.attach({ store, mail, serial: job => {
+    const loop = autonomy.attach({ store, mail, trackBackground: job => { fixture.background = job; return job; },
+      latestOwnerMessageAt: () => fixture.ownerArrival, hasPendingOwnerMessages: () => fixture.pendingOwnerMessage === true, serial: job => {
       const next = tail.then(job);
       tail = next.catch(() => {});
       return next;
@@ -5226,4 +5227,116 @@ test("Messages offers combine grounded help, recheck a resolved dependency, and 
   saved = (await home.store.load()).state;
   assert.equal(saved.autonomy.offers[1].status, "accepted");
   assert.deepEqual(reads.sort(), ["gmail_get_thread", "gmail_get_thread", "slack_search_messages", "slack_search_messages", "slack_search_messages"]);
+});
+
+test("daytime review status reports its next local slot and respects pause without changing work", async () => {
+  const initial = fresh();
+  initial.autonomy = { discretionaryReviews: [{ slot: Date.parse("2026-03-07T22:00:00Z"), outcome: "quiet", reason: "already_handled" }] };
+  const fixture = lifecycleFixture({ initial, at: Date.parse("2026-03-08T03:05:00Z"), mail: false, discretionaryReviews: true });
+  await fixture.restart();
+  const overnight = await fixture.status("reviews");
+  assert.equal(overnight.status, "enabled");
+  assert.match(overnight.next, /Mar 8.*9:00 AM/iu);
+  assert.equal(overnight.due, null);
+  assert.equal(overnight.recent[0].reason, "already_handled");
+
+  fixture.at = Date.parse("2026-03-08T15:05:00Z");
+  const morning = await fixture.status("reviews");
+  assert.match(morning.due, /Mar 8.*9:00 AM/iu);
+  assert.match(morning.next, /Mar 8.*11:00 AM/iu);
+  const schedule = (await fixture.status("schedules")).builtIn.find(item => item.what === "Discretionary reviews");
+  assert.equal(schedule.next, morning.next);
+  assert.equal(fixture.saves.length, 0);
+  assert.deepEqual(fixture.deliveries, []);
+
+  const { state, revision } = await fixture.read();
+  state.autonomy.paused = true;
+  await fixture.save(state, revision);
+  const paused = await fixture.status("reviews");
+  assert.deepEqual([paused.status, paused.due, paused.next], ["paused", null, null]);
+  assert.equal(paused.recent[0].outcome, "quiet");
+});
+
+test("daytime review receipts preserve quiet and incomplete reasons and text one actionable finding", async t => {
+  const report = (fields) => call("report_discretionary_review", fields, "result");
+  const quiet = { disposition: "quiet", reason: "no_material_change" };
+  const finding = { disposition: "look", evidence: ["source"], eventKey: "fixture changed",
+    message: "The benchmark now includes the long-input case.",
+    nextStep: "I can run our sample against that baseline." };
+  const options = [
+    { name: "quiet after successful read", source: { ok: true, pages: [] }, decision: quiet, outcome: "quiet", reason: "no_material_change" },
+    { name: "unavailable source", source: { ok: false, error: "Fixture unavailable" }, decision: quiet, outcome: "incomplete", reason: "source_unavailable" },
+    { name: "verified offer", source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, outcome: "queued", reason: "useful_finding", delivery: "accepted" },
+    { name: "uncertain transport does not count as accepted or resend after restart",
+      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, outcome: "queued", reason: "useful_finding", delivery: "unknown" },
+    { name: "daily limit batches the finding without a standalone send",
+      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, outcome: "queued", reason: "useful_finding", delivery: "batched" },
+    { name: "new owner text withdraws a queued offer", source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, newerText: true, outcome: "skipped", reason: "new_owner_activity" },
+    { name: "an arrival while the review is reading withdraws the proposed text",
+      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, ownerArrivalDuringRead: true, outcome: "skipped", reason: "new_owner_activity" },
+    { name: "new owner text after the delivery claim withdraws it before dispatch",
+      source: { ok: true, pages: [{ text: "The benchmark now includes the long-input case." }] },
+      decision: finding, ownerTextAtClaim: true, outcome: "skipped", reason: "new_owner_activity" },
+  ];
+  for (const example of options) await t.test(example.name, async () => {
+    const mcp = fakeVault();
+    mcp.reads = [{ name: "extract_url", description: "Read the source", inputSchema: {
+      type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false,
+    } }];
+    const priorCall = mcp.call;
+    mcp.call = (name, args) => name === "extract_url" ? Promise.resolve(example.source) : priorCall(name, args);
+    const initial = fresh();
+    if (example.delivery === "batched") initial.autonomy = { settings: { dailyTexts: 0 } };
+    const fixture = lifecycleFixture({ initial, at: Date.parse("2026-12-09T16:00:00Z"), mail: false, mcp, discretionaryReviews: true });
+    if (example.delivery === "unknown") fixture.deliver = async () => "unknown";
+    if (example.ownerArrivalDuringRead) {
+      const fetch = mcp.call;
+      mcp.call = (name, args) => {
+        if (name === "extract_url") {
+          fixture.at += 1000;
+          fixture.ownerArrival = fixture.at;
+        }
+        return fetch(name, args);
+      };
+    }
+    if (example.ownerTextAtClaim) fixture.afterSave = state => {
+      if (state.autonomy?.discretionaryReviews?.[0]?.delivery === "attempted") {
+        fixture.pendingOwnerMessage = true;
+      }
+    };
+    fixture.script.push(call("extract_url", { url: "https://example.com/benchmark" }, "source"), report(example.decision));
+    const loop = await fixture.restart();
+    await loop.tick();
+    await fixture.background;
+    if (example.newerText) {
+      assert.equal((await fixture.read()).state.autonomy.discretionaryReviews[0].outcome, "queued");
+      fixture.at += 1000;
+      fixture.ownerArrival = fixture.at;
+    }
+    await loop.tick();
+    const saved = (await fixture.read()).state.autonomy.discretionaryReviews;
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].outcome, example.outcome);
+    assert.equal(saved[0].reason, example.reason);
+    assert.equal(saved[0].delivery, example.delivery);
+    const projected = (await fixture.status("schedules")).builtIn.find(item => item.what === "Discretionary reviews");
+    assert.equal(projected.recent[0].reason, example.reason);
+    assert.equal(projected.recent[0].delivery, example.delivery);
+    const standalone = ["accepted", "unknown"].includes(example.delivery);
+    assert.deepEqual(fixture.deliveries.map(item => item.text), standalone
+      ? [finding.message + "\n\n" + finding.nextStep] : []);
+    if (standalone) {
+      const [attempt] = fixture.deliveries;
+      assert.equal(attempt.state.autonomy.discretionaryReviews[0].delivery, "attempted");
+      assert.equal(saved[0].deliveryAt, fixture.at);
+      const resumed = await fixture.restart();
+      await resumed.tick();
+      assert.equal(fixture.deliveries.length, 1);
+    }
+  });
 });

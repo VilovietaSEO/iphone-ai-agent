@@ -670,6 +670,7 @@ Settings live in one file on the Mac, `~/.config/aa-personal-assistant/env`, one
 | --- | --- | --- |
 | `EA_TIME_ZONE` | Your time zone, as an IANA name. Schedules and quiet hours use it. | `America/Denver` |
 | `EA_AUTONOMY` | 1 lets the assistant work without being asked: hourly checks, the morning rundown, the nightly tidy-up, background jobs and learning what you prefer. Leave it out and the assistant only answers texts and runs reminders. | `1` |
+| `EA_DISCRETIONARY_REVIEWS` | 1 lets the assistant work without being asked: hourly checks, the morning rundown, the nightly tidy-up, background jobs and learning what you prefer. Leave it out and the assistant only answers texts and runs reminders. | `1` |
 | `EA_PRESENCE` | 1 has the assistant open your conversation in Messages when you text it, which marks your text as read and lets a tapback find it, and shows the typing dots while it works. "read" does the first two without the dots. It works by using the Messages window, so this Mac must stay unlocked, on that login, with Messages open, and Terminal needs Accessibility and Automation for Messages and System Events. Read receipts also need Send Read Receipts turned on in Messages. Leave it out on a Mac you also use yourself. | `1` |
 | `EA_TAPBACK` | 1 lets the assistant react to your texts with a tapback. | `1` |
 

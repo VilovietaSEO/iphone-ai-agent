@@ -129,6 +129,7 @@ Looking at a picture sends it to your selected model and bills your provider acc
 | Setting | Value | What it does |
 | --- | --- | --- |
 | `EA_AUTONOMY` | `1` | Hourly checks, the morning rundown, the nightly tidy-up, background jobs and learning what you prefer. Leave the line out and it only answers texts and runs reminders. |
+| `EA_DISCRETIONARY_REVIEWS` | Off unless set to `1` | Run read-only reviews at 9 a.m., 11 a.m., 1 p.m., 3 p.m., 5 p.m. and 7 p.m. in your time zone. Ask in Messages what a review found or why it stayed quiet. |
 | `EA_TIME_ZONE` | An IANA name such as `America/Denver` | Schedules and quiet hours use it. |
 
 With this on, scheduled tasks and its own background runs can use tools that change things or cost credits when the run calls for it. Tell it "always check with me before …" for anything you want held.

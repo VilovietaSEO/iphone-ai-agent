@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-09
+
+### Added
+
+- Enable six read-only daytime reviews with `EA_DISCRETIONARY_REVIEWS=1`. The assistant looks for a verified finding that could affect current work or a decision, and stays quiet when it finds none.
+- Ask in Messages why a daytime review stayed quiet, what it checked, or when it will run again. The assistant answers from its saved receipts.
+
 ## [0.35.2] - 2026-12-09
 
 ### Fixed
