@@ -13,12 +13,17 @@ const deliveryOutcome = z.enum(["attempted", "accepted", "unknown"]);
 const gateMeetings = z.array(z.strictObject({ start: at, end: at })).max(24);
 export const calendarCoverageMs = 18 * 60 * 60_000;
 
+export const quietReviewReason = z.enum(["no_open_question", "already_handled", "no_material_change", "not_actionable"]);
+const reviewReason = z.enum([...quietReviewReason.options, "source_unavailable", "evidence_missing", "decision_missing",
+  "review_failed", "review_timed_out", "useful_finding", "new_owner_activity", "window_expired", "queue_full", "already_sent"]);
+
 export const messageKinds = ["did", "look", "decide", "prepared", "alert", "watch"];
 
 const outboxItem = z.strictObject({
   id: z.uuid(), key, kind: z.enum(messageKinds),
   message: z.string().min(1).max(1200), urgent: z.boolean(),
   createdAt: at, expiresAt: at.optional(),
+  reviewSlot: at.optional(),
   offerIds: z.array(z.uuid()).min(1).max(2).optional(),
   document: z.strictObject({ title: z.string().min(1).max(100), markdown: z.string().min(1).max(8000) }).optional(),
 });
@@ -120,6 +125,15 @@ export const autonomySchema = z.strictObject({
     day: z.iso.date(), edits: z.number().int().nonnegative(), crm: z.number().int().nonnegative(),
   }).optional(),
   upkeep: z.strictObject({ lastSlot: at.optional(), lastSummary: text(300).optional() }).optional(),
+  discretionaryReviews: z.array(z.strictObject({
+    slot: at,
+    outcome: z.enum(["started", "quiet", "queued", "incomplete", "interrupted", "skipped"]),
+    finishedAt: at.optional(),
+    sources: z.array(text(60)).max(8).optional(),
+    reason: reviewReason.optional(),
+    delivery: z.enum(["attempted", "accepted", "unknown", "batched"]).optional(),
+    deliveryAt: at.optional(),
+  })).max(12).optional(),
   goalDay: z.strictObject({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), steps: z.number().int().nonnegative() }).optional(),
   nightly: z.strictObject({
     lastDate: z.iso.date().optional(), slot: z.number().int().min(0).max(13).optional(),

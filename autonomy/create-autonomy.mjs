@@ -27,7 +27,7 @@ import { buildTail, compose, describeSettings, runHeader } from "../packets/extr
 import { recentTalk } from "../permission/create-judge.mjs";
 import { goAheadKind, goAheadVerdict, standingRules } from "../permission/create-go-ahead.mjs";
 import { availabilityMeetings, deliveryWindow, eventKey, localDay, rollUp, submit } from "./unprompted-text-gate.mjs";
-import { isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
+import { discretionaryReviewSlot, isFutureScheduleStart, maxAutonomousSchedules, maxScheduledTasks, nextDiscretionaryReviewSlot, scheduleCapacityError, scheduleFields, wallTime } from "./schedules.mjs";
 import { recordActivity } from "./todos.mjs";
 import { canDraftSkills, draftSkill, skillDraftSchema } from "../skill-system/skills.mjs";
 import { callsTools, chooseModel, describeModel, matchModels, modelReference, sharedModelCatalog, skillModels, smallContext, usualModelChoice, validModelId } from "../models/model-choice.mjs";
@@ -155,8 +155,8 @@ const modelsRequest = z.strictObject({
 });
 const readyTool = { type: "function", function: { name: "ready", description: "Report readiness.", parameters: z.toJSONSchema(z.strictObject({}), { io: "input" }) } };
 const statusRequest = z.strictObject({
-  section: z.enum(["overview", "texts", "schedules", "notes"]).optional()
-    .describe("overview: cadence, next and last runs, today's budget, and current goal progress, next action and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes."),
+  section: z.enum(["overview", "texts", "schedules", "notes", "reviews"]).optional()
+    .describe("overview: cadence, next and last runs, today's budget, and current goal progress, next action and delivery receipts. texts: admitted, accepted, held and batched. schedules: every schedule with its next run. notes: how full each note is and recent changes. reviews: saved discretionary reviews and the next slot."),
 });
 const nightlyReport = z.strictObject({ summary: z.string().trim().min(1).max(400) });
 export const seedUser = ownerContext => ownerContext
@@ -182,7 +182,7 @@ export function sweepSlot(at, zone, settings) {
 }
 
 export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
-  recordDiagnostic,
+  recordDiagnostic, discretionaryReviews = process.env.EA_DISCRETIONARY_REVIEWS === "1",
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
   modelCatalogs = { [defaultProvider]: modelCatalog },
@@ -302,6 +302,24 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
       acceptedToday: accepted.filter(value => localDay(value, zone) === today).length,
       preparedAdmittedToday: gate.day === today ? gate.prepared ?? 0 : 0,
     };
+    function reviewStatus() {
+      const recent = a.discretionaryReviews ?? [];
+      const latest = recent.at(-1);
+      const due = discretionaryReviewSlot(at, zone);
+      const enabled = discretionaryReviews && !a.paused;
+      return {
+        status: !discretionaryReviews ? "disabled" : a.paused ? "paused" : "enabled",
+        next: enabled ? when(nextDiscretionaryReviewSlot(at, zone)) : null,
+        due: enabled && due !== null && (latest?.slot ?? -1) < due ? when(due) : null,
+        recent: recent.slice(-6).map(item => ({
+          slot: when(item.slot), outcome: item.outcome, finished: when(item.finishedAt), sources: item.sources ?? [],
+          ...(item.reason ? { reason: item.reason } : {}),
+          ...(item.delivery ? { delivery: item.delivery, deliveryAt: when(item.deliveryAt) } : {}),
+        })),
+        receiptMeaning: "A queued review is not proof of delivery. Accepted means Messages accepted the send.",
+      };
+    }
+    if (section === "reviews") return reviewStatus();
     if (section === "texts") {
       return {
         ...counts, dailyTexts: settings.dailyTexts, preparedTexts: settings.preparedTexts,
@@ -324,6 +342,8 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
         builtIn: [
           { what: "Upkeep sweeps", runs: settings.sweeps ? `every ${settings.sweepEveryHours === 1 ? "hour" : `${settings.sweepEveryHours} hours`} from ${settings.sweepStartHour}:00 to ${settings.sweepEndHour}:00${settings.sweepWeekends ? "" : ", weekdays"}` : "off",
             last: when(a.upkeep?.lastSlot), changeWith: "autonomy_settings: sweeps, sweepEveryHours, sweepStartHour, sweepEndHour, sweepWeekends" },
+          ...(discretionaryReviews ? [{ what: "Discretionary reviews", runs: "six daytime slots from 8 a.m. to 8 p.m.",
+            ...reviewStatus() }] : []),
           { what: "Nightly consolidation", runs: "once a night between 4 and 7 in the morning", last: a.nightly?.lastDate ?? null, changeWith: "fixed" },
           { what: "Learning from conversations", runs: settings.learning ? "ten minutes after a conversation goes quiet" : "off", changeWith: "autonomy_settings: learning" },
           { what: "Meeting reminders", runs: settings.meetingReminderMinutes.length ? `${settings.meetingReminderMinutes.join(" and ")} minutes before each meeting` : "off",
@@ -695,7 +715,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
             ...(result.item.doneAt ? {} : { nextReminder: moment(result.item.nextAt, zone) }) };
         } }]),
       { name: "self_status", schema: statusRequest,
-        description: "Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. Text admissions count against the budget. Accepted receipts mean Messages confirmed acceptance. Held texts and batched work are listed separately.",
+        description: "Read your cadence, schedules, note sizes, goal results and recent text delivery receipts without a lookup. Text admissions count against the budget. Accepted receipts mean Messages confirmed acceptance. Held texts and batched work are listed separately. Use reviews for discretionary daytime review receipts and the next slot.",
         run: ({ section }) => status(state, section) },
       { name: "models", schema: modelsRequest,
         description: "Look up the AI models this assistant can use. Search by maker or model family for exact model names, prices, context and image support. Use provider to inspect another configured provider. With no query it shows suggested models, the usual model and each skill's choice.",
@@ -1063,7 +1083,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
     return attachBackgroundLoop(options, {
       now, zone, log, recordDiagnostic, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
-      captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
+      captureRecentMemory, readRecentMemoryPending, recentMemorySignal, discretionaryReviews,
       minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
       interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure,
       runResearchItem: ({ settings, ...scope }) => researchWorker({ ...scope,

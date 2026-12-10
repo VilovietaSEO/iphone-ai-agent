@@ -19,6 +19,11 @@ export const eventKey = value => createHash("sha256").update(String(value).trim(
 const local = (now, zone) => new Date(wallTime(now, zone));
 export const localDay = (now, zone) => local(now, zone).toISOString().slice(0, 10);
 
+export function reviewReceipt(state, item) {
+  return item.reviewSlot === undefined ? undefined
+    : state.autonomy?.discretionaryReviews?.find(review => review.slot === item.reviewSlot && review.outcome === "queued");
+}
+
 const minutesOf = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
 export const deliveryWindow = settings => {
   const { deliverFrom, deliverUntil } = { deliverFrom: "08:00", deliverUntil: "21:00", ...settings };
@@ -111,11 +116,11 @@ export function settleOffers(state, ids, status, reason) {
   for (const offer of offersFor(state, ids)) Object.assign(offer, { status, ...(reason ? { reason } : {}) });
 }
 
-export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds }, { now, zone }) {
+export function submit(state, { kind, message, key, urgent = false, expiresAt, document, offerIds, reviewSlot }, { now, zone }) {
   const g = gateOf(state, now, zone);
   if (g.keys.some(told => told.key === key)) return false;
   const item = { id: randomUUID(), key, kind, message: message.trim().slice(0, 1200), urgent, createdAt: now,
-    ...(expiresAt ? { expiresAt } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}) };
+    ...(expiresAt ? { expiresAt } : {}), ...(document ? { document } : {}), ...(offerIds ? { offerIds } : {}), ...(reviewSlot === undefined ? {} : { reviewSlot }) };
   const rest = g.outbox.filter(held => held.key !== key);
   while (document && rest.filter(held => held.document).length >= 3) {
     roll(g, rest.splice(rest.findIndex(held => held.document), 1)[0].message);
@@ -144,7 +149,9 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
   let routineSent = false;
   for (const item of [...g.outbox].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.createdAt - b.createdAt)) {
     const { action, reason } = judge(item, g, { now, zone, window: window ?? deliveryWindow(settingsOf(state)), limits: limitsOf(state), meetings });
+    const review = reviewReceipt(state, item);
     if (action === "drop") {
+      if (review) Object.assign(review, { outcome: "skipped", reason: reason === "expired" ? "window_expired" : "already_sent" });
       if (item.offerIds) settleOffers(state, item.offerIds, "stale", reason);
       continue;
     }
@@ -152,10 +159,14 @@ export function release(state, { now, zone, window, canReleaseOffer = () => fals
       kept.push(item);
       continue;
     }
-    if (action === "rollup") roll(g, item.message);
+    if (action === "rollup") {
+      roll(g, item.message);
+      if (review) Object.assign(review, { delivery: "batched", deliveryAt: now });
+    }
     else if (action === "hold" || (!item.urgent && routineSent)) kept.push(item);
     else {
       send.push(item);
+      if (review) Object.assign(review, { delivery: "attempted", deliveryAt: now });
       if (!item.urgent) routineSent = true;
       g.keys = [...g.keys, { key: item.key, at: now }].slice(-120);
       if (item.kind === "prepared") g.prepared = (g.prepared ?? 0) + 1;
@@ -176,9 +187,9 @@ export function settleGateDelivery(state, deliveryKey, outcome, at) {
   return true;
 }
 
-export function ownerSpoke(state, { now, zone }) {
+export function ownerSpoke(state, { now, zone, at = now }) {
   const g = gateOf(state, now, zone);
-  g.lastOwnerAt = now;
+  g.lastOwnerAt = Math.max(g.lastOwnerAt ?? 0, at);
   g.log = g.log.map(entry => now - entry.at <= gateLimits.replyWindowMs ? { ...entry, replied: true } : entry);
 }
 

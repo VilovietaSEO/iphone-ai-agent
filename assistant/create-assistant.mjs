@@ -33,7 +33,7 @@ import { previewTools } from "../preview/preview-tool.mjs";
 import { createLargeResultGate } from "./create-large-result-gate.mjs";
 import { continuationReadScope, createBackgroundContinuation, isContinuationRead } from "./continue-in-background.mjs";
 import { durableTextIsSafe } from "../durable-memory/check-durable-text.mjs";
-import { settingsOf } from "../autonomy/autonomy-state.mjs";
+import { quietReviewReason, settingsOf } from "../autonomy/autonomy-state.mjs";
 import { chooseModel, refusedByProvider, usualModelChoice, validModelId } from "../models/model-choice.mjs";
 import { recordActivity, todoTools, workingContext } from "../autonomy/todos.mjs";
 import { runtimeExtras } from "../packets/extra-context.mjs";
@@ -53,6 +53,9 @@ const documentSchema = z.strictObject({
 const cloudDraftRequest = /(?:make|create|build|draft|stage|prepare)\b.*\b(?:cloud site|static site|github pages|vercel)/i;
 const sitePublishRequest = /^(?:please\s+)?(?:deploy|publish)(?: (?:it|(?:this|the) (?:page|site|guide)))? (?:live|to production)\b/i;
 const siteProductionPermissionRequest = /^(?:please\s+)?(?:(?:always|stop) (?:deploying|deploy|publishing|publish)\b|(?:allow|revoke) (?:standing )?(?:vercel )?(?:live|production) deploy)/i;
+const reviewStatusTopic = /\b(?:proactive|discretionary|daytime)\s+(?:reviews?|checks?)\b/iu;
+const useNormalAssistant = "USE_NORMAL_ASSISTANT";
+
 const chartTool = {
   name: "make_data_visualization", schema: chartSchema,
   description: "Return a standalone interactive bar or line chart as an HTML attachment, with a data table and PNG download. Use verified values and an attributable source.",
@@ -73,6 +76,22 @@ const reportSchema = z.discriminatedUnion("disposition", [
     evidence: z.array(z.string().min(1).max(160)).min(1).max(8),
   }),
 ]);
+
+const discretionaryReviewTool = {
+  name: "report_discretionary_review",
+  description: "Finish the read-only daytime review. Record why you stayed quiet or report one verified finding with a concrete next step.",
+  schema: z.discriminatedUnion("disposition", [
+    z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason }),
+    z.strictObject({ disposition: z.literal("unavailable") }),
+    z.strictObject({
+      disposition: z.enum(["look", "decide"]),
+      message: z.string().trim().min(1).max(880).describe("What changed, why it matters to the owner, and the original source link when available."),
+      nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
+      eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
+      evidence: z.array(z.string().min(1).max(160)).min(1).max(8),
+    }),
+  ]),
+};
 
 const briefingSchema = z.discriminatedUnion("disposition", [
   z.object({ disposition: z.literal("quiet") }),
@@ -415,7 +434,37 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     }
   }
 
+  async function answerReviewStatus(state, text, hooks) {
+    const receipt = autonomy.status(state, "reviews");
+    const messages = [
+      { role: "system", content: [
+        "Write a brief, natural message for Alex using the supplied saved daytime review receipts.",
+        "Answer only when the entire request is about the saved receipts or the timing of these reviews. If it asks for a new check, a change, or any other work, return exactly " + useNormalAssistant + ".",
+        "Translate the reason into ordinary words. A quiet review sent no text. A queued review is not evidence of a send. Use the next time exactly as supplied and never infer a delivery or source read.",
+      ].join("\n") },
+      { role: "user", content: withoutSavedValues(JSON.stringify({ request: text, timeZone: state.zone, receipt })) },
+    ];
+    const limit = AbortSignal.timeout(12_000);
+    const signal = hooks?.signal ? AbortSignal.any([hooks.signal, limit]) : limit;
+    try {
+      const usual = usualModelChoice(settingsOf(state), defaultProvider);
+      const reply = await complete(messages, [], { ...usual, signal });
+      signal.throwIfAborted();
+      const answer = typeof reply?.content === "string" ? withoutSavedValues(reply.content.trim()) : "";
+      if (answer && answer.length <= 800 && !reply.tool_calls?.length && !/^(?:USE_NORMAL_ASSISTANT|null|undefined)$/iu.test(answer)) return answer;
+    } catch {
+      hooks?.signal?.throwIfAborted();
+    }
+  }
+
   async function turn(state, text, runRequest, hooks) {
+    if (!runRequest && autonomy?.status && text.length <= 600 && reviewStatusTopic.test(text) && durableTextIsSafe(text)) {
+      const answer = await answerReviewStatus(state, text, hooks);
+      if (answer) {
+        log("Answered from saved daytime review receipts.");
+        return answer;
+      }
+    }
     const harnessOwner = !runRequest && hooks?.harnessTurn && hooks.permissionChat === hooks.harnessTurn.chatId ? harness : undefined;
     const harnessScopes = harnessOwner?.context.scopes(text) ?? [];
     let ambient = {};
@@ -429,6 +478,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       description: `Finish this ${promptRunRole ?? "scheduled run"} as quiet, unavailable, or a supported notice. For a notice, provide evidence IDs returned by successful reads.`,
     };
     const todoAllowed = !runRequest;
+    const review = runRequest?.discretionaryReview === true;
+    const reviewSources = new Set(["search_serp", "search_serp_status", "news_search", "extract_url", "extract_url_status",
+      "artifact_read", "report_artifact_read", "youtube_harvest", "youtube_transcribe",
+      "crm_person_search", "crm_person_get", "crm_organization_search", "crm_organization_get", "crm_work_search",
+      "gmail_search_messages", "gmail_get_thread", "gmail_get_message", "slack_search_messages", "slack_get_thread"]);
+    const reviewReads = new Map();
+    let reviewReadIncomplete = false;
+    let reviewEvidenceMissing = false;
+    const safeReviewArguments = (name, args) => {
+      if (!review || !reviewSources.has(name)) return true;
+      const supplied = JSON.stringify(args);
+      return durableTextIsSafe(supplied) && withoutSavedValues(supplied) === supplied;
+    };
+
     const resumedContinuation = runRequest?.category === "goal" && runRequest.goal?.handoff;
     const continuationOwnerText = resumedContinuation ? runRequest.goal.asked : text;
     const discoveredContinuationRead = tool => tool?.kind === "read" && continuationReadScope(continuationOwnerText, tool);
@@ -1032,7 +1095,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const session = autonomy?.session({ state, text, task: runRequest, signal, supported, crmEvidence, onExternalEffect, mayProceed, skills: () => [...activeSkills],
       said, talk: () => talk, canStartGoal: () => !hooks?.signal?.aborted && hooks?.canStartGoal?.() !== false });
     for (const tool of session?.tools ?? []) tools.set(tool.name, tool);
-    const finish = session?.report ?? report;
+    const finish = review ? discretionaryReviewTool : session?.report ?? report;
     const continuedRead = tool => (tool === todoRead || trustedContinuationReads.has(tool)) &&
       continuationReadScope(continuationOwnerText, tool);
     const continuationControls = new Set([loadSkill, searchTools].filter(Boolean));
@@ -1040,7 +1103,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const permittedForContinuation = tool => !resumedContinuation || (continuedRead(tool) ||
       continuationControls.has(tool) || goalLocal.has(tool) || tool === finish);
     const saveOnly = () => !runRequest && isExplicitGoalSave(steered.at(-1) ?? text);
-    const permittedInTurn = tool => permittedForContinuation(tool) &&
+    const permittedInTurn = tool => (!review || tool === finish || tool === searchTools ||
+      (scopedConnectorReads.has(tool) && reviewSources.has(tool.name))) && permittedForContinuation(tool) &&
       (!saveOnly() || ["goal_start", "self_status"].includes(tool.name));
     const continuationArgumentsSafe = (tool, args) => {
       if (!resumedContinuation || (!trustedContinuationReads.has(tool) && !goalLocal.has(tool) && tool !== finish)) return true;
@@ -1212,7 +1276,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         if (!tool || !permittedInTurn(tool) || tool.write || (tool.schema && (tool.readOnly !== true || effect(tool.name)))) continue;
         let args;
         try { args = JSON.parse(call.function.arguments); } catch { continue; }
-        if (!continuationArgumentsSafe(tool, args)) continue;
+        if (!continuationArgumentsSafe(tool, args) || !safeReviewArguments(tool.name, args)) continue;
         if (tool.schema) {
           if (!args || Array.isArray(args) || typeof args !== "object") continue;
           const parsed = tool.schema.safeParse(args);
@@ -1247,6 +1311,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
               content: JSON.stringify({ error: "The arguments do not match the tool's advertised schema. Check the required fields and their types." }) });
             continue;
           }
+          if (!safeReviewArguments(name, args)) throw new Error("Use a safe search or an exact source ID.");
           const parsed = tool.schema ? tool.schema.parse(args) : args;
           if (name === "permission_set_limit") {
             const verdict = await judge?.("standing_permission_limit", JSON.stringify({ ownerText: said(), proposedLimit: parsed.limit }), { signal });
@@ -1278,7 +1343,25 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
           else if (name === finish.name) {
-            if (resumedContinuation && parsed.waitFor) {
+            if (review) {
+              const sources = [...new Set(reviewReads.values())];
+              if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadIncomplete)) {
+                return { disposition: "unavailable", reason: "source_unavailable", sources };
+              }
+              if (parsed.disposition === "quiet") return { disposition: "quiet", reason: parsed.reason, sources };
+              const finalRead = id => reviewReads.has(id) &&
+                !["search_serp", "search_serp_status", "news_search", "youtube_harvest", "crm_person_search",
+                  "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"].includes(reviewReads.get(id));
+              if (["look", "decide"].includes(parsed.disposition) && parsed.evidence?.length &&
+                  parsed.evidence.every(id => reviewReads.has(id)) && parsed.evidence.some(finalRead)) {
+                return { disposition: parsed.disposition, sources,
+                  message: withoutSavedValues(`${parsed.message}
+
+${parsed.nextStep}`), eventKey: parsed.eventKey };
+              }
+              reviewEvidenceMissing = true;
+              result = { error: "Read an exact source supporting the finding and cite its evidence ID. Report unavailable if you could not check it." };
+            } else if (resumedContinuation && parsed.waitFor) {
               result = { error: "Automatic continuations cannot schedule a tool lookup. Save the public job ID, set resumeAfterMinutes, and check it with the corresponding allowed status tool on the next step." };
             } else if (parsed.disposition === "deferred" && runRequest?.category !== "watch") {
               throw new Error("Only watches can defer.");
@@ -1406,6 +1489,11 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
             }
             if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
+              if (review && !upstreamOnly && scopedConnectorReads.has(tool) && result.partial !== true &&
+                  !result.delivery?.artifacts?.length &&
+                  !["pending", "queued", "running", "processing", "failed", "unavailable", "error"].includes(result.status)) {
+                reviewReads.set(call.id, name);
+              }
               if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
                 crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);
               }
@@ -1434,6 +1522,8 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
           const metadata = result && typeof result === "object" && !Array.isArray(result) ? result : { data: result };
           result = { ...metadata, argumentValidation: "upstream-only" };
         }
+        if (review && reviewSources.has(call.function.name) && (result?.error || result?.ok === false || result?.success === false ||
+            result?.delivery?.sourceIsError === true || result?.partial === true || ["failed", "unavailable", "error"].includes(result?.status))) reviewReadIncomplete = true;
         if (call.function.name === "run_code") {
           call.function.arguments = JSON.stringify({ code: "The original code was handled by the private run workspace." });
         }
@@ -1443,6 +1533,8 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
         await reportSkills(newlyLoadedSkills);
       }
     }
+    if (review) return { disposition: "unavailable", sources: [...new Set(reviewReads.values())],
+      reason: reviewEvidenceMissing ? "evidence_missing" : reviewReadIncomplete ? "source_unavailable" : "decision_missing" };
     if (runRequest) return { disposition: "unavailable" };
     const continued = await continueWhen(continuation?.hasProgress());
     if (continued) return continued;

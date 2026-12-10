@@ -3012,3 +3012,39 @@ test("pilot mail drafts require the verified conversation and pass through the p
   assert.deepEqual(approved, [{ name: send.name,
     fields: { to: "desk@example.test", subject: "Booking", text: "Can you confirm?" } }]);
 });
+
+test("a daytime review question uses the saved receipts in one short model request", async () => {
+  const at = Date.parse("2026-12-10T00:55:00Z");
+  const mcp = { ...createNullMcpClient(), async call() { assert.fail("A local review receipt needs no connector"); } };
+  const state = { ...initialState(), autonomy: { discretionaryReviews: [
+    { slot: Date.parse("2026-12-10T00:00:00Z"), outcome: "quiet", reason: "already_handled" }
+  ] } };
+  const autonomy = createAutonomy({ mcp, zone, now: () => at, discretionaryReviews: true });
+  const assistant = createAssistant({ mcp, autonomy, zone, statePath: "fixture/state", async complete(messages, tools) {
+    assert.deepEqual(tools, []);
+    assert.equal(messages.length, 2);
+    const { receipt } = JSON.parse(messages[1].content);
+    assert.match(receipt.next, /7:00 PM/u);
+    assert.equal(receipt.recent[0].reason, "already_handled");
+    return { content: "At 5 p.m. it stayed quiet because the matter was already handled. Next review is at 7 p.m. Mountain." };
+  } });
+  assert.match(await assistant.reply(state, "Why was there no text after the 5 p.m. proactive review? When is the next one?"), /already handled.*7 p.m./u);
+});
+
+test("a mixed request about daytime reviews returns to normal tool-driven handling", async () => {
+  let short = 0;
+  let regular = 0;
+  const { assistant } = await continuationFixture({ async complete(messages, tools) {
+    if (messages[0].content.includes("supplied saved daytime review receipts")) {
+      short++;
+      assert.deepEqual(tools, []);
+      return { content: "USE_NORMAL_ASSISTANT" };
+    }
+    regular++;
+    assert.ok(tools.length);
+    return { content: "I will check the review and the separate request." };
+  } });
+  const text = "What happened at the last discretionary review, and can you check my new calendar changes?";
+  assert.equal(await assistant.reply(initialState(), text), "I will check the review and the separate request.");
+  assert.deepEqual([short, regular], [1, 1]);
+});

@@ -9,27 +9,29 @@ import {
 } from "./on-time.mjs";
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
-  assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, rollUp,
+  assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
   setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
 import { openTodos } from "./todos.mjs";
 import { recentTalk } from "../permission/create-judge.mjs";
-import { wallTime } from "./schedules.mjs";
+import { discretionaryReviewSlot, wallTime } from "./schedules.mjs";
 import { createGoalDelivery } from "./goals/deliver-goal-texts.mjs";
 import { goalOrigin, goalStatus, runningGoals } from "./goals/goal.mjs";
 import { createGoalStepRunner } from "./goals/run-goal-step.mjs";
 import { packetSkillName } from "../packets/packet-registry.mjs";
 
-export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true, hasPendingOwnerMessages = () => false }, {
+export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true, hasPendingOwnerMessages = () => false,
+  latestOwnerMessageAt = () => undefined, trackBackground = job => job, reviewSignal }, {
   now, zone, log, recordDiagnostic = () => {}, mcp, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, packetStore, readStoredPacketTexts, work, steps, backfillMemory,
-  captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
+  captureRecentMemory, readRecentMemoryPending, recentMemorySignal, discretionaryReviews,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
   interestObjective, norm, upkeepReport, ScheduleAdmissionError, scheduleAdmissionFailure, runResearchItem,
 }) {
   let cached;
   let busy = false;
+  let reviewWork;
   let learnRetryAt = 0;
   let recentMemoryWork;
   let recentMemoryRetryAt = 0;
@@ -367,11 +369,35 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     }
   }
 
+  function skipStaleReview(state, item) {
+    if (item.reviewSlot === undefined) return false;
+    const lastOwnerAt = Math.max(state.autonomy?.gate?.lastOwnerAt ?? 0,
+      latestOwnerMessageAt() ?? 0, state.history?.at(-1)?.at ?? 0);
+    const reason = item.expiresAt <= now() ? "window_expired"
+      : hasPendingOwnerMessages() || lastOwnerAt > item.createdAt ? "new_owner_activity" : null;
+    if (!reason) return false;
+    const receipt = reviewReceipt(state, item);
+    if (receipt) {
+      Object.assign(receipt, { outcome: "skipped", reason });
+      delete receipt.delivery;
+      delete receipt.deliveryAt;
+    }
+    return true;
+  }
+
   async function flush(source, revision) {
     const state = structuredClone(source);
     const before = JSON.stringify(state.autonomy?.gate ?? null);
+    const observedOwnerAt = latestOwnerMessageAt();
+    if (observedOwnerAt !== undefined && observedOwnerAt > (state.autonomy?.gate?.lastOwnerAt ?? -1)) {
+      ownerSpoke(state, { now: now(), zone, at: observedOwnerAt });
+    }
     const checkedOffers = new Set();
     for (const item of [...(state.autonomy?.gate?.outbox ?? [])]) {
+      if (skipStaleReview(state, item)) {
+        state.autonomy.gate.outbox = state.autonomy.gate.outbox.filter(held => held.id !== item.id);
+        continue;
+      }
       if (item.offerIds) {
         if (hasPendingOwnerMessages() || assessOfferNotice(state, item, { now: now(), zone }).action !== "send") continue;
         const grouped = offersFor(state, item.offerIds);
@@ -433,8 +459,16 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         changed = true;
         continue;
       }
+      if (skipStaleReview(settled, item)) {
+        admitted.log = admitted.log.filter(entry => entry.deliveryKey !== item.id);
+        changed = true;
+        continue;
+      }
       const outcome = await dispatchText("Gated text", item.message, item.document ? { ...item.document, format: "pdf" } : undefined);
-      settleGateDelivery(settled, item.id, outcome, now());
+      const deliveredAt = now();
+      settleGateDelivery(settled, item.id, outcome, deliveredAt);
+      const review = reviewReceipt(settled, item);
+      if (review) Object.assign(review, { delivery: outcome, deliveryAt: deliveredAt });
       if (offers) {
         settleOffers(settled, item.offerIds, outcome === "accepted" ? "offered" : "stale",
           outcome === "accepted" ? undefined : "Messages did not confirm this offer.");
@@ -605,6 +639,68 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     log(`Upkeep sweep ${new Date(slot.due).toISOString()}: ${result.disposition ?? "unfinished"}.`);
   }
 
+  async function runReview(slot) {
+    const expiresAt = slot + 60 * minute;
+    const claimed = await serial(async () => {
+      const { state, revision } = await store.load();
+      const a = autonomyOf(state);
+      const reviews = a.discretionaryReviews ?? [];
+      if (reviewSignal?.aborted || now() >= expiresAt || a.paused ||
+          (reviews.at(-1)?.slot ?? -1) >= slot) return;
+      a.discretionaryReviews = [...reviews.map(item => item.outcome === "started"
+        ? { ...item, outcome: "interrupted", finishedAt: now() } : item), { slot, outcome: "started" }].slice(-12);
+      return saveCached(state, revision);
+    });
+    if (!claimed) return;
+    const starting = claimed.state;
+    const ownerAtStart = Math.max(latestOwnerMessageAt() ?? 0, starting.autonomy?.gate?.lastOwnerAt ?? 0);
+    const result = await assistant.run(structuredClone(starting), {
+      category: "upkeep", title: "Discretionary daytime review", instruction: "Look for one useful finding.",
+      nextAt: slot, discretionaryReview: true, rounds: 12, timeoutMs: 120_000, signal: reviewSignal,
+    }).catch(error => ({ disposition: "unavailable",
+      reason: ["TimeoutError", "AbortError"].includes(error?.name) ? "review_timed_out" : "review_failed" }));
+    await serial(async () => {
+      const { state, revision } = await store.load();
+      const a = autonomyOf(state);
+      const receipt = a.discretionaryReviews?.find(item => item.slot === slot && item.outcome === "started");
+      if (!receipt) return;
+      const at = now();
+      receipt.finishedAt = at;
+      if (reviewSignal?.aborted || a.paused || state.forgetSourceRevision !== starting.forgetSourceRevision) {
+        receipt.outcome = "interrupted";
+      } else {
+        receipt.sources = (result?.sources ?? []).slice(0, 8);
+        receipt.outcome = result?.disposition === "quiet" ? "quiet" : "incomplete";
+        receipt.reason = result?.reason ?? "decision_missing";
+        if (["look", "decide"].includes(result?.disposition) && result.message && result.eventKey && credentialFree(result.message)) {
+          const recentOwnerText = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0));
+          receipt.outcome = "skipped";
+          if (at >= expiresAt) receipt.reason = "window_expired";
+          else if (recentOwnerText || (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages()) receipt.reason = "new_owner_activity";
+          else if ((a.gate?.outbox?.length ?? 0) >= 12) receipt.reason = "queue_full";
+          else if (submit(state, { kind: result.disposition, message: result.message,
+            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot }, { now: at, zone })) {
+            receipt.outcome = "queued";
+            receipt.reason = "useful_finding";
+          } else receipt.reason = "already_sent";
+        }
+      }
+      await saveCached(state, revision);
+      log(`Discretionary review ${new Date(slot).toISOString()}: ${receipt.outcome}${receipt.reason ? ` (${receipt.reason})` : ""}.`);
+    });
+  }
+
+  function startReview(at) {
+    if (!discretionaryReviews || reviewWork || reviewSignal?.aborted) return;
+    const slot = discretionaryReviewSlot(at, zone);
+    if (slot === null || (cached.autonomy?.discretionaryReviews?.at(-1)?.slot ?? -1) >= slot || attempted.review === slot) return;
+    attempted.review = slot;
+    reviewWork = trackBackground(runReview(slot).catch(() => {
+      recordDiagnostic("autonomy_pass_failed");
+      log("Discretionary review did not finish.");
+    }).finally(() => { reviewWork = undefined; }));
+  }
+
   async function nightly(date) {
     const { state } = await store.load();
     if (state.autonomy?.nightly?.lastDate === date) return;
@@ -678,7 +774,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       pruneSelfSchedules(state, now());
       cached = structuredClone(state);
     },
-    ownerSpoke: state => ownerSpoke(state, { now: now(), zone }),
+    ownerSpoke: (state, at) => ownerSpoke(state, { now: now(), zone, at }),
     propose: (state, item) => submit(state, item, { now: now(), zone }),
     rundown(state, body) {
       const lines = takeRollup(state, { now: now(), zone });
@@ -696,6 +792,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         const at = now();
         const a = cached.autonomy ?? {};
         if (a.paused) return null;
+        startReview(at);
         startRecentMemory(at);
         const rundownDue = fallbackDue(cached, at);
         if (a.gate?.outbox?.length) {
