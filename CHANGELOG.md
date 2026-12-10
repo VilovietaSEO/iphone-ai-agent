@@ -6,6 +6,12 @@
 
 - Compare hotels in a private Messages attachment that sorts sourced options by fit, full-stay total or travel time.
 
+## [0.39.14] - 2026-12-10
+
+### Fixed
+
+- Start Mac setup from a released download before installing Git or Node. Project fixes record missing dependencies in versioned setup so a clean install can reproduce them.
+
 ## [0.39.13] - 2026-12-10
 
 ### Fixed

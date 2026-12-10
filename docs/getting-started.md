@@ -10,7 +10,6 @@ Once it is running, [the reference](reference.md) lists everything you can ask i
 
 - **A Mac that stays on**, running macOS 14 or newer. The assistant texts through the Messages app, so it cannot run on Windows, Linux or a server.
 - **Messages signed in on that Mac with an Apple Account that is not the one on your phone.** You text the assistant the way you would text a person, so it needs its own iMessage address. A second Apple Account with its own email address works.
-- **Homebrew**, when this Mac needs Node, imsg, GitHub CLI, or Chrome installed. The installer reuses working copies you already have.
 - **An account and key for your model provider.** OpenRouter is the default. Venice and xfield are also available. Your provider bills for model calls.
 - **An MCP Scraper account and key (recommended, not required).** MCP Scraper is how the assistant reads mail, calendars, Slack and the web, and it holds a background copy of the assistant's notes. Without it the assistant still runs, keeps its notes on the Mac, and works with the other tools you connect. Create a key at https://mcpscraper.dev
 
@@ -27,6 +26,10 @@ Connect the accounts you want to use in MCP Scraper. The assistant only sees wha
 If an existing install was configured to store its notes in a vault, copy and verify those notes in the local database before switching to `EA_MEMORY=local`. Settings for intentional vault use are documented under [Memory](reference.md#memory).
 
 ## Install
+
+On a fresh Mac, open the [latest release](https://github.com/VilovietaSEO/iphone-ai-agent/releases/latest), download **Source code (tar.gz)** under Assets, and extract it. Open Terminal, type `cd ` with a space after it, drag the extracted folder into Terminal, and press Return. Run `/bin/bash ./install.sh`. When macOS prompts you to install Apple’s Command Line Tools, finish that installation and run the same command again.
+
+If Git already works on your Mac, you can also install from a checkout.
 
 ```sh
 git clone https://github.com/VilovietaSEO/iphone-ai-agent.git

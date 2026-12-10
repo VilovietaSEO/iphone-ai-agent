@@ -64,9 +64,8 @@ repair_homebrew_imsg() {
 }
 
 apple_python_ready() {
-  local python
-  python=$(/usr/bin/xcrun --find python3 2>/dev/null) &&
-    "$python" -c 'import sys; sys.exit(sys.version_info.major != 3)'
+  # Credentials use the system launcher. The sandbox has its own framework probe.
+  /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info.major != 3)'
 }
 
 apple_git_ready() {
