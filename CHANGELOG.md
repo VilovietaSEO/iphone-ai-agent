@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- When daytime reviews are on, newly learned interests inform those reviews. One casual mention no longer starts a separate inferred goal alongside them. Existing follow-ups retain their saved work.
+
 ## [0.36.2] - 2026-12-09
 
 ### Fixed

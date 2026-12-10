@@ -975,7 +975,7 @@ test("a current-format snapshot restores authorized usable notes with revision-c
   assert.deepEqual(denied.calls, []);
 });
 
-async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers, backgroundComplete } = {}) {
+async function household({ replies = [], seed, at = morning, judge = trusting, request, ledger, accountUsage, catalog, instructions, connections, learns = false, servers, backgroundComplete, discretionaryReviews = false } = {}) {
   const mcp = fakeVault();
   if (catalog) Object.assign(mcp, { catalog, instructions });
   if (connections) mcp.connections = connections;
@@ -989,7 +989,7 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const time = { now: at };
   const dataDir = await mkdtemp(join(tmpdir(), "aa-home-"));
   const seen = [];
-  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, ...(backgroundComplete ? { complete: backgroundComplete } : learns ? { complete: (...args) => complete(...args) } : {}) });
+  const autonomy = createAutonomy({ mcp, vault: "Private", zone, playbooks, now: () => time.now, dataDir, judge, discretionaryReviews, ...(backgroundComplete ? { complete: backgroundComplete } : learns ? { complete: (...args) => complete(...args) } : {}) });
   await autonomy.start();
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
@@ -3763,6 +3763,40 @@ test("it notices something he is interested in, looks into it once on its own, t
   await worker.autonomyTick();
   state = (await store.load()).state;
   assert.equal(state.autonomy.goals.filter(item => item.origin === "inferred").length, 1, "a topic he dropped is not raised again");
+});
+
+test("daytime reviews use learned interests without commissioning a second investigation", async () => {
+  const interest = { title: "Computer purchase timing", quote: "I'm comparing the timing of a computer purchase." };
+  const other = { title: "Home office furniture", quote: "I'm looking at office chairs too." };
+  const declined = { id: "0667648d-4847-4d13-9c2b-96e059c306b4", title: "Old hosting ideas", quote: "I considered switching hosts.",
+    at: morning - 86_400_000, status: "dismissed" };
+  const quiet = () => call("report_discretionary_review", { disposition: "quiet", reason: "no_material_change" });
+  const home = await household({ learns: true, discretionaryReviews: true, seed: state => {
+    state.history = [{ at: morning - 30 * minute, user: interest.quote + " " + other.quote, assistant: "Makes sense." }];
+    state.autonomy = { interests: [declined], settings: { interestsPerDay: 1 } };
+  }, replies: [
+    ...emptyLearning(2),
+    call("save_learned", { items: [], interests: [interest, other] }),
+    ...emptyLearning(1), quiet(), quiet(),
+  ] });
+  await home.worker.tick();
+  await home.worker.autonomyTick();
+  const { state } = await home.store.load();
+  assert.deepEqual(state.autonomy.interests.map(({ title, goalId }) => [title, goalId]), [
+    [declined.title, undefined], [interest.title, undefined],
+  ]);
+  assert.deepEqual(state.autonomy.goals, []);
+  const request = { category: "upkeep", title: "Discretionary daytime review", instruction: "Look for one useful finding.",
+    nextAt: morning + 60 * minute, discretionaryReview: true };
+  assert.deepEqual(await home.assistant.run(state, request), { disposition: "quiet", reason: "no_material_change", sources: [] });
+  const context = () => home.seen.at(-1).messages.map(({ content }) => content).join("\n");
+  assert.match(context(), /Computer purchase timing: available for a daytime review/);
+  assert.match(context(), /Dropped interests to leave alone\n- "Old hosting ideas"/);
+  state.autonomy.settings.interestFollowUps = false;
+  await home.assistant.run(state, request);
+  assert.match(context(), /Interest follow-ups are off/);
+  assert.doesNotMatch(context(), /Computer purchase timing: available for a daytime review/);
+  assert.deepEqual(home.sent, []);
 });
 
 test("a server Alex adds is used through the same search, and is connected only when he asks", async () => {

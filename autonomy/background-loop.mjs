@@ -562,7 +562,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       } });
     }
     const through = exchanges.at(-1).at;
-    let started = 0;
+    let learnedInterests = 0;
     await settle(journal, latest => {
       const a = autonomyOf(latest);
       if (!failed) a.learnedThrough = Math.max(a.learnedThrough ?? 0, through);
@@ -579,20 +579,27 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         if (goal) Object.assign(goal, { status: "cancelled", updatedAt: at });
       }
       if (!settings.interestFollowUps || a.paused) return;
+      const today = localDay(at, zone);
+      let remaining = settings.interestsPerDay - a.interests.filter(entry => localDay(entry.at, zone) === today).length;
       for (const found of noticed) {
+        if (remaining <= 0 || a.interests.length >= 24) break;
         const same = entry => norm(entry.title) === norm(found.title) || norm(entry.quote) === norm(found.quote);
-        const today = a.interests.filter(entry => entry.goalId && localDay(entry.at, zone) === localDay(at, zone)).length;
-        if (a.interests.some(same) || today >= settings.interestsPerDay || a.interests.length >= 24 ||
-            a.goals.filter(goal => goal.status === goalStatus.active).length >= selfLimits.activeGoals) continue;
-        const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: goalStatus.active,
-          notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: goalOrigin.inferred };
-        a.goals = [...a.goals, goal].slice(-8);
-        a.interests.push({ id: randomUUID(), title: found.title, quote: found.quote, at, status: "inferred", goalId: goal.id });
-        started++;
+        if (a.interests.some(same)) continue;
+        const interest = { id: randomUUID(), title: found.title, quote: found.quote, at, status: "inferred" };
+        if (!discretionaryReviews) {
+          if (a.goals.filter(goal => goal.status === goalStatus.active).length >= selfLimits.activeGoals) break;
+          const goal = { id: randomUUID(), title: found.title, asked: found.quote, objective: interestObjective(found.quote), status: goalStatus.active,
+            notes: "Not started.", steps: 0, failures: 0, createdAt: at, updatedAt: at, skills: ["interest-follow-up"], origin: goalOrigin.inferred };
+          a.goals = [...a.goals, goal].slice(-8);
+          interest.goalId = goal.id;
+        }
+        a.interests.push(interest);
+        remaining--;
+        learnedInterests++;
       }
     });
     if (journal.length) log(`Learning pass saved ${journal.length} ${journal.length === 1 ? "line" : "lines"}.`);
-    if (started) log(`Noticed ${started} ${started === 1 ? "interest" : "interests"} and started looking into ${started === 1 ? "it" : "them"}.`);
+    if (learnedInterests) log(`Saved ${learnedInterests} ${learnedInterests === 1 ? "interest" : "interests"} for ${discretionaryReviews ? "a daytime review" : "follow-up"}.`);
   }
 
   async function upkeep(slot) {
