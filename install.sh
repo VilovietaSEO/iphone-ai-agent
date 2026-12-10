@@ -60,13 +60,14 @@ require_brew() {
   add_homebrew_runtime "$brew_bin"
 }
 if [ -n "$brew_bin" ]; then add_homebrew_runtime "$brew_bin"; fi
-if ! node_runtime_ready || ! command -v npm >/dev/null 2>&1; then
+if ! node_toolchain_ready; then
   require_brew
-  "$brew_bin" install node@24 || fail "Homebrew could not install Node 24 and npm."
-  node_prefix=$("$brew_bin" --prefix node@24)
-  export PATH="$node_prefix/bin:$PATH"
+  if ! node_toolchain_ready; then
+    repair_homebrew_node "$brew_bin" || fail "Homebrew could not install or repair Node 24 and npm."
+    add_homebrew_node "$brew_bin" || fail "Could not find Homebrew's Node 24 installation."
+  fi
 fi
-node_runtime_ready && command -v npm >/dev/null 2>&1 || fail "A supported Node 24 runtime and npm could not be verified."
+node_toolchain_ready || fail "A working supported Node 24 runtime and npm could not be verified."
 say "macOS $(sw_vers -productVersion) and Node $(node -v) are fine."
 
 step "Checking imsg, the program that talks to Messages"
@@ -77,7 +78,7 @@ if ! imsg_runtime_ready "$imsg_bin"; then
     *) fail "The configured imsg needs --no-sms-fallback. Update that copy or select a supported imsg in your settings." ;;
   esac
   require_brew
-  repair_homebrew_imsg "$brew_bin" || fail "Homebrew could not install or update imsg."
+  repair_homebrew_imsg "$brew_bin" "$imsg_bin" || fail "Homebrew could not install or update imsg."
   imsg_runtime_ready "$imsg_bin" || fail "The selected imsg still lacks --no-sms-fallback. Check the path in your settings."
 fi
 say "imsg is at $imsg_bin."

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.39.7] - 2026-12-10
+
+### Fixed
+
+- Mac setup repairs a broken Node or npm installation and can reinstall the Messages tool when an upgrade leaves it unusable.
+
 ## [0.39.6] - 2026-12-10
 
 ### Fixed

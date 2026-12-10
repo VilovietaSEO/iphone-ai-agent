@@ -19,6 +19,7 @@ The tests run offline. They need no keys, no Mac Messages access and no network.
 
 - Open an issue first for anything larger than a small fix, so we can agree on the shape.
 - Keep the change to one thing. Add or update a test next to the file you changed.
+- Declare new runtime dependencies in the package manifest and lockfile or add a setup and startup check for Mac-level tools. Exercise the missing-dependency path so a fresh Mac provisions everything the feature needs.
 - Run `npm test` and make sure it passes.
 - Add one line under `## [Unreleased]` in `CHANGELOG.md`, written for a person who uses the agent.
 - Nothing specific to your own machine, accounts, phone numbers or names belongs in the repository.
