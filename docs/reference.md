@@ -444,6 +444,10 @@ A compatible signed Familiar companion must be installed on the same Mac as the 
 - **Chrome control** stays on until you turn it off. Off blocks browsing by this bridge.
 - **Form entry and submission** has **Ask** and **Always allow** modes. Ask sends one approval covering the selected form. Always allow handles both steps without a prompt. Confirm each payment separately.
 
+See the [Familiar Chrome setup and first-use guide](chrome-extension.md).
+
+
+
 For a hotel search, text a destination and dates. The Mac runs the read-only Familiar Chrome MCP alongside the Messages worker, tries another source if a site fails, and saves brief findings in the goal so it can pick up where it left off. The result goes back to the same Messages chat.
 
 
