@@ -1,6 +1,6 @@
 import { workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { forgetCommand, forgetPreviewReply } from "../privacy/forget-plan.mjs";
-import { credentialEntry } from "./credential-intake.mjs";
+import { credentialEntry, credentialFollowUp } from "./credential-intake.mjs";
 import { replyStyle } from "./reply-style.mjs";
 import { mergeOwnerTurn } from "./merge-owner-turn.mjs";
 import { checkedSources } from "../autonomy/checked-sources.mjs";
@@ -1030,18 +1030,28 @@ ${link}`);
       return;
     }
     latestOwnerArrival = Math.max(latestOwnerArrival ?? 0, now());
-    const credential = credentialIntake && credentialEntry(text);
-    if (credential) return serial(async () => {
-      const { state, revision } = await store.load();
-      if (ownerRowSettled(state, rowid)) {
-        pendingOwnerRows.delete(rowid);
-        return;
-      }
+    if (credentialIntake) {
       const direct = origin.verifiedOwnerText === true && Number.isSafeInteger(origin.chatId) && origin.chatId > 0;
-      const reply = await credentialIntake(direct ? credential : { rejected: true });
-      await commitOwnerState(state, revision, [rowid]);
-      if (direct) await deliver(reply, undefined, { chatId: origin.chatId });
-    });
+      const entry = credentialEntry(text);
+      const followUp = direct && credentialFollowUp(text);
+      const credential = entry ?? (followUp ? { confirm: true, replace: /\b(?:replace|update)\b/i.test(text) } : null);
+      if (!credential) credentialIntake.clear?.(origin.chatId);
+      if (credential) {
+        const handled = await serial(async () => {
+          const { state, revision } = await store.load();
+          if (ownerRowSettled(state, rowid)) {
+            pendingOwnerRows.delete(rowid);
+            return true;
+          }
+          const reply = await credentialIntake(direct ? credential : { rejected: true }, direct ? origin.chatId : undefined);
+          if (!reply) return false;
+          await commitOwnerState(state, revision, [rowid]);
+          if (direct) await deliver(reply, undefined, { chatId: origin.chatId });
+          return true;
+        });
+        if (handled) return;
+      }
+    }
     const timing = { admitted: performance.now(), receivedAt: now() };
     const item = { rowid, text };
     const approval = ownerApprovalCommand(text);

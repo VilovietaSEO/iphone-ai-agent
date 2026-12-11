@@ -1,4 +1,4 @@
-import { credentialEntry } from "./credential-intake.mjs";
+import { credentialEntry, credentialFollowUp } from "./credential-intake.mjs";
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -52,7 +52,7 @@ export function emptyOwnerMessage(row, owner, directAfter = 0) {
 export function ownerRoute(watchEvent, { owner, directAfter = 0, voice, media, signal } = {}) {
   const body = assistantText(watchEvent, owner, directAfter);
   if (body !== null) {
-    if (credentialEntry(body)) return body;
+    if (credentialEntry(body) || credentialFollowUp(body)) return body;
     return media ? { ownerText: body, find: async () => (await media.find(watchEvent, body, { signal }).catch(() => null)) ?? { text: async () => body } } : body;
   }
   if (!(voice || media) || !emptyOwnerMessage(watchEvent, owner, directAfter)) return null;

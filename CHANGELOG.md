@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.12] - 2026-12-11
+
+### Fixed
+
+- Ask to save a credential in ordinary language or say “Store it” after sharing one in a direct iMessage. The agent stores it privately, replies with a masked receipt, and can find it for authorized work.
+
 ## [0.40.11] - 2026-12-10
 
 ### Added

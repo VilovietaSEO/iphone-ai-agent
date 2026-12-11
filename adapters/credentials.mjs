@@ -120,7 +120,7 @@ export function createCredentials({ dataDir, limit = 100, now = Date.now, ownerE
           return { credentials: [...listed.values()].sort((a, b) => a.name.localeCompare(b.name)),
             ...(ownerEnv.unavailable ? { warning: "The owner credential ENV is unreadable. Check its ownership and permissions on the Mac." } : {}),
             providerAccess: { openrouter: openRouter ? "Configured. Use the runtime’s OpenRouter provider for model calls and its existing Jev decision route. The underlying key is not a workspace file or a sandbox environment variable." : "No OpenRouter runtime credential configured." },
-            management: "Manage values with iphone-ai-agent credentials on the Mac. For direct iMessage entry, send only Save credential NAME and the value on a separate line. The Messages worker handles it privately before the model." };
+            management: "Manage values with iphone-ai-agent credentials on the Mac. In a direct iMessage, tell the agent what the credential is for and ask to store it. You can say “Store it” in a follow-up. The Messages worker handles the value privately." };
 
         } };
       if (run !== "conversation" || secureEntry) return [list];

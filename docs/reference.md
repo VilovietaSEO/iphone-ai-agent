@@ -494,7 +494,7 @@ Apart from commands, the same line holds for every tool that changes something.
 
 ### Keys and passwords it saves
 
-Send only “Save credential NAME” and the credential on the next line in the owner’s direct iMessage chat. The worker saves it in the owner-only environment file and returns a masked receipt.
+In your direct iMessage chat, tell the agent what the credential is for and ask it to store it. You can say “Store it” in a follow-up. The worker saves it in the owner-only environment file and returns a masked receipt.
 
 - **A value is never returned.** `credential_list` answer with names, dates and notes only.
 - **Credential text stays out of assistant history.** The Messages worker keeps the credential out of model context and assistant history. Requests that combine credential entry with another action are rejected.
