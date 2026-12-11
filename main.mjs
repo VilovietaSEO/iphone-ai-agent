@@ -17,7 +17,7 @@ import { createImageTools } from "./adapters/fal-images.mjs";
 import { createFileTools } from "./adapters/local-files.mjs";
 import { createCredentials } from "./adapters/credentials.mjs";
 import { configuredCredentialNames, credentialRuntimeEnv, ownerCredentialPath, readOwnerCredentials } from "./adapters/owner-credential-env.mjs";
-import { createCredentialIntake, credentialEntry } from "./imessage/credential-intake.mjs";
+import { createCredentialIntake, credentialEntry, credentialFollowUp } from "./imessage/credential-intake.mjs";
 import { createCodingAgents } from "./adapters/coding-agents.mjs";
 import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
@@ -1266,7 +1266,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
         if (total >= 1_000) log(`Owner Messages admission: ${Math.round(total)}ms, chat verification ${Math.round(verification)}ms.`);
       },
       admit: ({ rowId, text, chatId }, ownerText) => worker.arrive(rowId, text, { chatId, ownerText }),
-      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || familiarChrome
+      admitVerifiedText: ({ rowId, text, chatId }) => credentialEntry(text) || credentialFollowUp(text) || familiarChrome
         ? worker.arrive(rowId, text, { chatId, verifiedOwnerText: true }) : undefined,
       wakeTimers() {
         timer.wake();
