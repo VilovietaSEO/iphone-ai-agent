@@ -4,7 +4,7 @@ Familiar’s Chrome extension pairs a profile on the Mac running iPhone Agent. O
 
 ## Connect and check your profile
 
-1. On the Mac that runs iPhone Agent, install a compatible signed Familiar companion (`familiar-chrome-chat`) and its matching Chrome extension. This integration is a local preview. Use the extension package supplied with the compatible Familiar build.
+1. On the Mac that runs iPhone Agent, install a compatible signed Familiar companion (`familiar-chrome-chat`) and its matching Chrome extension. This integration is a local preview. Use the extension package supplied with the compatible Familiar build or see the [extension folder](../browser-extension/) for source and build instructions.
 2. Load the extension in the Chrome profile you want to pair. Open its toolbar settings and enroll that profile. Turn on **Chrome control**. Choose **Ask** or **Always allow** for supported form entry and submission.
 3. Set `EA_FAMILIAR_CHROME=1` in your [iPhone Agent settings](getting-started.md#model-providers) and restart the worker.
 4. From your direct Messages chat, text “Open https://example.com/ in Familiar Chrome and tell me the page title.” The expected reply identifies **Example Domain**.
