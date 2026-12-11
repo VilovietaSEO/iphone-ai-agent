@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Familiar Browser Connection",
+  "version": "0.1.0",
+  "description": "Connect this Chrome profile to Familiar on your Mac.",
+  "minimum_chrome_version": "125",
+  "permissions": [
+    "debugger",
+    "nativeMessaging",
+    "tabs",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Familiar browser connection"
+  },
+  "options_ui": {
+    "page": "enroll.html",
+    "open_in_tab": true
+  },
+  "incognito": "split",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chrome settings · Familiar</title>
+    <link rel="stylesheet" href="enrollment.css">
+    <script type="module" src="enrollment.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="identity">
+        <img src="assets/familiar-logo.png" alt="" width="36" height="36">
+        <p class="wordmark">Familiar</p>
+      </header>
+      <h1 id="heading">Chrome settings</h1>
+      <section class="connection" aria-labelledby="connection-heading">
+        <h2 id="connection-heading">Connection</h2>
+        <p id="status" class="status" role="status" aria-live="polite">Checking connection…</p>
+        <p id="context-note" class="context-note"></p>
+        <div class="actions">
+          <button id="connect" type="button">Connect</button>
+          <button id="disconnect" type="button" class="secondary-button">Disconnect</button>
+        </div>
+      </section>
+      <section aria-labelledby="access-heading" class="access">
+        <h2 id="access-heading">Chat access</h2>
+        <dl>
+          <div><dt>Chrome profile</dt><dd>This profile</dd></div>
+          <div><dt>Browser actions</dt><dd>Open pages and follow links</dd></div>
+          <div><dt>Verification</dt><dd>Read the page after each action</dd></div>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

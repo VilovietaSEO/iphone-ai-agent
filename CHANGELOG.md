@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.40.11] - 2026-12-10
+
+### Added
+
+- Get a short hotel-search update when a verified finding is ready and the search is still underway.
+- Ask for a hotel in Messages without giving a link. The Mac searches through Familiar Chrome, carries short findings between sources, and replies in the original chat.
+
+- Include the Familiar Chrome extension source and its build instructions. The signed Mac companion is installed separately.
+
+### Changed
+
+- Document Familiar Chrome setup, the first browser check, and model choices for Venice and xField.
+
 ## [0.40.10] - 2026-12-10
 
 ### Added

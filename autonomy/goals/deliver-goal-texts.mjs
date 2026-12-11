@@ -15,17 +15,17 @@ export function createGoalDelivery({ store, serial, work, gate, zone, now, log, 
       if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
       const waiting = (state.autonomy?.goals ?? []).filter(goal => updateWaiting(goal) && !workUnderCleanup(state, "goal", goal.id));
       if (!waiting.length) return;
-      const updates = new Map(waiting.map(goal => [goal.id, goal.update]));
+      const updates = new Map(waiting.map(goal => [goal.id, { text: goal.update, chatId: goal.handoff?.browser?.chatId }]));
       for (const goal of waiting) delete goal.update;
       const saved = await saveCached(state, revision);
       for (const [id, update] of updates) {
         if (hasPendingOwnerMessages()) break;
-        await dispatchText("Goal update", update);
+        await dispatchText("Goal update", update.text, undefined, update.chatId);
         updates.delete(id);
       }
       if (!updates.size) return;
       for (const goal of saved.state.autonomy?.goals ?? []) {
-        if (updates.has(goal.id)) goal.update = updates.get(goal.id);
+        if (updates.has(goal.id)) goal.update = updates.get(goal.id).text;
       }
       await saveDeliverySettlement(saved.state, saved.revision, "Deferred goal update");
     });
@@ -76,7 +76,7 @@ async function deliver() {
         if (claim.waiting !== undefined) goal.waiting = claim.waiting;
         continue;
       }
-      goal.deliveryOutcome = await dispatchText("Goal result", goal.text, claim.attachment);
+      goal.deliveryOutcome = await dispatchText("Goal result", goal.text, claim.attachment, goal.handoff?.browser?.chatId);
       if (goal.deliveryOutcome === goalDelivery.accepted) {
         delete goal.text;
         delete goal.attach;

@@ -61,6 +61,8 @@ Choose a provider in the installer or edit `~/.config/aa-personal-assistant/env`
 
 OpenRouter supplies the fallback transcription for voice messages. With Venice or xfield as your model provider, you can keep an OpenRouter key in settings for transcription. xfield requires credits for completions. Its catalog has been verified and live replies and tool calls are still unverified. The xfield spending report shows the assistant's local usage totals.
 
+For model suggestions and a first browser check, see [Use Familiar Chrome with iPhone Agent](chrome-extension.md).
+
 ## Permissions macOS will ask for
 
 The assistant runs inside a Terminal window, so the permissions belong to Terminal.

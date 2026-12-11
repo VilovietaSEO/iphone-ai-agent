@@ -18,9 +18,11 @@ export const wrapUpKind = Object.freeze({ sendWhatExists: "send_what_exists", as
 export const goalHandoffReadTools = Object.freeze([
   "todo_list", "search_serp", "search_serp_status", "extract_url", "extract_url_status", "artifact_read", "report_artifact_read",
 ]);
+export const hotelResearchSources = Object.freeze(["booking", "expedia", "hotels"]);
 export const goalHandoffTodoLimit = 10;
 export const goalHandoffSchema = z.strictObject({
   sourceRow: z.int().positive(),
+  browser: z.strictObject({ chatId: z.int().positive(), tried: z.array(z.enum(hotelResearchSources)).max(hotelResearchSources.length).optional() }).optional(),
   completedReads: z.array(z.enum(goalHandoffReadTools)).max(5).optional(),
   checkpoint: z.strictObject({
     todos: z.array(z.strictObject({ id: z.uuid(), title: z.string().trim().min(1).max(150) })).max(goalHandoffTodoLimit),
