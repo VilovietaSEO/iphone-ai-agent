@@ -59,6 +59,7 @@
     "harness/run-contract.mjs",
     "harness/run-store.mjs",
     "harness/skill-install.mjs",
+    "harness/swift-helper-build.mjs",
     "harness/thorbit-packages.mjs",
     "harness/workspace-operations.mjs",
     "history",

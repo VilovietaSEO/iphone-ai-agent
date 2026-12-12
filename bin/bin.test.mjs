@@ -57,10 +57,13 @@ test("the package is publishable and ships its entry point", () => {
   assert.ok(pkg.files.includes("install.sh"));
 });
 
-test("the packed files include no test file", () => {
+test("the package ships the browser verifier and its shared helper without test files", () => {
   const run = spawnSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8", cwd: new URL("../", import.meta.url).pathname });
   assert.equal(run.status, 0);
   const files = JSON.parse(run.stdout)[0].files.map(file => file.path);
+  for (const file of ["harness/swift-helper-build.mjs", "tools/browser-test-fixture.mjs",
+    "tools/browser-test-run.mjs", "tools/browser-test-window.mjs", "tools/browser-test-window.swift",
+    "tools/verify-local-browser.mjs"]) assert.ok(files.includes(file), file);
   assert.deepEqual(files.filter(path => path.endsWith(".test.mjs")), []);
   assert.ok(files.includes(".env.example"));
   assert.ok(files.includes("memory/choose-memory-backend.mjs"));

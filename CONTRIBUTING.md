@@ -13,7 +13,29 @@ npm ci
 npm test
 ```
 
-The tests run offline. They need no keys, no Mac Messages access and no network.
+The tests run offline. They need no keys, no Mac Messages access and no external network.
+
+## Verify a browser change
+
+Run the guest, desktop and permission tests first. Website checks use headless
+browser contexts. Use a dedicated, unlocked Mac test account for native checks.
+Keep its regular Safari or Chrome sessions closed before verifying readiness.
+
+```sh
+node --test harness/guest-program.test.mjs harness/computer-use.test.mjs harness/approval-adapter.test.mjs tools/verify-local-browser.test.mjs
+node tools/verify-local-browser.mjs --native --browser safari --target test-session --preflight
+```
+
+Provision the dedicated test account with its own mode-0600 file at
+`~/.config/iphone-agent/browser-test-lab.json`. Set `purpose` to
+`iphone-agent-browser-test` and `account` to that account's macOS login name.
+Preflight checks account identity, the active console, Accessibility and
+browser availability, and reports how many windows it opened. Readiness
+checks should report zero. Run it from the native graphical session.
+
+On that dedicated account, omit `--preflight` to exercise the two loopback
+form cases in one window. The report requires an independent submit receipt
+for each case and confirmation that the window and server closed.
 
 ## Before you open a pull request
 

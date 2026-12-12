@@ -226,6 +226,10 @@ export function createComputerUse({
   }
 
   return {
+    async preflight() {
+      const current = await session("ax");
+      return current.status ? current : { status: "ready" };
+    },
     operations: desktopOperations.map(([method, description, schema, effect, capability]) => ({
       name: `computer.${method}`,
       description,
