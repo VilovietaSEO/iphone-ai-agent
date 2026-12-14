@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Look up a named mailbox by its current connected account and use live read tools to check access. Searches across connected Gmail accounts no longer stop after two mailboxes.
+
 ## [0.40.12] - 2026-12-11
 
 ### Fixed

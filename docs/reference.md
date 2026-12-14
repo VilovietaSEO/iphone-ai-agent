@@ -116,7 +116,7 @@ When each one is offered differs, so the last column says.
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
 | `calendar_events` | Read the owner's calendar for any time frame in one call. | Always, in a conversation and in every kind of background work. |
-| `accounts_list` | List the owner's connected accounts: the service, which account it is, its connectionId, whether it is working, and whether you can act in it. | Always, in a conversation and in every kind of background work. |
+| `accounts_list` | Find connected accounts and their exact provider keys, identities, and connection IDs. | Always, in a conversation and in every kind of background work. |
 | `slack_conversations` | List the Slack conversations the owner is in, for every connected workspace, as short rows: the conversation ID, whether it is a direct message, a group chat, a private or a public channel, and its name or the other person's user ID. | Always, in a conversation and in every kind of background work. |
 | `meeting_transcript` | Read what was said in a Zoom meeting the owner hosted, from its cloud transcript: the speakers and their words. | In a conversation, the hourly check and background goals. |
 

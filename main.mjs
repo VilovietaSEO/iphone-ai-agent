@@ -301,8 +301,9 @@ function selectedConnectedReads(mcp, readCalendar) {
     ? () => mcp.connectionInventory() : undefined });
   const query = z.strictObject({ query: z.string().trim().min(2).max(200) });
   return [
-    ...(mcp.has?.("gmail_search_messages") ? [{ name: "gmail_search", description: "Read bounded results from connected Gmail accounts.",
-      schema: query, run: ({ query }) => connected.communications(query, { providers: ["gmail"] }) }] : []),
+    ...(mcp.has?.("gmail_search_messages") ? [{ name: "gmail_search", description: "Search every connected Gmail mailbox, or only the exact email address supplied as mailbox. Returns bounded previews and account coverage.",
+      schema: query.extend({ mailbox: z.email().optional() }),
+      run: ({ query, mailbox }) => connected.communications(query, { mailbox, providers: ["gmail"] }) }] : []),
     ...(mcp.has?.("slack_search_messages") ? [{ name: "slack_search", description: "Read bounded results from connected Slack accounts.",
       schema: query, run: ({ query }) => connected.communications(query, { providers: ["slack"] }) }] : []),
     ...(mcp.has?.("crm_person_search") ? [{ name: "crm_search", description: "Read bounded people and organization results from the connected CRM.",

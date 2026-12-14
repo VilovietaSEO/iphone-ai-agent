@@ -996,6 +996,17 @@ test("account summaries and provider reads share readiness and report partial in
   const summary = await run("accounts_list", {});
   assert.equal(summary.accounts.every(item => !item.working), true);
   assert.equal(inventoryReads, 6, "the summary can reuse the latest complete inventory");
+  inventory = { ...inventory, connections: [...inventory.connections,
+    { ...ready[0], providerConfigKey: "google-mail", connectionId: "mail-other", providerAccountEmail: "other@example.test" },
+    { ...ready[0], providerConfigKey: "google-mail", connectionId: "mail-target", providerAccountEmail: "owner@example.test", readTools: ["list-messages"] },
+    { ...ready[0], providerConfigKey: "inbound-mail", connectionId: "inbound", readTools: [{ name: "list-received-emails" }] },
+  ] };
+  const gmail = await run("accounts_list", { service: "Gmail", account: "OWNER@example.test" });
+  assert.deepEqual(gmail.accounts.map(row => [row.service, row.connectionId]), [["google-mail", "mail-target"]]);
+  const mailboxes = await run("accounts_list", { readOperations: ["list-messages", "received emails"] });
+  assert.deepEqual(mailboxes.accounts.map(row => [row.connectionId, row.canRead]), [
+    ["mail-target", ["list-messages"]], ["inbound", ["list-received-emails"]],
+  ]);
 });
 
 function zoomTranscriptTurn({ found, download }) {
