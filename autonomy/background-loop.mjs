@@ -71,6 +71,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const calendarWindow = await calendarReader({
       from: new Date(at).toISOString(), to: new Date(at + calendarCoverageMs).toISOString(),
     }, { signal: reviewSignal });
+    if (calendarWindow.failure === "not-connected") {
+      retryCalendar();
+      return;
+    }
     const found = [];
     const completeAccounts = new Set();
     const completeSources = new Set();
