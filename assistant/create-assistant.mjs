@@ -15,6 +15,7 @@ import { ownerEvidenceText } from "../durable-memory/owner-evidence-text.mjs";
 import { createConnectedRecall } from "./create-connected-recall.mjs";
 import { createUnifiedRecallTool } from "./create-unified-recall-tool.mjs";
 import { createMeetingMemoryTools } from "./create-meeting-memory-tools.mjs";
+import { judgments } from "../permission/create-judge.mjs";
 import { conversationSoFar, createGoAhead, goAheadKind, goAheadVerdict, noStandingRules } from "../permission/create-go-ahead.mjs";
 import { ownerApprovalMode } from "../permission/owner-approval.mjs";
 import { standingGrantLimitSchema } from "../permission/permission-router.mjs";
@@ -933,10 +934,23 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       return reply?.content?.trim() === "ALLOW";
     };
     const mayManagePlugin = async action => {
-      if (runRequest || !codingChatJudge) return false;
+      if (runRequest || !judge) return false;
       const ownerMessage = said();
       if (!ownerMessage.includes(action.directory ?? action.name)) return false;
-      return await codingChatJudge("local_plugin_permission", JSON.stringify({ ownerMessage, action }), { signal }) === goAheadVerdict.go;
+      if (action.endpoints?.some(endpoint => endpoint.credentials.some(name => !ownerMessage.includes(name)))) return false;
+      const evidence = JSON.stringify({ ownerMessage, action });
+      const verdict = await judge("local_plugin_permission", evidence, { signal });
+      if (verdict != null) return verdict === goAheadVerdict.go;
+      try {
+        const reply = await complete([
+          { role: "system", content: judgments.local_plugin_permission.instructions + "\nOutput only ALLOW or DENY." },
+          { role: "user", content: evidence },
+        ], [], { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]), maxTokens: 400, toolChoice: "none" });
+        signal.throwIfAborted();
+        return reply?.content?.trim() === "ALLOW";
+      } catch {
+        return false;
+      }
     };
     const keepSiteSetting = change => {
       change(state);

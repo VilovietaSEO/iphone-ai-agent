@@ -110,8 +110,8 @@ test("local plugin approval evaluates the named folder and the current direct ow
   const observed = [];
   const assistant = createAssistant({
     statePath: "ea/state", mcp: createNullMcpClient(), plugins,
-    async codingChatJudge(kind, evidence) {
-      assert.equal(kind, "local_plugin_permission");
+    async judge(kind, evidence) {
+      if (kind !== "local_plugin_permission") return null;
       const { ownerMessage, action } = JSON.parse(evidence);
       assert.deepEqual(action, { operation: "add", name: "fixture-package", directory, endpoints: [] });
       observed.push(ownerMessage);
