@@ -932,6 +932,12 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       signal.throwIfAborted();
       return reply?.content?.trim() === "ALLOW";
     };
+    const mayManagePlugin = async action => {
+      if (runRequest || !codingChatJudge) return false;
+      const ownerMessage = said();
+      if (!ownerMessage.includes(action.directory ?? action.name)) return false;
+      return await codingChatJudge("local_plugin_permission", JSON.stringify({ ownerMessage, action }), { signal }) === goAheadVerdict.go;
+    };
     const keepSiteSetting = change => {
       change(state);
       runRequest?.journal?.push(change);
@@ -946,7 +952,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         tools.set(tool.name, tool);
         outside.add(tool.name);
       }
-      if (plugins) for (const tool of pluginTools(plugins, mayChangeSite, async () => { catalog = await skillCatalog(); })) {
+      if (plugins) for (const tool of pluginTools(plugins, mayManagePlugin, async () => { catalog = await skillCatalog(); })) {
         tools.set(tool.name, tool);
         outside.add(tool.name);
       }
