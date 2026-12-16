@@ -180,12 +180,12 @@ export function pluginTools(registry, authorize, onChanged) {
         catch (error) { return { error: error.code || error instanceof z.ZodError ? "The local plugin manifest could not be read." : error.message }; }
         const { plugin, servers } = prepared;
         const endpoints = servers.map(server => {
-          const names = server.credential ? [server.credential.alias] : Object.values(server.envCredentials ?? {});
+          const credentials = server.credential ? [server.credential.alias] : Object.values(server.envCredentials ?? {});
           const destination = server.url ?? quoteCommandLine(server.command, server.args);
-          return names.length ? `${destination} with saved credentials ${names.join(", ")}` : destination;
+          return { destination, credentials };
         });
-        const proposal = `Add local plugin ${plugin.name} from ${plugin.directory}, using its skills (${plugin.skills.map(skill => skill.name).join(", ") || "none"}) and connecting its declared MCP endpoints (${endpoints.join(", ") || "none"}).`;
-        if (!await authorize(proposal)) return { error: "The owner must ask to add this local plugin in the current conversation." };
+        const action = { operation: "add", name: plugin.name, directory: plugin.directory, endpoints };
+        if (!await authorize(action)) return { error: "The owner must ask to add this local plugin in the current conversation." };
         const result = await registry.addPlugin(prepared);
         if (result.added) await onChanged?.();
         return result;
@@ -196,7 +196,7 @@ export function pluginTools(registry, authorize, onChanged) {
     { name: "plugin_remove", schema: z.strictObject({ name: z.string().regex(pluginName) }),
       description: "Disconnect one added local plugin and remove its skills from discovery.",
       async run({ name }) {
-        if (!await authorize(`Disconnect the local plugin ${name} and remove its skills from discovery.`)) {
+        if (!await authorize({ operation: "remove", name })) {
           return { error: "The owner must ask to remove this plugin in the current conversation." };
         }
         const result = await registry.removePlugin(name);

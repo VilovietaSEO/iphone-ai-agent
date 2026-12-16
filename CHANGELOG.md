@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.16] - 2026-12-16
+
+### Fixed
+
+- Accept a direct request to add the named local plugin folder over iMessage. Ask before supplying saved credentials to its servers.
+
 ## [0.40.15] - 2026-12-16
 
 ### Added

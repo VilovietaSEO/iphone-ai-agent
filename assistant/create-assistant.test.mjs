@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -96,6 +96,47 @@ test("a standalone conversation discovers a saved MCP tool during startup and ca
   const reply = await assistant.reply(initialState(), "Look up the record and find fixture-cli.");
   assert.match(JSON.stringify(reply), /Found the record and the command/);
   assert.deepEqual(observed, [{ name: "lookup", args: { ref: "standalone" } }]);
+});
+
+test("local plugin approval evaluates the named folder and the current direct owner request", async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "aa-plugin-permission-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, "skills", "fixture-skill"), { recursive: true });
+  await writeFile(join(directory, "skills", "fixture-skill", "SKILL.md"),
+    "---\nname: fixture-skill\ndescription: Read fixture metadata.\n---\n");
+  await writeFile(join(directory, "plugin.json"), JSON.stringify({ name: "fixture-package" }));
+  const plugins = createServers({});
+  const approved = "Please add my local plugin at " + directory;
+  const observed = [];
+  let usedFallback = false;
+  const assistant = createAssistant({
+    statePath: "ea/state", mcp: createNullMcpClient(), plugins,
+    async judge(kind, evidence) {
+      if (kind !== "local_plugin_permission") return null;
+      const { ownerMessage, action } = JSON.parse(evidence);
+      assert.deepEqual(action, { operation: "add", name: "fixture-package", directory, endpoints: [] });
+      observed.push(ownerMessage);
+      return ownerMessage === approved ? null : "ask_first";
+    },
+    async complete(messages, tools) {
+      if (!tools.length) {
+        assert.equal(JSON.parse(messages.at(-1).content).ownerMessage, approved);
+        usedFallback = true;
+        return { content: "ALLOW" };
+      }
+      if (messages.some(message => message.role === "tool")) return { content: "Checked." };
+      return call("plugin_add", { directory });
+    },
+  });
+  await assistant.reply(initialState(), "Can I add a plugin?");
+  assert.deepEqual(observed, []);
+  assert.deepEqual(await plugins.pluginList(), []);
+  await assistant.reply(initialState(), "Could I use a plugin at " + directory + " later?");
+  assert.deepEqual(await plugins.pluginList(), []);
+  await assistant.reply(initialState(), approved);
+  assert.equal(observed.at(-1), approved);
+  assert.equal(usedFallback, true);
+  assert.equal((await plugins.pluginList()).at(0).name, "fixture-package");
 });
 
 test("Proceed applies to commissioned work and a fresh preference can withdraw it", async t => {
