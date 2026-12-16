@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { chooseMemoryBackend } from "./choose-memory-backend.mjs";
+import { calendarAccountKey, calendarSourceKey, mergeCalendar } from "../autonomy/on-time.mjs";
 
 const path = "test/worker-state";
 const owner = "+15555550142";
@@ -75,4 +76,52 @@ test("auto mode restores a missing legacy worker once and keeps new goals off th
   await store.save(snapshot([legacy, next]), restored.revision);
   assert.deepEqual((await store.load()).state.autonomy.goals, [legacy, next]);
   assert.deepEqual(requests, [["memory_get", path]]);
+});
+
+test("existing scheduler and calendar state survives a local load, refresh, save and restart", async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "worker-state-compat-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const open = () => {
+    const { database, memoryPort, localState } = chooseMemoryBackend({ backend: "local", dataDir, mcp: {}, statePath: path });
+    t.after(() => { if (database.isOpen) database.close(); });
+    return { database, memoryPort, store: memoryStore(memoryPort, { path, owner, zone, localState }) };
+  };
+  const time = 1_800_000_000_000;
+  const account = "fixture";
+  const primary = calendarSourceKey(account, "primary");
+  const secondary = calendarSourceKey(account, "secondary");
+  const event = (key, source, offset) => ({
+    key, title: key, start: time + offset, end: time + offset + 60_000,
+    calendarAccountKey: calendarAccountKey(account), calendarSourceKey: source,
+    calendarEventKey: "b".repeat(32), calendarReminderKey: "c".repeat(32), reminded: [30],
+  });
+  const same = event("same", primary, 30_000);
+  const removed = event("removed", primary, 40_000);
+  const unchecked = event("unchecked", secondary, 50_000);
+  const task = { id: randomUUID(), title: "Review", instruction: "Review the fixture.",
+    firstAt: new Date(time).toISOString(), enabled: true, frequency: "daily", category: "watch", nextAt: time,
+    lastCheck: { sources: ["Calendar"], notice: "quiet", result: "No updates." } };
+  const saved = {
+    ...snapshot([record(1)]), tasks: [task], credentialApprovalChat: 3, onboarding: { stage: "completed" },
+    autonomy: {
+      goals: [record(1)], calendar: { syncedAt: time - 1000, events: [same, removed, unchecked] },
+      calendarMoveReceipts: [{ event: "a".repeat(64), start: same.start, end: same.end, attemptedAt: time }],
+      gate: { lastCheckInAt: time, log: [{ at: time, kind: "watch", summary: "Checked.", checkIn: true }] },
+      discretionaryReviews: [{ slot: time, outcome: "quiet", reason: "next_rundown",
+        verifiedEvidence: { url: "https://example.com", excerpts: ["Fixture"] } }],
+    },
+  };
+  const first = open();
+  await first.memoryPort.call("memory_put", { path, content: JSON.stringify(saved) });
+  const loaded = await first.store.load();
+  assert.deepEqual(loaded.state, saved);
+  const { calendarAccountKey: accountKey } = same;
+  const refreshed = mergeCalendar(saved.autonomy.calendar,
+    [{ key: same.key, title: "Renamed", start: same.start, end: same.end, calendarAccountKey: accountKey }],
+    time, { completeAccounts: new Set([accountKey]), completeSources: new Set([primary]) });
+  assert.deepEqual(refreshed.events, [{ ...same, title: "Renamed" }, unchecked]);
+  const next = { ...loaded.state, autonomy: { ...loaded.state.autonomy, calendar: refreshed } };
+  await first.store.save(next, loaded.revision);
+  first.database.close();
+  assert.deepEqual((await open().store.load()).state, next);
 });

@@ -8,6 +8,21 @@ import { approvalModes } from "../permission/owner-approval.mjs";
 import { forgetPlanSchema } from "../privacy/forget-plan.mjs";
 
 const epoch = z.number().int().nonnegative();
+
+const onboardingCommitment = z.strictObject({
+  title: z.string().min(1).max(90), why: z.string().min(1).max(170),
+  deliverable: z.string().min(1).max(170), query: z.string().min(1).max(90),
+  todoId: z.uuid().optional(),
+});
+const savedOnboarding = z.discriminatedUnion("stage", [
+  z.strictObject({ stage: z.literal("awaiting_connections"), welcomed: z.boolean() }),
+  z.strictObject({ stage: z.literal("reading_recent_work"), ownerRow: z.int().positive(), existingProfile: z.boolean().optional() }),
+  z.strictObject({ stage: z.literal("offered"), chatId: z.int().positive(), offeredAt: epoch,
+    offers: z.array(onboardingCommitment).min(1).max(2),
+    draft: z.strictObject({ ownerRow: z.int().positive(), index: z.int().min(0).max(1) }).optional(),
+  }),
+  z.strictObject({ stage: z.literal("completed") }),
+]);
 export const maxSettledOwnerRows = 256;
 export const maxScheduledTasks = 24;
 export const maxScheduleDefinitionBytes = 44_000;
@@ -32,6 +47,12 @@ export const scheduledTaskSchema = definition.extend({
   recentNotices: z.array(z.string().length(64)).max(16).optional(),
   lastRunAt: epoch.optional(),
   lastResult: z.enum(["quiet", "deferred", "unavailable", "attempted", "accepted", "unknown"]).optional(),
+  lastCheck: z.strictObject({
+    sources: z.array(z.string().max(40)).max(7),
+    result: z.string().max(240).optional(),
+    notice: z.enum(["quiet", "unavailable", "deferred", "queued", "held", "skipped", "batched", "attempted", "accepted", "unknown"]),
+    reason: z.string().max(160).optional(),
+  }).optional(),
   ...selfTaskFields,
 });
 
@@ -40,6 +61,8 @@ export const stateSchema = z.strictObject({
   owner: z.string(),
   zone: z.string(),
   cursor: epoch.nullable(),
+  onboarding: savedOnboarding.optional(),
+  credentialApprovalChat: z.int().positive().optional(),
   settledOwnerRows: z.array(z.number().int().positive()).max(maxSettledOwnerRows)
     .refine(rows => new Set(rows).size === rows.length, "Owner row IDs must be unique.").optional(),
   tasks: z.array(scheduledTaskSchema).max(maxScheduledTasks),
@@ -141,7 +164,7 @@ export function isFutureScheduleStart(firstAt, now) {
 
 export function scheduleCapacityError(scheduledTasks) {
   if (scheduledTasks.length > maxScheduledTasks) return "Delete a finished schedule before creating another.";
-  const definitions = scheduledTasks.map(({ recentNotices, lastRunAt, lastResult, ...entry }) => entry);
+  const definitions = scheduledTasks.map(({ recentNotices, lastRunAt, lastResult, lastCheck, ...entry }) => entry);
   // Reserve room in the note for alert receipts and conversation history.
   return Buffer.byteLength(JSON.stringify(definitions)) > maxScheduleDefinitionBytes
     ? "Shorten the schedule instructions or delete an old task." : null;
@@ -179,6 +202,7 @@ export function scheduleTools(state, now) {
         if (changes.instruction || changes.category || changes.firstAt || changes.frequency) {
           delete scheduledTask.recentNotices;
           delete scheduledTask.lastResult;
+          delete scheduledTask.lastCheck;
           delete scheduledTask.lastRunAt;
           delete scheduledTask.attempts;
           delete scheduledTask.retryingSince;

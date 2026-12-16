@@ -98,7 +98,8 @@ export function judge(item, g, { now, zone, window = gateLimits.window, limits =
   if (!open) return { action: "hold", reason: "outside hours" };
   if (item.urgent) return { action: "send", reason: "urgent" };
   if (g.lastOwnerAt && now - g.lastOwnerAt < limits.cooldownMs) return { action: "hold", reason: "just talked" };
-  if (g.lastSentAt && now - g.lastSentAt < limits.spacingMs) return { action: "hold", reason: "spacing" };
+  const lastContact = Math.max(g.lastSentAt ?? 0, g.lastCheckInAt ?? 0);
+  if (lastContact && now - lastContact < limits.spacingMs) return { action: "hold", reason: "spacing" };
   if (meetings.some(meeting => meeting.start <= now && now < meeting.end)) return { action: "hold", reason: "in a meeting" };
   if (item.kind === "prepared") {
     return (g.prepared ?? 0) < limits.preparedBudget ? { action: "send", reason: "prepared" }

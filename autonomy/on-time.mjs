@@ -23,6 +23,9 @@ const phaseSchema = z.strictObject({
 export const meetingSchema = z.strictObject({
   key: z.string().min(1).max(160), title: z.string().max(160), start: at, end: at,
   calendarAccountKey: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  calendarSourceKey: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  calendarEventKey: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  calendarReminderKey: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   where: z.string().max(300).optional(), who: z.array(z.string().max(80)).max(6).optional(),
   meeting: z.boolean().optional(), reminded: z.array(z.number().int().positive()).max(4).optional(),
   reminderAttempts: z.array(z.strictObject({
@@ -97,6 +100,7 @@ const calendarDate = z.iso.date();
 const calendarDateTime = z.iso.datetime({ offset: true, local: true });
 
 export const calendarAccountKey = connectionId => createHash("sha256").update(connectionId).digest("hex").slice(0, 32);
+export const calendarSourceKey = (connectionId, calendarId) => calendarAccountKey(`${connectionId}\n${calendarId}`);
 
 export function decodeCalendarRead(raw, connectionId, now) {
   const { rows, found, partial } = unpackCalendar(raw);
@@ -158,12 +162,14 @@ export function calendarRows(raw, account) {
   });
 }
 
-export function mergeCalendar(previous, events, now, { completeAccounts, fullyCovered = true } = {}) {
+export function mergeCalendar(previous, events, now, { completeAccounts, completeSources, fullyCovered = true } = {}) {
   const before = new Map((previous?.events ?? []).map(event => [event.key, event]));
   const seen = new Set();
   const merged = events.filter(event => !seen.has(event.key) && seen.add(event.key)).map(event => {
     const old = before.get(event.key);
-    return { ...event, ...(old?.meeting !== undefined ? { meeting: old.meeting } : {}), ...(old?.reminded?.length ? { reminded: old.reminded } : {}),
+    const identities = old && Object.fromEntries(["calendarSourceKey", "calendarEventKey", "calendarReminderKey"]
+      .filter(key => old[key] !== undefined).map(key => [key, old[key]]));
+    return { ...identities, ...event, ...(old?.meeting !== undefined ? { meeting: old.meeting } : {}), ...(old?.reminded?.length ? { reminded: old.reminded } : {}),
       ...(old?.reminderAttempts?.length ? { reminderAttempts: old.reminderAttempts } : {}),
       ...(old?.prepped ? { prepped: true } : {}), ...(old?.debriefed ? { debriefed: true } : {}),
       ...(old?.prep ? { prep: old.prep } : {}), ...(old?.debrief ? { debrief: old.debrief } : {}) };
@@ -171,10 +177,13 @@ export function mergeCalendar(previous, events, now, { completeAccounts, fullyCo
   const retained = (previous?.events ?? []).filter(event => {
     if (seen.has(event.key)) return false;
     if (event.end <= now) return event.end > now - 6 * hour;
+    if (event.calendarSourceKey) return !completeSources?.has(event.calendarSourceKey);
     return event.calendarAccountKey ? completeAccounts && !completeAccounts.has(event.calendarAccountKey) : !fullyCovered;
   });
   const all = [...retained, ...merged];
+  const uncheckedSources = new Set(retained.filter(event => event.end > now && event.calendarSourceKey).map(event => event.key));
   const priority = event => {
+    if (uncheckedSources.has(event.key)) return -1;
     if (event.end <= now) return 2;
     if (before.has(event.key) && event.meeting && event.start <= now + 2 * hour) return 0;
     return 1;
