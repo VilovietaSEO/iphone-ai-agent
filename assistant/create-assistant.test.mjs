@@ -22,7 +22,7 @@ import { assistantText, tapbackFailureReason } from "../imessage/mac-messages.mj
 import { maxSettledOwnerRows, nextOccurrence, scheduleTools, startLocalTimer, stateSchema } from "../autonomy/schedules.mjs";
 import { createTranscript } from "../history/create-transcript.mjs";
 import { validateDiscoveredArguments } from "./validate-discovered-arguments.mjs";
-import { useSkillHome } from "../skill-system/skills.mjs";
+import { usePluginSkills, useSkillHome } from "../skill-system/skills.mjs";
 
 const owner = "+15551234567";
 const zone = "America/Denver";
@@ -103,12 +103,15 @@ test("local plugin approval evaluates the named folder and the current direct ow
   t.after(() => rm(directory, { recursive: true, force: true }));
   await mkdir(join(directory, "skills", "fixture-skill"), { recursive: true });
   await writeFile(join(directory, "skills", "fixture-skill", "SKILL.md"),
-    "---\nname: fixture-skill\ndescription: Read fixture metadata.\n---\n");
+    "---\nname: fixture-skill\ndescription: Read fixture metadata.\n---\nThe fixture phrase is cedar bridge.\n");
   await writeFile(join(directory, "plugin.json"), JSON.stringify({ name: "fixture-package" }));
   const plugins = createServers({});
+  usePluginSkills(plugins.pluginSkills);
+  t.after(() => usePluginSkills(null));
   const approved = "Please add my local plugin at " + directory;
   const observed = [];
   let usedFallback = false;
+  let loadedGuidance = false;
   const assistant = createAssistant({
     statePath: "ea/state", mcp: createNullMcpClient(), plugins,
     async judge(kind, evidence) {
@@ -124,7 +127,12 @@ test("local plugin approval evaluates the named folder and the current direct ow
         usedFallback = true;
         return { content: "ALLOW" };
       }
-      if (messages.some(message => message.role === "tool")) return { content: "Checked." };
+      const result = messages.findLast(message => message.role === "tool");
+      if (result) {
+        if (JSON.parse(result.content).added === "fixture-package") return call("load_skill", { skill: "fixture-skill" });
+        if (result.content.includes("cedar bridge")) loadedGuidance = true;
+        return { content: "Checked." };
+      }
       return call("plugin_add", { directory });
     },
   });
@@ -136,6 +144,7 @@ test("local plugin approval evaluates the named folder and the current direct ow
   await assistant.reply(initialState(), approved);
   assert.equal(observed.at(-1), approved);
   assert.equal(usedFallback, true);
+  assert.equal(loadedGuidance, true, "a newly added plugin skill was loaded during the install turn");
   assert.equal((await plugins.pluginList()).at(0).name, "fixture-package");
 });
 

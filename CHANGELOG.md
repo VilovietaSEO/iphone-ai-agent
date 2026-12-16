@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.17] - 2026-12-16
+
+### Fixed
+
+- Load a newly added plugin’s skills in the same conversation turn as the installation.
+
 ## [0.40.16] - 2026-12-16
 
 ### Fixed

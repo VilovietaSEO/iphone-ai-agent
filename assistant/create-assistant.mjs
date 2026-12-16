@@ -591,7 +591,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         !explicit.includes("site-builder") && catalog.some(skill => skill.name === "site-builder")) {
       explicit.push("site-builder");
     }
-    const availableSkills = catalog.filter(skill => !skill.manual || explicit.includes(skill.name));
+    const availableSkill = skill => !skill.manual || explicit.includes(skill.name);
     const activeSkills = new Set();
     const loadedSkills = [];
     for (const skill of explicit) {
@@ -611,7 +611,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     await reportSkills(loadedSkills);
     const authoring = (cloud?.tools ?? []).filter(tool => !runRequest || tool.name === "github_search" || tool.name === "vercel_search");
     const outside = new Set(authoring.map(tool => tool.name));
-    if (availableSkills.length) authoring.push(loadSkill);
+    if (catalog.some(availableSkill)) authoring.push(loadSkill);
     const artifacts = new Set();
     const deferred = Boolean(box);
     const rules = () => autonomy?.rules?.() ?? noStandingRules;
@@ -966,7 +966,11 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         tools.set(tool.name, tool);
         outside.add(tool.name);
       }
-      if (plugins) for (const tool of pluginTools(plugins, mayManagePlugin, async () => { catalog = await skillCatalog(); })) {
+      const refreshSkills = async () => {
+        catalog = await skillCatalog();
+        if (catalog.some(availableSkill)) tools.set(loadSkill.name, loadSkill);
+      };
+      if (plugins) for (const tool of pluginTools(plugins, mayManagePlugin, refreshSkills)) {
         tools.set(tool.name, tool);
         outside.add(tool.name);
       }
@@ -1650,7 +1654,7 @@ ${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.interestId ? { inter
             }
             if (!tool.schema && deferred) box.touch([name]);
             if (name === loadSkill.name) {
-              if (!availableSkills.some(skill => skill.name === parsed.skill)) {
+              if (!catalog.some(skill => skill.name === parsed.skill && availableSkill(skill))) {
                 throw new Error("That skill is unavailable for this request.");
               }
               if (parsed.resource && parsed.resource !== "SKILL.md" && !activeSkills.has(parsed.skill)) {
