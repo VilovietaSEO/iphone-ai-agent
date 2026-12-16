@@ -2,9 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.13] - 2026-12-16
+
 ### Fixed
 
-- Look up a named mailbox by its current connected account and use live read tools to check access. Searches across connected Gmail accounts no longer stop after two mailboxes.
+- Find a named inbox by its current connected account and verify access with a live read.
+- Search every ready Gmail mailbox when asked to check all inboxes. Discover inbox reads and received-mail operations for other connected providers, then report which inboxes were reached.
 
 ## [0.40.12] - 2026-12-11
 
