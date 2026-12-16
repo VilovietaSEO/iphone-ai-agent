@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { connectionIsReady } from "../adapters/mcp-client.mjs";
 import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
-  calendarAccountKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
+  calendarAccountKey, calendarSourceKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
   taskListPath, urgency,
 } from "./on-time.mjs";
@@ -75,6 +75,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const connectionIds = new Set(accounts.filter(connectionIsReady).map(item => item.connectionId));
     const found = [];
     const completeAccounts = new Set();
+    const completeSources = new Set();
     let read = 0;
     for (const connectionId of connectionIds) {
       const raw = await mcp.call("read_service_connection", { connectionId, tool: "list-events",
@@ -82,7 +83,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const { coverage, events } = decodeCalendarRead(raw, connectionId, at);
       if (coverage === "unavailable") continue;
       read++;
-      if (coverage === "complete") completeAccounts.add(calendarAccountKey(connectionId));
+      if (coverage === "complete") {
+        completeAccounts.add(calendarAccountKey(connectionId));
+        completeSources.add(calendarSourceKey(connectionId, "primary"));
+      }
       found.push(...events);
     }
     const fullyCovered = inventoryComplete && completeAccounts.size === connectionIds.size;
@@ -93,7 +97,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         return;
       }
     }
-    const coverage = { completeAccounts, fullyCovered };
+    const coverage = { completeAccounts, completeSources, fullyCovered };
     const merged = mergeCalendar(calendar, found, at, coverage);
     const keys = new Set(found.map(event => event.key));
     for (const event of merged.events) {

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.40.14] - 2026-12-16
+
+### Fixed
+
+- Open existing state that includes newer scheduler checks, calendar identities and move receipts, and saved review details. Keep those records when saving after an upgrade.
+- Keep calendar snapshots and reminder history for sources the current refresh did not check.
+
 ## [0.40.13] - 2026-12-16
 
 ### Fixed

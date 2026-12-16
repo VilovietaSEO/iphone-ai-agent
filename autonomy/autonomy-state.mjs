@@ -15,7 +15,7 @@ export const calendarCoverageMs = 18 * 60 * 60_000;
 
 export const quietReviewReason = z.enum(["no_open_question", "already_handled", "no_material_change", "not_actionable"]);
 const reviewReason = z.enum([...quietReviewReason.options, "source_unavailable", "evidence_missing", "decision_missing",
-  "review_failed", "review_timed_out", "interest_inactive", "useful_finding", "new_owner_activity", "window_expired", "queue_full", "already_sent"]);
+  "review_failed", "review_timed_out", "interest_inactive", "useful_finding", "new_owner_activity", "window_expired", "queue_full", "already_sent", "next_rundown"]);
 
 export const messageKinds = ["did", "look", "decide", "prepared", "alert", "watch"];
 
@@ -110,6 +110,9 @@ export const autonomySchema = z.strictObject({
   interests: z.array(interestSchema).max(24).optional(),
   offers: z.array(offerRecordSchema).max(12).optional(),
   calendar: calendarSchema.optional(),
+  calendarMoveReceipts: z.array(z.strictObject({
+    event: z.string().regex(/^[a-f0-9]{64}$/u), start: at, end: at, updatedAt: at.optional(), attemptedAt: at,
+  })).max(96).optional(),
   replies: z.array(trackedCommitmentSchema).max(50).optional(),
   settings: settingsSchema.optional(),
   learnedThrough: at.optional(),
@@ -137,6 +140,9 @@ export const autonomySchema = z.strictObject({
     sources: z.array(text(60)).max(8).optional(),
     reason: reviewReason.optional(),
     completedGoal: z.strictObject({ id: z.uuid(), updatedAt: at }).optional(),
+    verifiedEvidence: z.strictObject({
+      url: z.url().max(350), excerpts: z.array(text(220)).min(1).max(3), privacyRevision: at.optional(),
+    }).optional(),
     delivery: z.enum(["attempted", "accepted", "unknown", "batched"]).optional(),
     deliveryAt: at.optional(),
   })).max(12).optional(),
@@ -149,13 +155,13 @@ export const autonomySchema = z.strictObject({
     day: z.iso.date().optional(),
     sent: z.number().int().nonnegative().optional(),
     prepared: z.number().int().nonnegative().optional(),
-    lastOwnerAt: at.optional(), lastSentAt: at.optional(), rundownDay: z.iso.date().optional(),
+    lastOwnerAt: at.optional(), lastSentAt: at.optional(), lastCheckInAt: at.optional(), rundownDay: z.iso.date().optional(),
     rundownReceipt: z.strictObject({ day: z.iso.date(), at, deliveryOutcome, deliveryAt: at }).optional(),
     keys: z.array(z.strictObject({ key, at })).max(120).optional(),
     outbox: z.array(outboxItem).max(12).optional(),
     rollup: z.array(text(180)).max(12).optional(),
     log: z.array(z.strictObject({
-      at, kind: z.enum(messageKinds), summary: text(140), replied: z.boolean().optional(),
+      at, kind: z.enum(messageKinds), summary: text(140), replied: z.boolean().optional(), checkIn: z.boolean().optional(),
       deliveryKey: z.uuid().optional(), deliveryOutcome: deliveryOutcome.optional(), deliveryAt: at.optional(),
       offerIds: z.array(z.uuid()).min(1).max(2).optional(),
       interestGoalId: z.uuid().optional(),
