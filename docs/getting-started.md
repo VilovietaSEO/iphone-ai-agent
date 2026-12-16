@@ -373,3 +373,16 @@ OpenTable requires provider-approved access for AI automation. If that access is
 
 - **Publishing sites to GitHub and Vercel.** That part reads credentials from a file this installer does not create, so it stays off.
 - **A second assistant on the same Mac.** One Messages login runs one assistant.
+
+## Add tools without MCP Scraper
+
+iPhone Agent can use remote HTTPS and local stdio MCP servers on their own.
+Tell the agent to add the server by URL or give it the executable and separate arguments.
+Use a saved credential for a server that requires an API key or token. For a server that requires browser OAuth, use a connection that already handles the sign-in.
+Once added, ask for the job normally. The agent can find the server’s tools and schemas through `search_tools`.
+Ask it to refresh the server if you add tools to an already connected server.
+For a request across several accounts, each connected server supplies its own account and resource discovery.
+
+To add an existing local plugin, text “Add the plugin at /absolute/path/to/plugin.” Portable folders use `plugin.json` with optional `mcp.json` and `skills/`. Codex-compatible folders use `.codex-plugin/plugin.json` and may declare an MCP configuration file or a skill directory. The folder must belong to the agent’s Mac user. The agent connects the declared MCP endpoints and makes bundled skill instructions and references available to load. Host app mappings and lifecycle hooks are outside the local import format. Plugin headers and stdio environment variables can reference a credential as `${SERVICE_TOKEN}`. When adding the plugin, say which saved credential it may use for each requested variable.
+
+For an installed CLI, ask the agent to find it by executable name and use it for the task. It can use help output to learn the command. First use is authorized for the current request and runs in the agent’s workbench. Use the existing site tools for commands inside a named project.

@@ -176,8 +176,8 @@ test("the Thorbit tools wait for the owner to ask, never show the key, and are o
   const servers = fakeThorbit().start(dir);
   const credentials = createCredentials({ dataDir: dir });
   const tools = serverTools(servers, credentials);
-  assert.deepEqual(tools.map(tool => tool.name), ["mcp_server_add", "mcp_server_remove", "mcp_server_list", "thorbit_connect", "thorbit_disconnect"]);
-  const [connect, disconnect] = tools.slice(3);
+  assert.deepEqual(tools.map(tool => tool.name), ["mcp_server_add", "mcp_server_remove", "mcp_server_list", "mcp_server_refresh", "thorbit_connect", "thorbit_disconnect"]);
+  const [connect, disconnect] = tools.slice(4);
   assert.equal(connect.write && connect.outward && disconnect.write && disconnect.outward, true);
   assert.equal(connect.description, "Connect this assistant to Thorbit with the key Thorbit gave the account owner. After that the owner's Thorbit data and Reviews tools are in search_tools. Use it only when the owner gives you the key and asks.");
   assert.equal(disconnect.description, "Forget the Thorbit key and remove the Thorbit data and Reviews tools.");
@@ -203,7 +203,7 @@ test("the Thorbit tools wait for the owner to ask, never show the key, and are o
 
   const plain = fakeThorbit();
   const none = createServers({ request: refuse, connect: plain.connect });
-  assert.deepEqual(serverTools(none, credentials).map(tool => tool.name), ["mcp_server_add", "mcp_server_remove", "mcp_server_list"]);
+  assert.deepEqual(serverTools(none, credentials).map(tool => tool.name), ["mcp_server_add", "mcp_server_remove", "mcp_server_list", "mcp_server_refresh"]);
   await none.ready();
   assert.deepEqual([none.hasKeyedPresets(), none.list(), none.catalog(), plain.seen], [false, [], [], []], "with no presets no Thorbit server is contacted or listed");
   assert.match((await none.connectKey(key)).error, /switched off/);

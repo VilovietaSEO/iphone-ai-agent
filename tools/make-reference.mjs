@@ -1,3 +1,4 @@
+import { pluginTools } from "../adapters/tool-plugin.mjs";
 import { revokeExpenseLinkTool } from "../files/manage-share.mjs";
 import { shareExpenseTool } from "../files/share-approval.mjs";
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -101,12 +102,13 @@ const placesIn = base => ({ data: join(base, "data"), home: join(base, "home"), 
 async function assistantParts(catalog, places, without) {
   const scraper = fakeScraper(without !== "scraper");
   const credentials = createCredentials({ dataDir: places.data, secureEntry: true });
-  const sites = without === "sites" ? undefined : createSites({ roots: places.roots, workbench: places.workbench, protectedFolders: [places.data], folders: [places.bin],
+  const cliHost = createSites({ roots: places.roots, workbench: places.workbench, protectedFolders: [places.data], folders: [places.bin],
     env: { HOME: places.home }, execute: refuse, start: refuse, download: refuse, credentials });
+  const sites = without === "sites" ? undefined : cliHost;
   const autonomy = without === "autonomy" ? undefined : createAutonomy({ mcp: scraper, vault: "Reference", zone: "UTC", skills: async () => catalog,
     complete: async () => ({ content: "" }), modelCatalog: async () => [] });
   await autonomy?.start();
-  return { scraper, credentials, sites, autonomy, expenseSharing: without !== "expenseSharing", durableStore: { stats: () => ({ count: 0, oldest: null }) },
+  return { scraper, credentials, sites, cliHost, autonomy, expenseSharing: without !== "expenseSharing", durableStore: { stats: () => ({ count: 0, oldest: null }) },
     agents: without === "agents" ? undefined : createCodingAgents({ dataDir: places.data, home: places.home, env: {}, credentials, enabled: true, execute: refuse, start: refuse }),
     tailscale: createTailscale({ execute: refuse, home: places.home, env: {} }),
     images: createImageTools({ key: "", credentials, sites, request: refuse }),
@@ -119,14 +121,14 @@ async function assistantParts(catalog, places, without) {
 
 class Captured extends Error {}
 
-async function offeredIn(kind, inUse, { scraper, credentials, sites, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore, expenseSharing }, request = "Build this.") {
+async function offeredIn(kind, inUse, { scraper, credentials, sites, cliHost, agents, tailscale, autonomy, images, files, servers, cloud, transcript, hooks, durableStore, expenseSharing }, request = "Build this.") {
   let offered;
   const complete = async (messages, tools) => {
     offered = tools.map(({ function: { name, description } }) => ({ name, description }));
     throw new Captured();
   };
   const fileShareCheck = { supports: name => [shareExpenseTool.name, revokeExpenseLinkTool.name].includes(name) };
-  const assistant = createAssistant({ complete, expenseSharing, expenseShareManagement: { list: refuse }, permissionRouter: fileShareCheck, mcp: scraper, statePath: "executive-text/reference", cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
+  const assistant = createAssistant({ complete, expenseSharing, expenseShareManagement: { list: refuse }, permissionRouter: fileShareCheck, mcp: scraper, statePath: "executive-text/reference", cloud, sites, cliHost, plugins: servers, images, files, credentials, agents, tailscale, autonomy, transcript, durableStore, zone: "UTC",
     ledger: createLedger({}), extras: [...serverTools(servers, credentials), ...skillTools(), ...mediaTools()] });
   const focus = kind === "meetingPrep" ? { kind: "prep", event: { title: "Acme renewal", start: 0, end: 1, who: ["Sample Attendee"] } } : undefined;
   const work = kind === "conversation" ? assistant.reply(freshState(), [request, ...inUse.map(name => `/${name}`)].join(" "), { ...hooks, permissionChat: 1 })
@@ -172,10 +174,10 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
       about: "Listing and loading skills, saving and removing the ones the assistant writes, and handling the drafts it suggests." },
     { id: "media", title: "Pictures and videos you text it", tools: mediaTools().map(tool => tool.name),
       about: "Looking at a picture and watching a video that arrives in a text, including a text with no words. A video is sampled every two seconds on the Mac and its sound is transcribed." },
-    { id: "finding", title: "Finding MCP Scraper tools", tools: ["search_tools"],
+    { id: "finding", title: "Finding MCP tools", tools: ["search_tools"],
       about: "The one tool that finds and loads every other tool from MCP Scraper and from servers you added." },
-    { id: "servers", title: "Other MCP servers", tools: names(serverTools(servers, credentials)),
-      about: "Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key." },
+    { id: "servers", title: "Other MCP servers and local plugins", tools: [...names(serverTools(servers, credentials)), ...names(pluginTools(servers, refuse))],
+      about: "Connect and refresh other MCP servers. Add a local plugin to make its skills and MCP tools available." },
     { id: "keys", title: "Saved keys and passwords", tools: names(credentials.tools({ run: "conversation" })),
       about: "Listing available credential names and their sources." },
     { id: "preview", title: "Checking a page it built", tools: ["page_preview_check"],

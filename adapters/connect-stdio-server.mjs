@@ -20,6 +20,7 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
   let said = Buffer.alloc(0);
   let ended = null;
   let id = 0;
+  let changed = false;
 
   const failure = message => {
     const heard = said.toString("utf8");
@@ -46,6 +47,7 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
   const receive = message => {
+    if (message.method === "notifications/tools/list_changed") changed = true;
     if (message.method && message.id !== undefined) {
       write(message.method === "ping" ? { id: message.id, result: {} } : { id: message.id, error: { code: -32601, message: "Not supported." } });
       return;
@@ -91,6 +93,7 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
   }
 
   async function list() {
+    changed = false;
     const found = [];
     let cursor;
     for (let page = 0; page < 25; page++) {
@@ -111,6 +114,7 @@ export async function connectStdioServer({ command, args = [], env = {}, cwd, sp
       tools,
       instructions: typeof opened.instructions === "string" && opened.instructions.trim() ? opened.instructions.trim().slice(0, 1500) : null,
       list,
+      toolsChanged: () => changed,
       call: async (name, input, timeoutMs = 120_000) => readToolResult(await send("tools/call", { name, arguments: input }, timeoutMs), hide),
       isOpen: () => ended === null,
       close: () => finish(new Error("The program was stopped.")),

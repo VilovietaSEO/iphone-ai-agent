@@ -16,6 +16,8 @@ import { gmailConnectionInventory } from "../adapters/gmail-onboarding.mjs";
 import { isWorkerStateUnavailable, memoryStore } from "../adapters/memory-store.mjs";
 import { openRouterAccountUsage } from "../adapters/openrouter-client.mjs";
 import { createNullMcpClient } from "../adapters/create-null-mcp-client.mjs";
+import { createServers, withServers } from "../adapters/mcp-servers.mjs";
+import { createSites } from "../cloud/sites.mjs";
 import { assistantText, tapbackFailureReason } from "../imessage/mac-messages.mjs";
 import { maxSettledOwnerRows, nextOccurrence, scheduleTools, startLocalTimer, stateSchema } from "../autonomy/schedules.mjs";
 import { createTranscript } from "../history/create-transcript.mjs";
@@ -48,6 +50,52 @@ test("a direct live-publish follow-up starts with the existing site tools availa
   assert.ok(observed[0].includes("site_command"));
   await assistant.reply(initialState(), "What does deploy live mean?");
   assert.equal(observed[1].includes("site_command"), false);
+});
+
+test("a standalone conversation discovers a saved MCP tool during startup and can look up an installed CLI", async t => {
+  const base = await mkdtemp(join(tmpdir(), "aa-discovery-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  await writeFile(join(base, "servers.json"), JSON.stringify({ version: 1, servers: [
+    { id: "records", name: "Records", url: "https://records.example/mcp" },
+  ] }));
+  await writeFile(join(base, "fixture-cli"), "", { mode: 0o755 });
+  let finishOpening;
+  const opening = new Promise(resolve => { finishOpening = resolve; });
+  const observed = [];
+  const registry = createServers({ dir: base, async connect() {
+    await opening;
+    return {
+      tools: [{ name: "lookup", description: "Look up a record.", inputSchema: { type: "object", properties: { ref: { type: "string" } } }, annotations: { readOnlyHint: true } }],
+      async call(name, args) { observed.push({ name, args }); return { record: "standalone" }; },
+    };
+  } });
+  const cliHost = createSites({ roots: { site: join(base, "sites"), artifact: join(base, "artifacts") }, folders: [base] });
+  let step = 0;
+  const assistant = createAssistant({ mcp: withServers(createNullMcpClient(), registry), cliHost, statePath: "ea/state",
+    async complete(messages, tools) {
+      const names = tools.map(tool => tool.function.name);
+      switch (step++) {
+        case 0:
+          assert.ok(names.includes("cli_find"));
+          assert.ok(!names.includes("site_project_create"));
+          assert.doesNotMatch(tools.find(tool => tool.function.name === "search_tools").function.description, /accounts_list|MCP Scraper/);
+          setTimeout(finishOpening, 25);
+          return call("search_tools", { query: "select:records__lookup" });
+        case 1:
+          assert.ok(names.includes("records__lookup"));
+          return call("records__lookup", { ref: "standalone" });
+        case 2:
+          assert.equal(JSON.parse(messages.findLast(message => message.role === "tool").content).data.record, "standalone");
+          return call("cli_find", { program: "fixture-cli" });
+        default:
+          assert.match(messages.findLast(message => message.role === "tool").content, /"available":true/);
+          return { content: "Found the record and the command." };
+      }
+    },
+  });
+  const reply = await assistant.reply(initialState(), "Look up the record and find fixture-cli.");
+  assert.match(JSON.stringify(reply), /Found the record and the command/);
+  assert.deepEqual(observed, [{ name: "lookup", args: { ref: "standalone" } }]);
 });
 
 test("Proceed applies to commissioned work and a fresh preference can withdraw it", async t => {

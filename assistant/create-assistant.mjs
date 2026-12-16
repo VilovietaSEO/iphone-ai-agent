@@ -1,3 +1,4 @@
+import { pluginTools } from "../adapters/tool-plugin.mjs";
 import { createFamiliarResearch } from "../adapters/familiar-research.mjs";
 import { asksForChrome, browserFormApprovalName } from "../adapters/familiar-chrome.mjs";
 import { listExpenseLinksTool, revokeExpenseLinkTool } from "../files/manage-share.mjs";
@@ -281,7 +282,7 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, familiarChrome, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, cliHost = sites, plugins, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, familiarChrome, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
   const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
@@ -367,7 +368,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       }
       if (tool.name === "youtube_harvest") args = { ...args, maxVideos: Math.min(Number(args.maxVideos) || 10, 25) };
       let result;
-      try { result = await callConnector(tool.name, args); } catch (error) {
+      try { result = await callConnector(tool.name, args, undefined, undefined, tool.server ? tool : undefined); } catch (error) {
         if (typeof error?.toolError !== "string" || reservedPaths.some(path => error.toolError.toLowerCase().includes(path))) throw error;
         return { error: `The tool reported: ${error.toolError}` };
       }
@@ -566,7 +567,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         : message.role === "tool" ? "tool_result" : "runtime_guidance" };
     };
     const inspectParts = details => inspection ? (section, content) => details.push(inspection.part(section, content)) : undefined;
-    const catalog = await skillCatalog();
+    let catalog = await skillCatalog();
     const think = async (messages, offeredTools, options) => {
       const modelSettings = settingsOf(state);
       const choice = chooseModel(modelSettings, { activeSkills: [...activeSkills], catalog, defaultProvider });
@@ -937,7 +938,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     };
     const standingProduction = !runRequest || (runRequest.category === "goal" && runRequest.goal &&
       !runRequest.goal.handoff && runRequest.goal.origin !== "inferred");
-    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? sites.tools({ state, run: siteRun, ask: mayChangeSite, mayProceed, mutate: keepSiteSetting, accounts: hasInventory() ? readAccountSummary : undefined, complete, standingProduction }) : []),
+    const siteTools = (sites ?? cliHost)?.tools({ state, run: siteRun, ask: mayChangeSite, mayProceed, mutate: keepSiteSetting,
+      accounts: hasInventory() ? readAccountSummary : undefined, complete, standingProduction }) ?? [];
+    const cliNames = new Set(["cli_find", "cli_run"]);
+    if (!runRequest) {
+      for (const tool of siteTools.filter(tool => cliNames.has(tool.name))) {
+        tools.set(tool.name, tool);
+        outside.add(tool.name);
+      }
+      if (plugins) for (const tool of pluginTools(plugins, mayChangeSite, async () => { catalog = await skillCatalog(); })) {
+        tools.set(tool.name, tool);
+        outside.add(tool.name);
+      }
+    }
+    const local = [viewImage, findThreads, readThreads, ...images, ...(sites ? siteTools.filter(tool => !cliNames.has(tool.name)) : []),
       ...(agents?.enabled ? agents.tools({ state, run: siteRun, ask: mayChangeSite, askChat: mayChangeCodingChat,
         chatOrigin: { sourceRow: hooks?.sourceRow, chatId: hooks?.permissionChat }, mayProceed, mutate: keepSiteSetting }) : []), ...(tailscale ? tailscale.tools() : []),
       ...(sites ? previewTools({ complete }) : [])];
@@ -1002,7 +1016,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (encoded.length > 40_000) return { error: "That is too much for one call." };
           if (encoded.includes("executive-text/") || reservedPaths.some(path => encoded.includes(path))) return { error: "Those notes belong to the runtime." };
           let result;
-          try { result = await callConnector(tool.name, args, 120_000); } catch (error) {
+          try { result = await callConnector(tool.name, args, 120_000, undefined, tool.server ? tool : undefined); } catch (error) {
             if (typeof error?.toolError !== "string") throw error;
             return { error: `The tool reported: ${error.toolError}` };
           }
@@ -1014,7 +1028,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         } });
       const load = list => {
         for (const tool of list) {
-          if (tools.has(tool.name) || !allowed(tool)) continue;
+          if ((!tool.server && tools.has(tool.name)) || !allowed(tool)) continue;
           const roomy = activeSkills.size > 0 || !tool.everyday;
           tools.set(tool.name, tool.kind === "write" ? changing(tool) : scoped(artifacts, [tool], roomy ? 60_000 : 16_000, roomy ? 40_000 : 10_000, resumedContinuation)[0]);
         }
@@ -1031,14 +1045,22 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         description: [
           "Your tools from every connected server are listed here by name only. A tool must be loaded before you can call it: search here, and the tools it returns are offered to you from your next step with their full instructions. Tools you loaded recently stay loaded. Before you improvise with a general tool, and before you tell Alex something cannot be done, look for the right tool here.",
           ...(harnessOwner ? ["For requested Mac desktop, local code, public HTTPS reads, workspace or installed skill operations search here for the specific capability. Search does not run anything or confer approval."] : []),
-          "For a live connected-account request, discover the service and its read tools from the current catalog. Match an explicitly named account by its exact current identity and pass its connection ID to the discovered read tool. If the owner asks for all accounts or inboxes, follow account pagination and use the appropriate discovered read tool for every matching connection across providers. For all inboxes, use accounts_list with readOperations such as [\"list-messages\", \"inbox\", \"received-email\"] to discover connection-specific readers across providers, including inbound email services. Also check the MCP catalog for inbox tools that own their own account discovery. Cover every matching ready mailbox or inbound-mail connection, including ones without a provider-specific tool, and disclose relevant unavailable connections. A service can expose reads without a dedicated top-level tool. For MCP Scraper, use the current account's advertised operation, describe_service_connection_tool for its schema, and read_service_connection to run it. Follow returned artifact or pagination instructions as needed. Use current read results to say what was covered or failed. A previous reply, a connection badge, and a recall preview cannot establish live access.",
+          "Use the tools advertised by each connected server. Discover its account or resource listing tool when the request spans accounts. Follow pagination and report what you reached. Use mcp_server_refresh if an existing server has changed its catalog.",
+          ...(hasInventory() ? ["For a live connected-account request, discover the service and its read tools from the current catalog. Match an explicitly named account by its exact current identity and pass its connection ID to the discovered read tool. If the owner asks for all accounts or inboxes, follow account pagination and use the appropriate discovered read tool for every matching connection across providers. For all inboxes, use accounts_list with readOperations such as [\"list-messages\", \"inbox\", \"received-email\"] to discover connection-specific readers across providers, including inbound email services. Also check the MCP catalog for inbox tools that own their own account discovery. Cover every matching ready mailbox or inbound-mail connection, including ones without a provider-specific tool, and disclose relevant unavailable connections. A service can expose reads without a dedicated top-level tool. For MCP Scraper, use the current account's advertised operation, describe_service_connection_tool for its schema, and read_service_connection to run it. Follow returned artifact or pagination instructions as needed. Use current read results to say what was covered or failed. A previous reply, a connection badge, and a recall preview cannot establish live access."] : []),
           ...(!resumedContinuation && mcp.instructions ? [`How MCP Scraper says to choose among its tools. A name written with hyphens there is the same tool written with underscores here.\n${mcp.instructions}`] : []),
           ...(!resumedContinuation ? mcp.added?.() ?? [] : []),
           `Tools that read or look things up:\n${listed("read")}`,
           ...(changes ? [`Tools that change something. ${runRequest ? "In a run they are for what the run itself calls for, and anything Alex would want a say in is held" : "They run when Alex asked for the change or plainly would not mind it, and anything he would want a say in is held for him"}:\n${changes}`] : []),
         ].join("\n\n"),
-        run: ({ query, limit }) => {
-          const found = box.find(query, limit ?? 5, allowed);
+        run: async ({ query, limit }) => {
+          let found = box.find(query, limit ?? 5, allowed);
+          if ((!found.tools.length || found.unknown.length) && mcp.refreshAddedTools) {
+            let timer;
+            try {
+              await Promise.race([mcp.refreshAddedTools().catch(() => {}), new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
+              found = box.find(query, limit ?? 5, allowed);
+            } finally { clearTimeout(timer); }
+          }
           const discovered = harnessOwner?.context.discover?.(query, text) ?? [];
           if (discovered.length) enableHarness(discovered);
           const codeTool = discovered.length && tools.get("run_code");
