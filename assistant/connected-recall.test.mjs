@@ -37,20 +37,35 @@ const fixture = (catalog, read, connections = [], other = {}) => {
   };
 };
 
-test("ready account scope and mailbox cap govern all Gmail calls, and Slack stays out of an explicit Gmail read", async () => {
+test("broad Gmail recall searches every ready mailbox while excluding Slack", async () => {
   const { recall, calls } = fixture([
     discover("gmail_search_messages", schema(true)), discover("slack_search_messages", schema(true)),
   ], (_name, args) => gmailPage([gmail(args.connectionId)]), [
     { ...ready("disconnected"), status: "expired" }, { ...ready("reconnect"), reconnectRequired: true },
-    ready("g-1"), ready("g-2", "gmail"), ready("g-cap"), ready("s-parent", "slack"),
+    ready("g-1"), ready("g-2", "gmail"), ready("g-3"), ready("s-parent", "slack"),
   ]);
   const answer = await recall.communications("Acme", { providers: ["gmail"] });
-  assert.deepEqual(calls, ["g-1", "g-2"].map(connectionId =>
+  assert.deepEqual(calls, ["g-1", "g-2", "g-3"].map(connectionId =>
     ({ name: "gmail_search_messages", connectionId, query: "Acme", limit: 4 })));
   assert.equal(answer.status, "partial");
   assert.ok(answer.coverage.includes("Gmail account coverage limited"));
-  assert.deepEqual(answer.results.map(row => row.ref), ["g-1", "g-2"].map(connectionId =>
+  assert.deepEqual(answer.results.map(row => row.ref), ["g-1", "g-2", "g-3"].map(connectionId =>
     ({ provider: "gmail", type: "message", id: "m-4", threadId: "thread-12", connectionId })));
+});
+
+test("named Gmail recall only searches the exact mailbox even when it is later in the inventory", async () => {
+  const { recall, calls } = fixture([discover("gmail_search_messages", schema(true))],
+    () => gmailPage([]), [
+      ready("g-first"),
+      { ...ready("g-second"), providerAccountEmail: "mail@example.net" },
+      { ...ready("g-third"), providerAccountEmail: "mail@example.org" },
+    ]);
+  const answer = await recall.communications("Acme", { mailbox: "MAIL@example.org", providers: ["gmail"] });
+  assert.equal(answer.status, "ok");
+  assert.deepEqual(calls, [{ name: "gmail_search_messages", connectionId: "g-third", query: "Acme", limit: 4 }]);
+  calls.length = 0;
+  assert.equal((await recall.communications("Acme", { mailbox: "other@example.org", providers: ["gmail"] })).status, "unavailable");
+  assert.deepEqual(calls, []);
 });
 
 test("mixed communications routes keep valid native Slack scope and report failed Gmail without provider diagnostics", async () => {

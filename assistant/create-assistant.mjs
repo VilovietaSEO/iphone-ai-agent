@@ -153,6 +153,16 @@ function trimExchange(exchange, budget = 480_000) {
 
 const failure = (message, reason) => Object.assign(new Error(message), { reason });
 const providerOf = connection => connection?.provider ?? connection?.providerConfigKey;
+const compactServiceName = name => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+function matchesService(connection, requested) {
+  const provider = providerOf(connection);
+  if (typeof provider !== "string") return false;
+  if (!requested) return true;
+  // Compatibility for the account directory. MCP calls use the exact provider key.
+  const normalized = compactServiceName(requested);
+  const wanted = normalized === "gmail" ? "googlemail" : normalized;
+  return wanted.length > 0 && compactServiceName(provider).includes(wanted);
+}
 const recallCalendarDeadlineMs = 8_000;
 
 const recallRoutes = [
@@ -831,19 +841,31 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         description: "Read Alex's calendar for any time frame in one call. It covers every connected calendar and returns each event with its time, who it is with, where, and the IDs needed to change it. Use this for anything about his schedule.",
         run: readCalendar });
       tools.set("accounts_list", { name: "accounts_list",
-        schema: z.strictObject({ service: z.string().trim().min(2).max(60).optional().describe("A service name from the list, to also get the names of what can be read and done there.") }),
-        description: "List Alex's connected accounts: the service, which account it is, its connectionId, whether it is working, and whether you can act in it. Use it to find the connectionId for mail, calendar, Zoom or Slack.",
-        run: async ({ service }) => {
-          const inventory = await readAccountSummary().catch(() => null);
+        schema: z.strictObject({
+          service: z.string().trim().min(2).max(60).optional().describe("A service name or provider key."),
+          account: z.string().trim().min(2).max(320).optional().describe("An exact provider account email, ID, or label. Prefer the email when the owner names a mailbox."),
+          readOperations: z.array(z.string().trim().min(2).max(80)).min(1).max(8).optional()
+            .describe("Find accounts advertising any of these read-operation names, or meaningful parts of those names."),
+          offset: z.number().int().nonnegative().optional().describe("Repeat the same filters and pass nextOffset to read the next page."),
+        }),
+        description: "Find connected accounts and their exact provider keys, identities, and connection IDs. With an account or service filter, also lists available operation names. This directory reports connection state. Use the discovered read tool to verify live access.",
+        run: async ({ service, account, readOperations, offset = 0 }) => {
+          const inventory = await (service || account || readOperations ? refreshAccounts() : readAccountSummary()).catch(() => null);
           if (!inventory) return { error: "The account list could not be read." };
           const names = items => (Array.isArray(items) ? items.map(item => (typeof item === "string" ? item : item?.name)).filter(Boolean) : []);
-          const wanted = service?.toLowerCase();
-          return { ...accountCoverage(inventory.omittedConnections), accounts: inventory.connections
-            .filter(item => typeof providerOf(item) === "string" && (!wanted || providerOf(item).toLowerCase().includes(wanted))).slice(0, 40).map(item => {
+          const identity = account?.toLowerCase();
+          const operations = readOperations?.map(compactServiceName).filter(Boolean);
+          const matching = inventory.connections.filter(item => matchesService(item, service) && (!identity ||
+            [item.providerAccountEmail, item.providerAccountId, item.label].some(value => value?.toLowerCase() === identity)) &&
+            (!operations || names(item.readTools).some(name => operations.some(operation => compactServiceName(name).includes(operation)))));
+          const page = matching.slice(offset, offset + 40);
+          return { ...accountCoverage(inventory.omittedConnections),
+            ...(offset + page.length < matching.length ? { nextOffset: offset + page.length } : {}),
+            accounts: page.map(item => {
               const working = connectionIsReady(item);
               return { service: providerOf(item), account: item.providerAccountEmail ?? item.label ?? item.providerAccountName, connectionId: item.connectionId,
                 working, canAct: working && item.actionsEnabled === true,
-                ...(wanted ? { canRead: names(item.readTools).slice(0, 60), canDo: names(item.actionTools).slice(0, 60) } : {}) };
+                ...(service || account || readOperations ? { canRead: names(item.readTools).slice(0, 60), canDo: names(item.actionTools).slice(0, 60) } : {}) };
             }) };
         } });
     }
@@ -1009,6 +1031,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         description: [
           "Your tools from every connected server are listed here by name only. A tool must be loaded before you can call it: search here, and the tools it returns are offered to you from your next step with their full instructions. Tools you loaded recently stay loaded. Before you improvise with a general tool, and before you tell Alex something cannot be done, look for the right tool here.",
           ...(harnessOwner ? ["For requested Mac desktop, local code, public HTTPS reads, workspace or installed skill operations search here for the specific capability. Search does not run anything or confer approval."] : []),
+          "For a live connected-account request, discover the service and its read tools from the current catalog. Match an explicitly named account by its exact current identity and pass its connection ID to the discovered read tool. If the owner asks for all accounts or inboxes, follow account pagination and use the appropriate discovered read tool for every matching connection across providers. For all inboxes, use accounts_list with readOperations such as [\"list-messages\", \"inbox\", \"received-email\"] to discover connection-specific readers across providers, including inbound email services. Also check the MCP catalog for inbox tools that own their own account discovery. Cover every matching ready mailbox or inbound-mail connection, including ones without a provider-specific tool, and disclose relevant unavailable connections. A service can expose reads without a dedicated top-level tool. For MCP Scraper, use the current account's advertised operation, describe_service_connection_tool for its schema, and read_service_connection to run it. Follow returned artifact or pagination instructions as needed. Use current read results to say what was covered or failed. A previous reply, a connection badge, and a recall preview cannot establish live access.",
           ...(!resumedContinuation && mcp.instructions ? [`How MCP Scraper says to choose among its tools. A name written with hyphens there is the same tool written with underscores here.\n${mcp.instructions}`] : []),
           ...(!resumedContinuation ? mcp.added?.() ?? [] : []),
           `Tools that read or look things up:\n${listed("read")}`,

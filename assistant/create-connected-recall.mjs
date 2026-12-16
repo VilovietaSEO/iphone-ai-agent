@@ -148,9 +148,9 @@ export function createConnectedRecall({ mcp, readAccounts, calendarRead, now = D
           count(raw?.unavailableConnections) || count(raw?.omittedConnections))]);
     },
 
-    async communications(query, { providers = ["gmail", "slack"] } = {}) {
+    async communications(query, { mailbox, providers = ["gmail", "slack"] } = {}) {
       const selected = ["gmail", "slack"].filter(provider => providers.includes(provider));
-      const candidates = { gmail: ["gmail_search_messages", "Gmail", 2], slack: ["slack_search_messages", "Slack", 1] };
+      const candidates = { gmail: ["gmail_search_messages", "Gmail", Infinity], slack: ["slack_search_messages", "Slack", 1] };
       const routes = [];
       const gaps = [];
       const needed = selected.filter(provider => {
@@ -165,7 +165,8 @@ export function createConnectedRecall({ mcp, readAccounts, calendarRead, now = D
       const calls = needed.flatMap(provider => {
         const [name, label, maxAccounts] = candidates[provider];
         const matching = Array.isArray(inventory?.connections)
-          ? inventory.connections.filter(connection => accountProvider(connection) === provider) : [];
+          ? inventory.connections.filter(connection => accountProvider(connection) === provider &&
+              (!mailbox || (provider === "gmail" && connection.providerAccountEmail?.toLowerCase() === mailbox.toLowerCase()))) : [];
         const ready = [...new Set(matching.filter(connectionIsReady).map(connection => id(connection.connectionId)).filter(Boolean))];
         if (!ready.length) {
           routes.push({ label, results: null });
