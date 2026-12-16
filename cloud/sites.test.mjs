@@ -677,7 +677,7 @@ test("tokens in a command's output are hidden, long output keeps its end, and a 
 test("in a background run the permission, program, folder and sign-in tools are not offered, the rest are, and none carries a write flag", async t => {
   const { tools } = await workspace(t);
   const everywhere = ["site_project_create", "site_project_list", "site_file_write", "site_file_edit", "site_file_read", "site_file_list", "site_file_grep", "site_file_delete", "site_file_fetch", "site_file_copy", "site_command", "site_repo_sync", "site_project_task", "site_local_preview", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover"];
-  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 14), "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover", "site_permission"]);
+  assert.deepEqual(tools("conversation").map(tool => tool.name), [...everywhere.slice(0, 14), "cli_find", "cli_run", "site_program_add", "site_program_remove", "site_folder_add", "site_folder_remove", "site_connect", "site_connect_status", "site_program_list", "connections_overview", "github_repos_list", "github_work_list", "vercel_read", "site_program_discover", "site_permission"]);
   for (const run of ["goal", "sweep", "nightly", "scheduled"]) assert.deepEqual(tools(run).map(tool => tool.name), everywhere, run);
   for (const tool of tools("conversation")) {
     assert.deepEqual([tool.write, tool.outward], [undefined, undefined], `${tool.name} decides for itself and carries no flag`);
@@ -1111,4 +1111,24 @@ test("the connections overview reads the owner's connected accounts through the 
   const overview = sites.tools({ state, run: "conversation", ask: async () => false, accounts: async () => inventory }).find(tool => tool.name === "connections_overview");
   const vercel = (await overview.run({})).connections.find(row => row.service === "vercel");
   assert.deepEqual([vercel.routes, vercel.connectedAccounts[0].reads], [["account"], ["list_projects"]]);
+});
+
+test("a standalone CLI is discovered and run only on an exact request without inheriting service tokens", async t => {
+  const { bin, ran, asks, said, state, call } = await workspace(t, { installed: ["fixture-cli"],
+    env: { GH_TOKEN: madeUpToken }, execute: async () => ({ stdout: "fixture-cli help" }) });
+  const executable = join(bin, "fixture-cli");
+  assert.deepEqual(await call("cli_find", { program: "fixture-cli" }), {
+    program: "fixture-cli", available: true, executable, registered: false,
+  });
+  const input = { program: "fixture-cli", args: ["--help"] };
+  assert.match((await call("cli_run", input)).error, /current conversation/);
+  assert.equal(ran.length, 0);
+  said.push(/fixture-cli --help via /);
+  assert.equal((await call("cli_run", input)).stdout, "fixture-cli help");
+  assert.equal(ran[0].file, executable);
+  assert.deepEqual(ran[0].args, ["--help"]);
+  assert.equal(ran[0].options.shell, false);
+  assert.equal(ran[0].options.env.GH_TOKEN, undefined);
+  assert.ok(asks[0].includes(executable));
+  assert.equal(state.autonomy, undefined);
 });

@@ -20,7 +20,8 @@ const remote = z.strictObject({
   ...shared,
   url: mcpServerUrl,
   header: z.strictObject({ name: mcpHeaderName, value: z.string().trim().min(1).max(4007).regex(/^[^\r\n\0]+$/) }).optional(),
-});
+  credential: z.strictObject({ name: mcpHeaderName, alias: z.string().regex(credentialNamePattern), bearer: z.boolean().optional() }).optional(),
+}).refine(server => !(server.header && server.credential));
 const stdio = z.strictObject({ ...shared, command: mcpCommand, args: mcpCommandArgs, envCredentials: mcpEnvironment.optional() });
 
 export const savedServerSchema = z.union([remote, stdio]);

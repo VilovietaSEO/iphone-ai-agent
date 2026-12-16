@@ -23,7 +23,7 @@ import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
 import { ownerNamer } from "./assistant/owner-name.mjs";
 import * as prompts from "./packets/plain-prompt.mjs";
-import { hideSkills, loadSkill, skillCatalog, skillPackage, skillTools, useOwnerName, useSkillHome } from "./skill-system/skills.mjs";
+import { hideSkills, loadSkill, skillCatalog, skillPackage, skillTools, useOwnerName, usePluginSkills, useSkillHome } from "./skill-system/skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
 import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
@@ -1097,11 +1097,13 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const credentialIntake = createCredentialIntake({ path: credentialFile, saved: credentials.rememberOwnerValue });
     await credentials.ready();
     const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
+    usePluginSkills(servers.pluginSkills);
     withoutSavedValues = credentials.scrub;
-    const sites = config.sitesEnabled ? createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
+    const siteHost = createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
       workbench: join(dataDir, "workbench"), protectedFolders: [dataDir, dirname(credentialFile)], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
       repositoryGit: cloud?.repositoryGit, resolveVercelTarget: cloud?.resolveVercelTarget,
-      readProductionTargets: async () => (await store.load()).state.autonomy?.settings?.siteProductionTargets }) : undefined;
+      readProductionTargets: async () => (await store.load()).state.autonomy?.settings?.siteProductionTargets });
+    const sites = config.sitesEnabled ? siteHost : undefined;
     const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir, dirname(credentialFile)] }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});
@@ -1201,7 +1203,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const expenseShareManagement = createShareManagement({ dataDir });
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare, expenseShareManagement.revoke,
       createGmailFilingApproval(hub), harness?.continuation.adapter, familiarChrome?.approval].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness, familiarChrome,
+    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, cliHost: siteHost, plugins: servers, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness, familiarChrome,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {

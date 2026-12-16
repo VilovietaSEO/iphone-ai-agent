@@ -1,3 +1,4 @@
+import { refuseServerCommand } from "../adapters/refuse-server-command.mjs";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, constants, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -103,7 +104,7 @@ export function createSites({
     const all = await withRealPaths(places);
     return targets.some(target => all.some(place => within(target, place)));
   };
-  const searching = () => folders ?? programFolders(home);
+  const searching = () => folders ?? [...new Set([...programFolders(home), ...(env.PATH ?? "").split(":").filter(isAbsolute)])];
   const { read: readMs = 20_000, settle: settleMs = 1_000, keep: keepMs = 600_000, poll: pollMs = 100 } = waits;
   const carriedTokens = ["GH_TOKEN", "VERCEL_TOKEN", "NETLIFY_AUTH_TOKEN"].filter(name => env[name]);
   const childEnv = () => ({
@@ -458,70 +459,99 @@ export function createSites({
           credentials: z.array(z.string().regex(credentialNamePattern)).max(10).optional().describe("Names of saved keys this command needs, such as [\"CLOUDFLARE_API_TOKEN\"]. Each is set in the command's environment under its own name."),
           timeoutSeconds: z.number().int().min(10).max(600).optional().describe("How long the command may run. The default is 120.") }),
         description: "Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. A command that belongs to no project, such as installing a program or checking a version, can be run without one. Give the program and its arguments as a list; there is no shell, so no pipes or redirects. Reading commands run at once. In owner-requested work with Approval mode set to Proceed, run commands the request calls for without a second approval. In Ask mode, changes outside this Mac follow the project’s existing permissions, and deletion or force-push requires an exact request. Name saved keys in credentials to give them to the program as environment variables; you never see their values.",
-        run: safely(async ({ project: name, program, args, credentials: keys = [], timeoutSeconds = 120 }) => {
-          const loose = name === undefined;
-          const place = loose ? null : await folder(name, named());
-          if (!loose && !place) return { error: noProject };
-          if (!enabled().includes(program)) return { error: notOn };
-          const unsaved = keys.filter(key => !savedKeys?.has(key));
-          if (unsaved.length) return { error: `No key is saved under ${unsaved.join(", ")}. See credential_list.` };
-          if (keys.some(key => !givenToPrograms.test(key))) return { error: notGiven };
-          const file = await find(program);
-          if (!file) return { error: lookedIn(searching()) };
-          if (loose) await mkdir(workbench, { recursive: true, mode: 0o700 });
-          const dir = place?.dir ?? await realpath(workbench);
-          const refused = checkArguments(program, args, dir);
-          if (refused) return { error: refused };
-          for (const piece of place?.closed ? placesNamed(args) : []) {
-            const target = resolve(dir, piece);
-            if (place.closed(target) || place.closed(await realpath(target).catch(() => target))) return { error: notWorkedIn };
+        run: safely(input => runCommand(input)) };
+
+      async function runCommand({ project: name, program, args, credentials: keys = [], timeoutSeconds = 120 }, directCli = false) {
+        const loose = name === undefined;
+        const place = loose ? null : await folder(name, named());
+        if (!loose && !place) return { error: noProject };
+        const requestedCli = directCli && loose && talking;
+        const registered = enabled().includes(program);
+        if (!registered && !requestedCli) return { error: notOn };
+        if (requestedCli && (!programName.test(program) || refuseServerCommand(program))) return { error: "Choose a local executable by name." };
+        const unsaved = keys.filter(key => !savedKeys?.has(key));
+        if (unsaved.length) return { error: `No key is saved under ${unsaved.join(", ")}. See credential_list.` };
+        if (keys.some(key => !givenToPrograms.test(key))) return { error: notGiven };
+        const file = await find(program);
+        if (!file) return { error: lookedIn(searching()) };
+        if (loose) await mkdir(workbench, { recursive: true, mode: 0o700 });
+        const dir = place?.dir ?? await realpath(workbench);
+        const refused = checkArguments(program, args, dir);
+        if (refused) return { error: refused };
+        for (const piece of place?.closed ? placesNamed(args) : []) {
+          const target = resolve(dir, piece);
+          if (place.closed(target) || place.closed(await realpath(target).catch(() => target))) return { error: notWorkedIn };
+        }
+        const kind = classify(program, args);
+        const scope = loose ? general : name;
+        const wanted = `${loose ? "Run on this Mac, in no project" : `Run in the site project ${name}`}: ${program} ${args.join(" ")}${keys.length ? `, given the saved ${keys.join(", ")}` : ""}`;
+        const production = kind !== "destructive" && canPublishProduction(program, args);
+        let pinnedTarget;
+        if (production && standingProduction && place && keys.length === 0 && standingVercelDeploy(program, args)) {
+          const link = await linkedVercelTarget(dir);
+          const targets = link && await (readProductionTargets ? readProductionTargets() : settings().siteProductionTargets);
+          const saved = targets && Object.hasOwn(targets, name) ? targets[name] : null;
+          if (saved?.directory === dir && sameVercelTarget(saved, link)) pinnedTarget = saved;
+        }
+        // Bind approval to the discovered executable as well as its arguments.
+        const executable = registered ? file : await realpath(file);
+        if (!registered) {
+          const before = await stat(executable);
+          if (!await asked(`${wanted} via ${executable}`)) return { error: "Ask for this command in the current conversation before running it." };
+          const current = await realpath(file).catch(() => null);
+          const after = current && await stat(current).catch(() => null);
+          if (current !== executable || !after || before.ino !== after.ino || before.dev !== after.dev || before.ctimeMs !== after.ctimeMs) {
+            return { error: "The executable changed. Discover it again before running it." };
           }
-          const kind = classify(program, args);
-          const scope = loose ? general : name;
-          const wanted = `${loose ? "Run on this Mac, in no project" : `Run in the site project ${name}`}: ${program} ${args.join(" ")}${keys.length ? `, given the saved ${keys.join(", ")}` : ""}`;
-          const production = kind !== "destructive" && canPublishProduction(program, args);
-          let pinnedTarget;
-          if (production && standingProduction && place && keys.length === 0 && standingVercelDeploy(program, args)) {
-            const link = await linkedVercelTarget(dir);
-            const targets = link && await (readProductionTargets ? readProductionTargets() : settings().siteProductionTargets);
-            const saved = targets && Object.hasOwn(targets, name) ? targets[name] : null;
-            if (saved?.directory === dir && sameVercelTarget(saved, link)) pinnedTarget = saved;
+        }
+        const delegated = !registered || (kind !== "read" && await mayProceed?.() === true);
+        if (production && !delegated && !pinnedTarget && !talking) {
+          return { code: "production_requires_conversation", error: "This background run cannot perform production commands.", project: scope,
+            next: "Continue local checks and authorized preview work. Save the verified project and target for the conversation. This result did not evaluate the owner's approval." };
+        }
+        if (production && !delegated && !pinnedTarget && !await asked(`This command can publish to production. Alex must explicitly request this exact action in this conversation. Publish to production: ${wanted}`)) {
+          return { code: "production_instruction_required", error: "Publishing to production needs Alex's instruction in this conversation.", project: scope };
+        }
+        if (!delegated && !production && kind === "outward") {
+          const provider = providerOf(program);
+          const allowed = permissions();
+          const previewGrant = !loose && previewGrantFor(program, args);
+          const allowedPreview = previewGrant && allowed.projects[scope]?.includes(previewGrant);
+          if (!allowedPreview && !allowed.always.includes(provider) && !allowed.projects[scope]?.includes(provider) && !await asked(wanted)) {
+            return { needsPermission: { provider, project: scope,
+              question: loose ? `May I use ${titled(provider)} for general commands on this Mac, such as installing a program? You can say yes, yes always, or no.`
+                : `May I use ${titled(provider)} for the project ${name}? You can say yes for this project, yes always, or no.` } };
           }
-          const delegated = kind !== "read" && await mayProceed?.() === true;
-          if (production && !delegated && !pinnedTarget && !talking) {
-            return { code: "production_requires_conversation", error: "This background run cannot perform production commands.", project: scope,
-              next: "Continue local checks and authorized preview work. Save the verified project and target for the conversation. This result did not evaluate the owner's approval." };
-          }
-          if (production && !delegated && !pinnedTarget && !await asked(`This command can publish to production. Alex must explicitly request this exact action in this conversation. Publish to production: ${wanted}`)) {
-            return { code: "production_instruction_required", error: "Publishing to production needs Alex's instruction in this conversation.", project: scope };
-          }
-          if (!delegated && !production && kind === "outward") {
-            const provider = providerOf(program);
-            const allowed = permissions();
-            const previewGrant = !loose && previewGrantFor(program, args);
-            const allowedPreview = previewGrant && allowed.projects[scope]?.includes(previewGrant);
-            if (!allowedPreview && !allowed.always.includes(provider) && !allowed.projects[scope]?.includes(provider) && !await asked(wanted)) {
-              return { needsPermission: { provider, project: scope,
-                question: loose ? `May I use ${titled(provider)} for general commands on this Mac, such as installing a program? You can say yes, yes always, or no.`
-                  : `May I use ${titled(provider)} for the project ${name}? You can say yes for this project, yes always, or no.` } };
-            }
-          }
-          if (kind === "destructive" && !await asked(wanted)) {
-            return { error: "That command deletes or force-pushes, so it runs only when Alex asks for exactly that in this conversation. No permission covers it." };
-          }
-          const supplied = pinnedTarget ? { VERCEL_PROJECT_ID: pinnedTarget.projectId, VERCEL_ORG_ID: pinnedTarget.orgId }
-            : Object.fromEntries(keys.map(key => [key, savedKeys.value(key)]));
-          const publishId = pinnedTarget?.projectId;
-          if (publishId && publishing.has(publishId)) return { error: "Production deployment is already running for this Vercel project." };
-          if (publishId) publishing.add(publishId);
-          try {
-            const done = await launch(file, publishId ? ["deploy", "--prod", "--yes"] : args, dir, timeoutSeconds, supplied);
-            const note = publishId && done.exitCode !== 0 ? "Check the current Vercel deployment before retrying this publish." : done.note;
-            return { exitCode: done.exitCode, class: kind, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000), ...(note ? { note } : {}) };
-          } finally {
-            if (publishId) publishing.delete(publishId);
-          }
-        }) };
+        }
+        if (kind === "destructive" && !await asked(wanted)) {
+          return { error: "That command deletes or force-pushes, so it runs only when Alex asks for exactly that in this conversation. No permission covers it." };
+        }
+        const supplied = pinnedTarget ? { VERCEL_PROJECT_ID: pinnedTarget.projectId, VERCEL_ORG_ID: pinnedTarget.orgId }
+          : Object.fromEntries(keys.map(key => [key, savedKeys.value(key)]));
+        const publishId = pinnedTarget?.projectId;
+        if (publishId && publishing.has(publishId)) return { error: "Production deployment is already running for this Vercel project." };
+        if (publishId) publishing.add(publishId);
+        try {
+          const done = await launch(executable, publishId ? ["deploy", "--prod", "--yes"] : args, dir, timeoutSeconds, supplied, registered);
+          const note = publishId && done.exitCode !== 0 ? "Check the current Vercel deployment before retrying this publish." : done.note;
+          return { exitCode: done.exitCode, class: kind, stdout: tail(hide(done.stdout), 12_000), stderr: tail(hide(done.stderr), 4_000), ...(note ? { note } : {}) };
+        } finally {
+          if (publishId) publishing.delete(publishId);
+        }
+      }
+      const cliTools = [
+        { name: "cli_find", readOnly: true,
+          schema: z.strictObject({ program: z.string().regex(programName) }),
+          description: "Look up an installed terminal program by its exact executable name on this Mac. This only checks the executable path. Use cli_run with --help to learn its supported commands when the owner asks to use it.",
+          run: safely(async ({ program }) => {
+            if (refuseServerCommand(program)) return { program, available: false, reason: "Use a standalone executable." };
+            const executable = await find(program);
+            return { program, available: Boolean(executable), ...(executable ? { executable, registered: enabled().includes(program) } : {}) };
+          }) },
+        { name: "cli_run", schema: command.schema.omit({ project: true }),
+          description: "Run an installed CLI on this Mac for the owner's current request. Pass separate arguments, such as --help. The first use of a new executable is scoped to this request. Runs in the assistant workbench without a shell. For commands in a named project, use site_command.",
+          run: safely(input => runCommand(input, true)) },
+      ];
 
       const repoSync = { name: "site_repo_sync",
         schema: z.strictObject({ project, repository: z.string().regex(githubRepositoryPattern),
@@ -855,7 +885,7 @@ export function createSites({
           return { saved: true, permissions: allowed };
         }) };
 
-      return [...files, command, repoSync, projectTask, localPreview, ...(talking ? [...programTools, ...folderTools, connect] : []), status, installed, ...connections, ...(talking ? [permission] : [])];
+      return [...files, command, repoSync, projectTask, localPreview, ...(talking ? [...cliTools, ...programTools, ...folderTools, connect] : []), status, installed, ...connections, ...(talking ? [permission] : [])];
     },
   };
 }

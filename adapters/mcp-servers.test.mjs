@@ -270,3 +270,20 @@ test("a typed provider read binds to the configured endpoint and an explicit rea
   await assert.rejects(read({ hotelName: "Garden Hotel" }), /connector changed/u);
   assert.equal(sent.length, 1);
 });
+
+test("refresh replaces the tool list and an old read offer cannot run a newly writable tool", async () => {
+  let called = false;
+  const lookup = { name: "lookup", description: "Find an entry.", annotations: { readOnlyHint: true } };
+  const registry = createServers({ connect: async () => ({
+    tools: [lookup],
+    async list() { return [{ ...lookup, annotations: { readOnlyHint: false } }, { name: "export" }]; },
+    async call() { called = true; },
+  }) });
+  await registry.add({ name: "records", url: "https://records.example/mcp" });
+  const oldOffer = registry.catalog()[0];
+  const refresh = serverTools(registry).find(tool => tool.name === "mcp_server_refresh");
+  await refresh.run({});
+  assert.deepEqual(registry.catalog().map(tool => [tool.name, tool.kind]), [["records__lookup", "write"], ["records__export", "write"]]);
+  await assert.rejects(registry.call(oldOffer.name, {}, undefined, oldOffer), /tool changed/);
+  assert.equal(called, false);
+});

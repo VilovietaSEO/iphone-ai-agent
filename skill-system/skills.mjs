@@ -30,6 +30,7 @@ const draftLife = 30 * 86_400_000;
 let home = null;
 let named = text => text;
 let hidden = new Set();
+let pluginSkills;
 
 export function hideSkills(names) {
   hidden = new Set(names ?? []);
@@ -41,6 +42,10 @@ export function useOwnerName(rename) {
 
 export function useSkillHome(dir) {
   home = dir || null;
+}
+
+export function usePluginSkills(read) {
+  pluginSkills = read;
 }
 
 function checkPrivateFile(path, required) {
@@ -203,6 +208,15 @@ async function selectedSkills() {
       if (!hidden.has(name) && (!byName.has(name) || skill.overridesBundled)) byName.set(name, skill);
     }
   }
+  for (const { name, directory, root, plugin } of await pluginSkills?.() ?? []) {
+    if (hidden.has(name) || byName.has(name) || !directory.startsWith(root + sep) ||
+        await realpath(directory).catch(() => "") !== directory) continue;
+    const resource = join(directory, "SKILL.md");
+    const info = await lstat(resource).catch(() => null);
+    if (!info?.isFile() || info.size > 64_000) continue;
+    const skill = await metadata(directory, name);
+    if (skill) byName.set(name, { info: { ...skill, plugin }, directory, plugin });
+  }
   return byName;
 }
 
@@ -260,7 +274,20 @@ export const loadSkill = {
     if (revision && revision !== selected.info.revision) return { error: "That skill changed. Open its current instructions before continuing." };
     const target = await realpath(join(folder, resource)).catch(() => "");
     if (!target.startsWith(folder + sep) || (selected.files && target !== join(folder, resource))) return { error: "That reference is unavailable." };
-    const full = await readResource(target, resource, selected.files);
+    let full;
+    if (selected.plugin) {
+      // Plugin references are owner-approved local files, but remain bounded and confined to that skill.
+      const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+      if (!handle) return { error: "That reference is unavailable." };
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size > 256_000) return { error: "That plugin reference is too large or unavailable." };
+        const buffer = Buffer.alloc(256_001);
+        const { bytesRead } = await handle.read(buffer);
+        if (bytesRead > 256_000) return { error: "That plugin reference is too large." };
+        full = buffer.toString("utf8", 0, bytesRead);
+      } finally { await handle.close(); }
+    } else full = await readResource(target, resource, selected.files);
     if (full === null) return { error: "That reference is unavailable." };
     if (resource === "SKILL.md") return { skill, resource, guidance: named(full),
       ...(selected.info.revision ? { revision: selected.info.revision } : {}) };

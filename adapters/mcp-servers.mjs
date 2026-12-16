@@ -9,6 +9,7 @@ import { findProgram } from "./find-program.mjs";
 import { readToolResult } from "./read-tool-result.mjs";
 import { quoteCommandLine } from "./quote-command-line.mjs";
 import { refuseServerCommand } from "./refuse-server-command.mjs";
+import { savedPluginSchema } from "./tool-plugin.mjs";
 import { mcpCommand, mcpCommandArgs, mcpEnvironment, mcpHeaderName, mcpServerId, mcpServerName, mcpServerUrl, savedServerSchema } from "./saved-server-schema.mjs";
 
 const newest = "2026-07-28";
@@ -141,12 +142,15 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
   const fixed = [];
+  const plugins = [];
   const keyed = presets.filter(preset => preset.needsKey);
   let waiting = [];
   const live = new Map();
   let merged = null;
   let opening = null;
   let relisting = null;
+  let forcedRelisting = null;
+  let writing = Promise.resolve();
 
   const entries = (server, tools) => {
     const seen = new Set();
@@ -173,7 +177,15 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     return connectStdio({ command: server.command, args: server.args, env, cwd: workbench, log });
   }
   async function open(server) {
-    const link = server.command ? await openProgram(server) : await connect({ url: server.url, header: server.header, request });
+    let header = server.header;
+    if (server.credential) {
+      const { name, alias, bearer } = server.credential;
+      if (!credentials?.has(alias)) throw refuseProgram(`the saved credential ${alias} is unavailable.`);
+      const value = credentials.value(alias);
+      if (!value || /[\r\n\0]/.test(value)) throw refuseProgram("the saved HTTP credential is invalid.");
+      header = { name, value: bearer ? `Bearer ${value}` : value };
+    }
+    const link = server.command ? await openProgram(server) : await connect({ url: server.url, header, request });
     return { link, tools: entries(server, link.tools), instructions: link.instructions, listedAt: now() };
   }
   const hasEnded = state => state?.link?.isOpen?.() === false;
@@ -183,6 +195,10 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     if (!server || !hasEnded(state)) return state;
     try {
       const next = await open(server);
+      if (![...saved, ...fixed].includes(server)) {
+        next.link?.close?.();
+        return null;
+      }
       live.set(id, next);
       merged = null;
       return next;
@@ -190,11 +206,24 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       return state;
     }
   }
-  async function persist() {
+  async function writeRegistry(servers, installedPlugins) {
     if (!file) return;
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(file + ".tmp", JSON.stringify({ version: 1, servers: saved }), { mode: 0o600 });
+    await writeFile(file + ".tmp", JSON.stringify({ version: 1, servers, ...(installedPlugins.length ? { plugins: installedPlugins } : {}) }), { mode: 0o600 });
     await rename(file + ".tmp", file);
+  }
+  function serializeWrite(write) {
+    const next = writing.then(write);
+    writing = next.catch(() => {});
+    return next;
+  }
+  const persist = () => serializeWrite(() => writeRegistry(saved, plugins));
+  const managedBy = id => plugins.find(plugin => plugin.servers.includes(id));
+  function pluginConflict(plugin) {
+    if (plugins.some(item => item.name === plugin.name || item.directory === plugin.directory)) return "That plugin is already added.";
+    if (plugins.length >= most) return `At most ${most} plugins can be added at once.`;
+    if (saved.length + plugin.servers.length > most) return `There is room for ${most - saved.length} more MCP servers.`;
+    if (plugin.servers.some(id => isSaved(id) || fixed.some(item => item.id === id))) return "A plugin server name is already in use.";
   }
   const find = name => {
     const wanted = plain(name).replaceAll("_", "");
@@ -205,26 +234,39 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
   const fromKey = server => keyed.some(preset => preset.id === server.id && preset.url === server.url);
   const named = (state, kind) => state.tools.filter(tool => tool.kind === kind).map(tool => tool.name);
 
-  return {
+  let loading;
+  function restore() {
+    loading ??= (async () => {
+      let stored = null;
+      if (file) try { stored = JSON.parse(await readFile(file, "utf8")); } catch { stored = null; }
+      for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
+        const checked = savedServerSchema.safeParse(server);
+        if (!checked.success) {
+          log("Skipped a saved MCP connector with invalid settings.");
+          continue;
+        }
+        if (!isSaved(checked.data.id) && !presets.some(preset => !preset.needsKey && preset.id === checked.data.id)) saved.push(checked.data);
+      }
+      for (const row of Array.isArray(stored?.plugins) ? stored.plugins.slice(0, most) : []) {
+        const checked = savedPluginSchema.safeParse(row);
+        if (checked.success && !plugins.some(plugin => plugin.name === checked.data.name) &&
+            checked.data.servers.every(isSaved)) plugins.push(checked.data);
+      }
+      settle();
+    })();
+    return loading;
+  }
+
+  const registry = {
     ready() {
       opening ??= (async () => {
-        let stored = null;
-        if (file) try { stored = JSON.parse(await readFile(file, "utf8")); } catch { stored = null; }
-        for (const server of Array.isArray(stored?.servers) ? stored.servers.slice(0, most) : []) {
-          const checked = savedServerSchema.safeParse(server);
-          if (!checked.success) {
-            log("Skipped a saved MCP connector with invalid settings.");
-            continue;
-          }
-          if (!isSaved(checked.data.id) && !presets.some(preset => !preset.needsKey && preset.id === checked.data.id)) saved.push(checked.data);
-        }
-        settle();
+        await restore();
         const [, keyless] = await Promise.all([
           Promise.all(saved.map(async server => {
             try { live.set(server.id, await open(server)); } catch (error) {
-              live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: reason(error) });
+              live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: managedBy(server.id) && !error?.status ? "the plugin endpoint could not be reached or needs a saved credential." : reason(error) });
               log("An added MCP server could not be reached.");
-            }
+            } finally { merged = null; }
           })),
           Promise.all(presets.filter(preset => !preset.needsKey && !isSaved(preset.id)).map(async preset => {
             try { return [preset, await open(preset)]; } catch { return null; }
@@ -253,38 +295,124 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     list: () => [...[...saved, ...fixed].map(server => {
       const state = live.get(server.id);
       const where = server.command ? { kind: "command", command: server.command } : { kind: "remote", address: server.url };
-      return { name: server.name, ...where, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header) || Object.keys(server.envCredentials ?? {}).length > 0, ...(server.readOnly ? { readOnly: true } : {}),
+      return { name: server.name, ...where, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header || server.credential) || Object.keys(server.envCredentials ?? {}).length > 0, ...(server.readOnly ? { readOnly: true } : {}),
         ...(state?.problem ? { problem: `Not connected: ${state.problem}` } : {}) };
     }), ...waiting.map(preset => ({ name: preset.name, kind: "remote", address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true }))],
     hasKeyedPresets: () => keyed.length > 0,
-    refresh() {
-      relisting ??= (async () => {
-        await this.ready();
-        for (const server of [...saved, ...fixed]) {
+    pluginSkills: async () => {
+      await restore();
+      return plugins.flatMap(plugin => plugin.skills.map(skill => ({ ...skill, root: plugin.directory, plugin: plugin.name })));
+    },
+    pluginList: async () => {
+      await restore();
+      return plugins.map(plugin => ({ name: plugin.name, directory: plugin.directory, skills: plugin.skills.map(skill => skill.name),
+        servers: saved.filter(server => plugin.servers.includes(server.id)).map(server => ({ name: server.name, tools: live.get(server.id)?.tools.length ?? 0 })) }));
+    },
+    async addPlugin({ plugin, servers, ignored }) {
+      await registry.ready();
+      const conflict = pluginConflict(plugin);
+      if (conflict) return { error: conflict };
+      const entries = await Promise.all(servers.map(async server => {
+        try {
+          if (server.command && !await findExecutable(server.command)) return { server, problem: "the executable was not found" };
+          const state = await open(server);
+          if (state.tools.length) return { server, state };
+          state.link?.close?.();
+          return { server, problem: "the endpoint offers no tools" };
+        } catch (error) {
+          return { server, problem: error?.status === 401 || error?.status === 403 ? reason(error) : "the endpoint was unavailable or needs a saved credential" };
+        }
+      }));
+      const failed = entries.find(entry => entry.problem);
+      try {
+        return await serializeWrite(async () => {
+          const problem = pluginConflict(plugin);
+          if (problem) return { error: problem };
+          if (failed) return { error: `${failed.server.name}: ${failed.problem}.` };
+          await writeRegistry([...saved, ...servers], [...plugins, plugin]);
+          for (const entry of entries) {
+            saved.push(entry.server);
+            live.set(entry.server.id, entry.state);
+          }
+          plugins.push(plugin);
+          merged = null;
+          return { added: plugin.name, skills: plugin.skills.map(skill => skill.name),
+            tools: entries.flatMap(entry => entry.state.tools.map(tool => tool.name)).slice(0, 60), ...(ignored.length ? { ignored } : {}) };
+        });
+      } catch {
+        return { error: "The plugin could not be saved." };
+      } finally {
+        if (!plugins.includes(plugin)) for (const entry of entries) entry.state?.link?.close?.();
+      }
+    },
+    async removePlugin(name) {
+      await registry.ready();
+      return serializeWrite(async () => {
+        const plugin = plugins.find(item => item.name === name);
+        if (!plugin) return { error: "That plugin is not added." };
+        try {
+          await writeRegistry(saved.filter(server => !plugin.servers.includes(server.id)), plugins.filter(item => item !== plugin));
+        } catch { return { error: "The plugin could not be removed." }; }
+        for (const id of plugin.servers) {
+          const index = saved.findIndex(server => server.id === id);
+          if (index >= 0) saved.splice(index, 1);
+          live.get(id)?.link?.close?.();
+          live.delete(id);
+        }
+        plugins.splice(plugins.indexOf(plugin), 1);
+        merged = null;
+        return { removed: plugin.name };
+      });
+    },
+    refresh({ force = false } = {}) {
+      if (force && forcedRelisting) return forcedRelisting;
+      if (!force && relisting) return relisting;
+      const before = relisting;
+      relisting = (async () => {
+        await before;
+        await registry.ready();
+        await Promise.all([...saved, ...fixed].map(async server => {
           const state = live.get(server.id);
-          if (state?.link && !hasEnded(state) && now() - state.listedAt < freshMs) continue;
+          if (!force && state?.link && !hasEnded(state) && !state.link.toolsChanged?.() && now() - state.listedAt < freshMs) return;
           try {
-            if (state?.link && !hasEnded(state)) {
-              const tools = entries(server, await state.link.list());
-              live.set(server.id, { ...state, tools, listedAt: now() });
-            } else live.set(server.id, await open(server));
+            const next = state?.link && !hasEnded(state)
+              ? { ...state, tools: entries(server, await state.link.list()), listedAt: now(), problem: undefined }
+              : await open(server);
+            if (![...saved, ...fixed].includes(server) || live.get(server.id) !== state) {
+              if (state?.link !== next.link) next.link?.close?.();
+              return;
+            }
+            live.set(server.id, next);
             merged = null;
           } catch {
-            if (state) state.listedAt = now() - freshMs + 300_000;
+            if (state) {
+              state.listedAt = now();
+              state.problem ??= "the tool list could not be refreshed.";
+            }
           }
-        }
-      })().finally(() => { relisting = null; });
-      return relisting;
+        }));
+        return registry.list();
+      })();
+      const running = relisting.finally(() => {
+        if (relisting === running) relisting = null;
+        if (forcedRelisting === running) forcedRelisting = null;
+      });
+      relisting = running;
+      if (force) forcedRelisting = running;
+      return running;
     },
-    async call(name, args, timeoutMs) {
+    async call(name, args, timeoutMs, selected) {
       const id = name.split("__")[0];
       const state = await reconnect(id);
       const tool = state?.tools.find(item => item.name === name);
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
+      if (selected && (tool.remote !== selected.remote || tool.kind !== selected.kind)) {
+        throw Object.assign(new Error("The MCP tool changed."), { toolError: "The tool changed. Search for it again to see its current permissions." });
+      }
       return state.link.call(tool.remote, args, timeoutMs);
     },
     readToolAt(url, remote) {
-      const server = [...saved, ...fixed].find(item => item.url === url && !item.header &&
+      const server = [...saved, ...fixed].find(item => item.url === url && !item.header && !item.credential &&
         live.get(item.id)?.tools.some(tool => tool.remote === remote && tool.explicitReadOnly));
       if (!server) return null;
       return async (args, timeoutMs) => {
@@ -332,6 +460,10 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
         state.link?.close?.();
         return { error: "It connected but offers no tools, so it was not kept." };
       }
+      if (isSaved(id) || saved.length >= most) {
+        state.link?.close?.();
+        return { error: "The connector list changed. Check the available name and capacity before adding this server." };
+      }
       saved.push(server);
       live.set(id, state);
       settle();
@@ -346,6 +478,8 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       await this.ready();
       const server = find(name);
       if (!server) return { error: "No connected server has that name." };
+      const plugin = managedBy(server.id);
+      if (plugin) return { error: `This server is part of ${plugin.name}. Use plugin_remove to remove that plugin.` };
       saved.splice(saved.indexOf(server), 1);
       live.get(server.id)?.link?.close?.();
       live.delete(server.id);
@@ -400,6 +534,7 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       return { removed: gone.map(server => server.name) };
     },
   };
+  return registry;
 }
 
 export function withServers(mcp, servers) {
@@ -417,12 +552,13 @@ export function withServers(mcp, servers) {
       }
       return both;
     } },
-    call: { value: (name, args, timeoutMs, signal) => (name.includes("__") ? servers.call(name, args, timeoutMs) : mcp.call(name, args, timeoutMs, signal)) },
+    call: { value: (name, args, timeoutMs, signal, selected) => (name.includes("__") ? servers.call(name, args, timeoutMs, selected) : mcp.call(name, args, timeoutMs, signal)) },
     ...(mcp.has ? { has: { value: name => mcp.has(name) || servers.has(name) } } : {}),
     refresh: { value: maxAgeMs => {
       void servers.refresh().catch(() => {});
       return mcp.refresh ? mcp.refresh(maxAgeMs) : Promise.resolve(false);
     } },
+    refreshAddedTools: { value: () => servers.refresh() },
     readToolAt: { value: (url, name) => servers.readToolAt(url, name) },
     added: { value: () => servers.notes() },
   });
@@ -465,11 +601,15 @@ export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO
     describe: change => `Disconnect the MCP server "${change.name}"`,
     run: ({ name }) => servers.remove(name) },
   { name: "mcp_server_list", schema: z.strictObject({}),
-    description: "List the MCP servers Alex had you add beyond MCP Scraper, whether each is remote or a command, how many tools each offers and whether it is reachable.",
+    description: "List added MCP servers, including servers from plugins, their transport, availability, and tool count.",
     run: async () => {
       await servers.ready();
       return { servers: servers.list() };
     } },
+  { name: "mcp_server_refresh", schema: z.strictObject({}),
+    description: "Refresh the tool catalog of added MCP servers. Use after a server adds tools or when a connected server's expected tool is missing. Then search_tools can load the refreshed schemas.",
+    run: async () => ({ servers: await servers.refresh({ force: true }) }),
+  },
   ...(servers.hasKeyedPresets?.() ? [
     { name: "thorbit_connect", write: true, outward: true,
       schema: z.strictObject({

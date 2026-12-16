@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.40.15] - 2026-12-16
+
+### Added
+
+- Add a local portable or Codex-compatible plugin to discover its bundled skills and MCP tools without MCP Scraper.
+- Find and use an installed command-line program from a regular conversation, including when site building is disabled.
+
+### Fixed
+
+- Search newly available tools from an added MCP server during the current conversation, and refresh a connected server's tool catalog when it changes.
+
 ## [0.40.14] - 2026-12-16
 
 ### Fixed

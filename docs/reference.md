@@ -11,8 +11,8 @@ Text the assistant the way you would text a person. A voice message works too: i
 | Area | Texts you could send | What handles it |
 | --- | --- | --- |
 | Daily rundown and calendar | “What needs my attention today?”<br>“Give me the rundown”<br>“What's on my calendar Thursday afternoon?” | Skill: `executive-assistant`. Tools: [Reading your calendar, accounts, Slack and Zoom](#reading-your-calendar-accounts-slack-and-zoom), [Reminders and schedules](#reminders-and-schedules). Look up: `calendar_events`. |
-| Mail, Slack and Zoom | “Draft a reply to Dana saying Tuesday works”<br>“Send that draft”<br>“What did we agree on in this morning's Zoom call?” | Skill: `executive-assistant`. Tools: [Acting in mail, calendar, Zoom and Slack](#acting-in-mail-calendar-zoom-and-slack), [Reading your calendar, accounts, Slack and Zoom](#reading-your-calendar-accounts-slack-and-zoom), [Finding MCP Scraper tools](#finding-mcp-scraper-tools). Look up: `email_draft_reply`, `email_send_draft`, `meeting_transcript`. |
-| Research | “What are people on Reddit saying about standing desks?”<br>“What ads is Acme Fitness running right now?”<br>“Research the market for mobile dog grooming in Denver” | Skills: `buyer-research`, `ad-research`, `market-research`, `data-research`. Tools: [Research helpers](#research-helpers), [Finding MCP Scraper tools](#finding-mcp-scraper-tools). |
+| Mail, Slack and Zoom | “Draft a reply to Dana saying Tuesday works”<br>“Send that draft”<br>“What did we agree on in this morning's Zoom call?” | Skill: `executive-assistant`. Tools: [Acting in mail, calendar, Zoom and Slack](#acting-in-mail-calendar-zoom-and-slack), [Reading your calendar, accounts, Slack and Zoom](#reading-your-calendar-accounts-slack-and-zoom), [Finding MCP tools](#finding-mcp-tools). Look up: `email_draft_reply`, `email_send_draft`, `meeting_transcript`. |
+| Research | “What are people on Reddit saying about standing desks?”<br>“What ads is Acme Fitness running right now?”<br>“Research the market for mobile dog grooming in Denver” | Skills: `buyer-research`, `ad-research`, `market-research`, `data-research`. Tools: [Research helpers](#research-helpers), [Finding MCP tools](#finding-mcp-tools). |
 | Reminders, schedules and goals | “Remind me tomorrow at 8:30 to call Sam”<br>“Every weekday at 4, check for a reply from the landlord and text me if there is one”<br>“Keep going on that and text me when it's done” | Tools: [Reminders and schedules](#reminders-and-schedules), [To-do list](#to-do-list), [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits). Look up: `scheduled_task_create`, `goal_start`. |
 | Skills | “What skills do you have?”<br>“/market-research coffee subscriptions in Austin”<br>“Make a skill for how I like the weekly client report done” | Skill: `skill-maker`. Tools: [Skill tools](#skill-tools). Look up: `skills_list`, `skill_save`. |
 | Sites and artifacts | “Build me a landing page for my studio and put it on Vercel”<br>“Make a dashboard of last quarter's sales that I can share by link”<br>“Connect GitHub” | Skills: `site-builder`, `dashboard-reporting-design`, `data-viz`, `nextjs`, `html`. Tools: [Sites, artifacts, commands and sign-in](#sites-artifacts-commands-and-sign-in). Look up: `site_connect`. |
@@ -22,7 +22,7 @@ Text the assistant the way you would text a person. A voice message works too: i
 | Files on the Mac | “Find the lease I saved last month”<br>“What's in my Downloads folder?”<br>“Read the notes file in my Documents folder and sum it up” | Tools: [File tools](#file-tools). |
 | Commands and programs | “Which version of git is on this Mac?”<br>“Add wrangler”<br>“Work in ~/Projects/my-app, call it my-app” | Skill: `site-builder`. Tools: [Sites, artifacts, commands and sign-in](#sites-artifacts-commands-and-sign-in). Look up: `site_command`, `site_program_add`, `site_folder_add`. |
 | Keys and passwords | “Here's my FAL key: …”<br>“Which keys do you have saved?”<br>“Forget the Cloudflare token” | Skill: `secure-credentials`. Tools: [Saved keys and passwords](#saved-keys-and-passwords). |
-| Other MCP servers | “Connect the MCP server at https://mcp.example.com/mcp and call it notes”<br>“Which MCP servers are connected?”<br>“Disconnect notes” | Tools: [Other MCP servers](#other-mcp-servers). |
+| Other MCP servers | “Connect the MCP server at https://mcp.example.com/mcp and call it notes”<br>“Which MCP servers are connected?”<br>“Disconnect notes” | Tools: [Other MCP servers and local plugins](#other-mcp-servers-and-local-plugins). |
 | Models | “What models can you use?”<br>“Use that model for site building”<br>“Which model does each skill use?” | Tools: [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits). Look up: `usual_model`, `models`, `skill_model`. |
 | Settings and spending | “Only text me between 9 and 6”<br>“Stop the morning rundown”<br>“What have you cost me this week?” | Tools: [Goals, follow-ups, notes, CRM, models and habits](#goals-follow-ups-notes-crm-models-and-habits), [Reminders and schedules](#reminders-and-schedules), [Replies, documents, charts and spending](#replies-documents-charts-and-spending). Look up: `autonomy_settings`, `scheduled_task_update`, `spending_report`. |
 | Stopping it | “Stop”<br>“Cancel the competitor research”<br>“Pause everything you do on your own until I say so” | Look up: `goal_update`, `autonomy_settings`. A text sent while it is working is read at once, and a stop ends that work. |
@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 138 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 144 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -263,7 +263,7 @@ Each is offered in a conversation only, never in background work.
 | `attachment_view` | Look at a picture the owner texted you and get back what it shows: the scene, the people, any words in it. |
 | `video_watch` | Watch a video the owner texted you. |
 
-### Finding MCP Scraper tools
+### Finding MCP tools
 
 The one tool that finds and loads every other tool from MCP Scraper and from servers you added.
 
@@ -275,9 +275,9 @@ MCP Scraper's own tools, for mail, Slack, the CRM, the web and more, are not lis
 | --- | --- |
 | `search_tools` | Your tools from every connected server are listed here by name only. |
 
-### Other MCP servers
+### Other MCP servers and local plugins
 
-Connecting an MCP server other than MCP Scraper when you give its address, listing or disconnecting the ones you added, and connecting or forgetting a Thorbit key.
+Connect and refresh other MCP servers. Add a local plugin to make its skills and MCP tools available.
 
 Each is offered in a conversation only, never in background work.
 
@@ -285,9 +285,13 @@ Each is offered in a conversation only, never in background work.
 | --- | --- | --- |
 | `mcp_server_add` | Connect another MCP server so that its tools join your list in `search_tools` and load the same way as the rest. | As above. |
 | `mcp_server_remove` | Disconnect an MCP server the owner had you add. | As above. |
-| `mcp_server_list` | List the MCP servers the owner had you add beyond MCP Scraper, whether each is remote or a command, how many tools each offers and whether it is reachable. | As above. |
+| `mcp_server_list` | List added MCP servers, including servers from plugins, their transport, availability, and tool count. | As above. |
+| `mcp_server_refresh` | Refresh the tool catalog of added MCP servers. | As above. |
 | `thorbit_connect` | Connect this assistant to Thorbit with the key Thorbit gave the account owner. | Removed by `EA_THORBIT=0`. |
 | `thorbit_disconnect` | Forget the Thorbit key and remove the Thorbit data and Reviews tools. | Removed by `EA_THORBIT=0`. |
+| `plugin_add` | Add an owner-approved local plugin folder. | As above. |
+| `plugin_list` | List local plugins that have been added, their bundled skills, and their advertised MCP tool counts. | As above. |
+| `plugin_remove` | Disconnect one added local plugin and remove its skills from discovery. | As above. |
 
 ### Saved keys and passwords
 
@@ -313,37 +317,39 @@ Offered always, in a conversation and in every kind of background work. Removed 
 
 Building artifacts and sites in project folders, running command-line programs, signing in to services, and recording what you allowed.
 
-When each one is offered differs, so the last column says. Skills that use them: `connections`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`. Removed by `EA_SITES=0`.
+When each one is offered differs, so the last column says. Skills that use them: `connections`, `dashboard-reporting-design`, `data-research`, `evidence-to-product-swarm`, `html`, `image-generation`, `make-changelog`, `make-pr`, `make-readme`, `make-release`, `nextjs`, `research-system-architecture-diagram`, `site-builder`.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `site_project_create` | Start a new site project, for an artifact or a site: an empty folder of its own where you write its files. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_project_list` | Find site, artifact, and approved folder projects on this Mac by exact name or list them all. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_write` | Write or replace a text file of up to 60,000 characters. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_read` | Read a text file in a site project, a page at a time. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_list` | List the files in a site project with their sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_grep` | Search project text files for literal text, with relative paths and line numbers. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_delete` | Delete one file from a site project. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_repo_sync` | Clone an exact GitHub repository into an empty project, fetch its updates without changing working files, or fast-forward the current clean branch. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_project_task` | Install locked project packages, including development and optional dependencies, with npm lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_local_preview` | Open a project in a temporary local browser at phone and desktop sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
-| `site_program_remove` | Switch off a program the owner had you add for the site tools. | Only while the `site-builder` skill is in use, in a conversation only, never in background work. |
-| `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
-| `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
-| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
-| `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `connections_overview` | Show what is connected for the owner: GitHub, Vercel and Netlify, each with its open routes (the program on this Mac, a saved token, a connected account), whether the program is installed and signed in, which account, what you can see through each route, and the one next step. | Always, in a conversation and in every kind of background work. |
-| `github_repos_list` | List the owner's own GitHub repositories, with whether each is private, when it last changed and the organisations the owner belongs to. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. |
-| `site_permission` | Record the owner's approved permission. | Only while a skill that uses it is in use, in a conversation only, never in background work. |
+| `site_project_create` | Start a new site project, for an artifact or a site: an empty folder of its own where you write its files. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_project_list` | Find site, artifact, and approved folder projects on this Mac by exact name or list them all. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_write` | Write or replace a text file of up to 60,000 characters. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_edit` | Change part of a text file in a site project by replacing one exact piece of text with another. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_read` | Read a text file in a site project, a page at a time. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_list` | List the files in a site project with their sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_grep` | Search project text files for literal text, with relative paths and line numbers. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_delete` | Delete one file from a site project. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_fetch` | Download one image from the web into a site project, at most 5 MB. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_file_copy` | Copy one file from a skill's own folder into a site project, for example the chart library or a working example from `dashboard-reporting-design`. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_command` | Run one command-line program inside a site project's folder: git and gh for GitHub, vercel, netlify, and any other program this assistant has switched on. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_repo_sync` | Clone an exact GitHub repository into an empty project, fetch its updates without changing working files, or fast-forward the current clean branch. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_project_task` | Install locked project packages, including development and optional dependencies, with npm lifecycle scripts disabled, or run an existing build, test, lint or typecheck script. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_local_preview` | Open a project in a temporary local browser at phone and desktop sizes. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `cli_find` | Look up an installed terminal program by its exact executable name on this Mac. | In a conversation only, never in background work. |
+| `cli_run` | Run an installed CLI on this Mac for the owner's current request. | In a conversation only, never in background work. |
+| `site_program_add` | Switch on one more command-line program for the site tools, such as wrangler, aws or npm. | Only while a skill that uses it is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
+| `site_program_remove` | Switch off a program the owner had you add for the site tools. | Only while the `site-builder` skill is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
+| `site_folder_add` | Let the site tools work in a folder that already exists on this Mac, such as a code repository, under a short name. | Only while a skill that uses it is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
+| `site_folder_remove` | Stop the site tools working in a folder the owner had you name. | Only while a skill that uses it is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
+| `site_connect` | Start the sign-in for GitHub, Vercel, Netlify or another enabled program on this Mac, and get back the link, and the code if there is one, to text to the owner. | Only while a skill that uses it is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
+| `site_connect_status` | Check whether GitHub, Vercel, Netlify or another enabled program is signed in on this Mac, under which account, and whether a sign-in you started is still waiting for the owner. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_program_list` | List every program the site tools can run, whether each one is installed on this Mac right now and which folder it is in, and the folders that are searched. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `connections_overview` | Show what is connected for the owner: GitHub, Vercel and Netlify, each with its open routes (the program on this Mac, a saved token, a connected account), whether the program is installed and signed in, which account, what you can see through each route, and the one next step. | Always, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `github_repos_list` | List the owner's own GitHub repositories, with whether each is private, when it last changed and the organisations the owner belongs to. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `github_work_list` | List pull requests, issues or recent Actions runs in a GitHub repository, or the pull requests the owner opened or has been asked to review. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `vercel_read` | Read what is in the owner's Vercel through the Vercel program on this Mac: projects, deployments and their status, domains, and one deployment's details or build log. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_program_discover` | List the command-line programs already on this Mac for the account you run as that are not yet switched on for the site tools, such as ones installed with npm, bun or Homebrew. | Only while a skill that uses it is in use, in a conversation and in every kind of background work. Removed by `EA_SITES=0`. |
+| `site_permission` | Record the owner's approved permission. | Only while a skill that uses it is in use, in a conversation only, never in background work. Removed by `EA_SITES=0`. |
 
 ### Your private Tailscale network
 
