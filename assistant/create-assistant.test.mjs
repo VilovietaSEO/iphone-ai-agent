@@ -108,6 +108,7 @@ test("local plugin approval evaluates the named folder and the current direct ow
   const plugins = createServers({});
   const approved = "Please add my local plugin at " + directory;
   const observed = [];
+  let usedFallback = false;
   const assistant = createAssistant({
     statePath: "ea/state", mcp: createNullMcpClient(), plugins,
     async judge(kind, evidence) {
@@ -115,9 +116,14 @@ test("local plugin approval evaluates the named folder and the current direct ow
       const { ownerMessage, action } = JSON.parse(evidence);
       assert.deepEqual(action, { operation: "add", name: "fixture-package", directory, endpoints: [] });
       observed.push(ownerMessage);
-      return ownerMessage === approved ? "go" : "ask_first";
+      return ownerMessage === approved ? null : "ask_first";
     },
-    async complete(messages) {
+    async complete(messages, tools) {
+      if (!tools.length) {
+        assert.equal(JSON.parse(messages.at(-1).content).ownerMessage, approved);
+        usedFallback = true;
+        return { content: "ALLOW" };
+      }
       if (messages.some(message => message.role === "tool")) return { content: "Checked." };
       return call("plugin_add", { directory });
     },
@@ -129,6 +135,7 @@ test("local plugin approval evaluates the named folder and the current direct ow
   assert.deepEqual(await plugins.pluginList(), []);
   await assistant.reply(initialState(), approved);
   assert.equal(observed.at(-1), approved);
+  assert.equal(usedFallback, true);
   assert.equal((await plugins.pluginList()).at(0).name, "fixture-package");
 });
 
