@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Choose an HTTP, MCP, or CLI calendar adapter for Messages, reminders, and connected calendar tools. Ask for the saved calendar snapshot when live access is unavailable.
+
+### Fixed
+
+- Keep saved calendar events and reminder history through restarts without MCP Scraper. Hold reminders from a previous calendar source until the selected reader refreshes.
+
 ## [0.40.17] - 2026-12-16
 
 ### Fixed

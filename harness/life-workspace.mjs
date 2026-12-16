@@ -136,11 +136,11 @@ async function writeAudit(git, repo, entries, signal) {
 export function createLifeWorkspace({
   root, dataDir, readOwnerState, readCalendar, serializeOwnerState, verifyQueueAdmission, dispatchCalendar,
   now = Date.now, scrub = value => value, git = defaultGit, debounceMs = 150, refreshMs = 60_000,
-  sourceTimeoutMs = 10_000, log = () => {},
+  sourceTimeoutMs = 10_000, calendarTimeoutMs = sourceTimeoutMs, log = () => {},
 }) {
   if (typeof readOwnerState !== "function") throw new TypeError("Life tasks need the current owner state.");
   if (typeof root !== "string" || typeof dataDir !== "string" || !root || !dataDir ||
-      ![debounceMs, refreshMs, sourceTimeoutMs].every(n => Number.isSafeInteger(n) && n >= 1) ||
+      ![debounceMs, refreshMs, sourceTimeoutMs, calendarTimeoutMs].every(n => Number.isSafeInteger(n) && n >= 1) ||
       (git !== null && git !== defaultGit)) throw new TypeError("Invalid life workspace options.");
   const canonicalRoot = privateLifeDirectory(join(realpathSync(dirname(resolve(root))), basename(resolve(root))));
   const inbox = privateLifeDirectory(join(canonicalRoot, "inbox"));
@@ -237,7 +237,8 @@ export function createLifeWorkspace({
     if (reading) return reading;
     const parentSignals = [...(running ? [running.signal] : []), ...(signal ? [signal] : [])];
     const sources = AbortSignal.any([AbortSignal.timeout(sourceTimeoutMs), ...parentSignals]);
-    reading = Promise.allSettled([projectCalendar(sources), projectTasks(sources)]).then(async ([cal, tasks]) => {
+    const calendarSignal = AbortSignal.any([AbortSignal.timeout(calendarTimeoutMs), ...parentSignals]);
+    reading = Promise.allSettled([projectCalendar(calendarSignal), projectTasks(sources)]).then(async ([cal, tasks]) => {
       const auditSignal = AbortSignal.any([AbortSignal.timeout(sourceTimeoutMs), ...parentSignals]);
       let audit = "unavailable";
       if (repo && !auditSignal.aborted) {

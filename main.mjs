@@ -45,11 +45,14 @@ import { createAssistant } from "./assistant/create-assistant.mjs";
 import { createMessagesIntake } from "./imessage/create-messages-intake.mjs";
 import { configuredImsg } from "./imessage/imsg-binary.mjs";
 import { createWorker } from "./imessage/worker.mjs";
-import { connectScraper, connectionIsReady } from "./adapters/mcp-client.mjs";
+import { connectScraper } from "./adapters/mcp-client.mjs";
 import { gmailConnectionInventory, startGmailConnection } from "./adapters/gmail-onboarding.mjs";
 import { ensureOwnerContext, loadOwnerContext, openOwnerContext, memoryStore, ownerContextPath, WorkerStateError, isWorkerStateUnavailable } from "./adapters/memory-store.mjs";
 import { createNullMcpClient } from "./adapters/create-null-mcp-client.mjs";
-import { calendarRows, decodeCalendarRead, taskListPath } from "./autonomy/on-time.mjs";
+import { taskListPath } from "./autonomy/on-time.mjs";
+import { CapabilityAdapterRegistry } from "./capabilities/adapter-registry.mjs";
+import { readCapabilitySettings } from "./capabilities/adapter-settings.mjs";
+import { calendarCapability, calendarReadDeadlineMs, createCalendarReader, readCalendarAgenda } from "./capabilities/calendar/calendar-window.mjs";
 import { filterAvailablePlaybooks } from "./packets/filter-available-playbooks.mjs";
 import { packetNames } from "./packets/packet-registry.mjs";
 import { chooseMemoryBackend } from "./memory/choose-memory-backend.mjs";
@@ -270,32 +273,6 @@ function desktopOperations({ helper, dataDir, writeArtifact }) {
   }));
 }
 
-function createHarnessCalendarReader(mcp) {
-  return async ({ from, to, signal }) => {
-    if (mcp.connected === false || typeof mcp.connectionInventory !== "function" || !mcp.has?.("read_service_connection")) {
-      return { events: [], partial: true };
-    }
-    const inventory = await mcp.connectionInventory();
-    if (signal?.aborted) return { events: [], partial: true };
-    const calendars = inventory.connections.filter(item => (item.provider ?? item.providerConfigKey) === "google-calendar");
-    const ready = [...new Map(calendars.filter(connectionIsReady).map(item => [item.connectionId, item])).values()];
-    const reads = await Promise.all(ready.slice(0, 8).map(async item => {
-      const call = { connectionId: item.connectionId, tool: "list-events",
-        args: { calendarId: "primary", timeMin: from, timeMax: to, maxResults: 100, singleEvents: true } };
-      const raw = await mcp.call("read_service_connection", call, 8_000, signal).catch(() => null);
-      const parsed = decodeCalendarRead(raw, item.connectionId, Infinity);
-      return {
-        complete: parsed.coverage === "complete",
-        events: parsed.coverage === "unavailable" ? [] : calendarRows(raw, { connectionId: item.connectionId,
-          label: item.providerAccountEmail ?? item.label }),
-      };
-    }));
-    const rows = reads.flatMap(read => read.events);
-    return { events: rows.slice(0, 120), partial: !ready.length || ready.length !== calendars.length ||
-      inventory.omittedConnections > 0 || ready.length > 8 || reads.some(read => !read.complete) || rows.length > 120 };
-  };
-}
-
 function selectedConnectedReads(mcp, readCalendar) {
   const connected = createConnectedRecall({ mcp, readAccounts: typeof mcp.connectionInventory === "function"
     ? () => mcp.connectionInventory() : undefined });
@@ -308,7 +285,7 @@ function selectedConnectedReads(mcp, readCalendar) {
       schema: query, run: ({ query }) => connected.communications(query, { providers: ["slack"] }) }] : []),
     ...(mcp.has?.("crm_person_search") ? [{ name: "crm_search", description: "Read bounded people and organization results from the connected CRM.",
       schema: query, run: ({ query }) => connected.crm(query) }] : []),
-    ...(mcp.has?.("read_service_connection") ? [{ name: "calendar_events", description: "Read current events from the connected calendar over an exact date range.",
+    ...(readCalendar ? [{ name: "calendar_events", description: "Read current events from the connected calendar over an exact date range.",
       schema: z.strictObject({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }) })
         .refine(({ from, to }) => Date.parse(to) > Date.parse(from) && Date.parse(to) - Date.parse(from) <= 7 * 86_400_000),
       run: (args, context) => readCalendar({ ...args, signal: context.signal }) }] : []),
@@ -407,7 +384,7 @@ function approvalLabel(label, detail) {
     .filter(Boolean).join(" ").slice(0, 180);
 }
 
-export async function createProductionHarness({ config, ownerStore, mcp, zone = "UTC", scrub = value => value, log = () => {},
+export async function createProductionHarness({ config, ownerStore, mcp, calendarReader = createCalendarReader({ mcp }), zone = "UTC", scrub = value => value, log = () => {},
   local = createLocalRuntime(), remoteFactory = createRemoteRuntime, registeredOperations = [] }) {
   const skillRoot = join(config.dataDir, "skills");
   const skillStagingRoot = join(config.dataDir, "skill-staging");
@@ -420,7 +397,7 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
   const stages = new Map();
   const approvals = new WeakMap();
   const boundWrites = request => request?.context?.verifyAuthorization?.();
-  const readCalendar = createHarnessCalendarReader(mcp);
+  const readCalendar = calendarReader && (async ({ signal, ...window }) => readCalendarAgenda(await calendarReader(window, { signal })));
   let worker;
   let life;
   const remoteReady = Boolean(config.remote?.apiKey && config.remote.templateId && config.remote.buildId);
@@ -814,6 +791,7 @@ export async function createProductionHarness({ config, ownerStore, mcp, zone = 
       try {
         life = createLifeWorkspace({ root: config.lifeRoot, dataDir: config.dataDir,
           readOwnerState: () => ownerStore.load(), readCalendar, scrub, log,
+          calendarTimeoutMs: calendarReadDeadlineMs + 1_000,
           serializeOwnerState: request => worker.serializeOwnerState(request),
           async verifyQueueAdmission(binding, evidence) {
             const held = approvals.get(evidence);
@@ -945,6 +923,12 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
   const ownerEnv = await readOwnerCredentials(process.env);
   const runtimeEnv = credentialRuntimeEnv(process.env, ownerEnv.values);
   const config = readRuntimeConfig(runtimeEnv, process.argv);
+  const capabilitySettings = await readCapabilitySettings(runtimeEnv.EA_CAPABILITY_SETTINGS).catch(error => {
+    throw new SetupError(error.message);
+  });
+  if (Object.keys(capabilitySettings.bindings).some(capability => capability !== calendarCapability)) {
+    throw new SetupError("The capability settings select an unregistered capability.");
+  }
   const { mode, backend, zone, path, modelConfig, scraperKey, owner, vault, baseline, directAfter, binary, dataDir } = config;
   const { model, descriptor, keys } = modelConfig ?? {};
   const diagnosticsDir = mode === "run" ? join(dataDir, "diagnostics") : undefined;
@@ -1094,22 +1078,29 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const credentials = createCredentials({ dataDir, ownerEnv, secureEntry: true,
       configured: Object.fromEntries(configuredCredentialNames.map(name => [name, runtimeEnv[name]])) });
     const credentialFile = ownerCredentialPath(process.env);
+    const privatePaths = [dataDir, dirname(credentialFile), runtimeEnv.EA_CAPABILITY_SETTINGS].filter(Boolean);
     const credentialIntake = createCredentialIntake({ path: credentialFile, saved: credentials.rememberOwnerValue });
     await credentials.ready();
     const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     usePluginSkills(servers.pluginSkills);
     withoutSavedValues = credentials.scrub;
     const siteHost = createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
-      workbench: join(dataDir, "workbench"), protectedFolders: [dataDir, dirname(credentialFile)], credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
+      workbench: join(dataDir, "workbench"), protectedFolders: privatePaths, credentials, tokenRoutes: cloud ? ["github", "vercel"] : [], tokenRun: cloud?.read,
       repositoryGit: cloud?.repositoryGit, resolveVercelTarget: cloud?.resolveVercelTarget,
       readProductionTargets: async () => (await store.load()).state.autonomy?.settings?.siteProductionTargets });
     const sites = config.sitesEnabled ? siteHost : undefined;
-    const files = config.filesEnabled ? createFileTools({ protectedFolders: [dataDir, dirname(credentialFile)] }) : [];
+    const files = config.filesEnabled ? createFileTools({ protectedFolders: privatePaths }) : [];
     const images = createImageTools({ key: config.falKey, credentials, sites, ledger, dailyLimit: config.imageDailyLimit });
     const tailscale = createTailscale({});
     const agents = createCodingAgents({ dataDir, credentials, readOwnerState: async () => (await store.load()).state, enabled: config.agentsEnabled, tailscale });
     void servers.ready().catch(() => log("The added MCP servers could not be loaded."));
     const hub = withServers(mcp, servers);
+    const adapterRegistry = new CapabilityAdapterRegistry(capabilitySettings, {
+      environment: runtimeEnv, callMcpRead: servers.callRead.bind(servers), log,
+    });
+    let calendarReader;
+    try { calendarReader = createCalendarReader({ mcp, adapterRegistry }) ?? null; }
+    catch (error) { throw new SetupError(error.message); }
     const tried = [];
     const refused = new Set();
     const spent = { calls: 0, promptTokens: 0, cost: 0 };
@@ -1157,7 +1148,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const captureRecentMemory = durableMemory && transcript && (() => durableMemory.captureRecentMemory(transcript.readRecentOwnerTurns));
     const readRecentMemoryPending = durableMemory && transcript && (limit => transcript.readRecentOwnerTurns(durableMemory.readRecentThrough(), limit));
     const autonomy = config.autonomyEnabled ? createAutonomy({
-      mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log,
+      mcp, calendarReader, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks: filterAvailablePlaybooks(prompts.playbooks ?? {}, name => hub.has?.(name) ?? false), log,
       readOwnerContext: ownerContextStore.current, ownerContextStore, noteExports, replicated, conflictCopies,
       recordDiagnostic: recordFailure,
       captureRecentMemory, readRecentMemoryPending, recentMemorySignal: abort.signal,
@@ -1193,7 +1184,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
           }
         }
       }
-      harness = await createProductionHarness({ config: input, ownerStore: store, mcp, zone, scrub, log, registeredOperations: operations });
+      harness = await createProductionHarness({ config: input, ownerStore: store, mcp, calendarReader, zone, scrub, log, registeredOperations: operations });
     }
     const pilotMail = createPilotMail({ config: config.pilotMail });
     if (mode === "run" && process.platform === "darwin" && runtimeEnv.EA_FAMILIAR_CHROME === "1") {
@@ -1203,7 +1194,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const expenseShareManagement = createShareManagement({ dataDir });
     const permissionRouter = createPermissionRouter({ adapters: [localPermissionCheck, localStandingPermissionCheck, pilotMail?.adapter, expenseShare, expenseShareManagement.revoke,
       createGmailFilingApproval(hub), harness?.continuation.adapter, familiarChrome?.approval].filter(Boolean) });
-    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, cliHost: siteHost, plugins: servers, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness, familiarChrome,
+    const assistant = createAssistant({ permissionRouter, pilotMail, expenseSharing: Boolean(expenseShare), expenseShareManagement, mcp: hub, statePath: path, calendarReader, durableStore, forgetDurableMemory: durableMemory?.forget, ownerContext: ownerContextStore.current, complete, defaultProvider: descriptor.id, cloud, sites, cliHost: siteHost, plugins: servers, images, files, credentials, agents, tailscale, autonomy, transcript, judge, paymentJudge: jev, codingChatJudge: choiceJudge, ledger, accountUsage: createAccountUsageReader({ providerId: descriptor.id, key: keys[descriptor.id] }), zone, log, recordFailure, contextInspection, harness, familiarChrome,
       readApprovalMode: async () => ownerApprovalMode((await store.load()).state),
       extras: [...serverTools(servers, credentials, { stdio: stdioServers }), ...skillTools(), ...(media?.tools({ complete }) ?? [])], toolbox: createToolbox({ catalog: () => hub.catalog, dir: dataDir, log }) });
     if (mode === "try-task") {

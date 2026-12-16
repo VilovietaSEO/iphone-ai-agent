@@ -148,6 +148,31 @@ test("local plugin approval evaluates the named folder and the current direct ow
   assert.equal((await plugins.pluginList()).at(0).name, "fixture-package");
 });
 
+test("the owner can inspect saved calendar events without a live calendar reader", async () => {
+  const state = { ...initialState(), autonomy: { calendar: { syncedAt: instant, events: [
+    { key: "saved-event", title: "Saved calendar appointment", start: instant, end: instant + 1_800_000 },
+  ] } } };
+  let step = 0;
+  const assistant = createAssistant({ mcp: createNullMcpClient(), calendarReader: null, statePath: "ea/state",
+    async complete(messages, tools) {
+      if (step++ === 0) {
+        const names = tools.map(tool => tool.function.name);
+        assert.ok(names.includes("calendar_saved_events"));
+        assert.ok(names.includes("scheduled_task_list"));
+        assert.ok(!names.includes("calendar_events"));
+        return call("calendar_saved_events", {});
+      }
+      const result = JSON.parse(messages.findLast(message => message.role === "tool").content);
+      assert.deepEqual(result, { source: "saved_calendar", lastCompleteSync: new Date(instant).toISOString(), events: [
+        { title: "Saved calendar appointment", start: new Date(instant).toISOString(), end: new Date(instant + 1_800_000).toISOString() },
+      ] });
+      return { content: "I found the saved appointment." };
+    },
+  });
+  const reply = await assistant.reply(state, "Read my saved calendar.");
+  assert.match(JSON.stringify(reply), /found the saved appointment/);
+});
+
 test("Proceed applies to commissioned work and a fresh preference can withdraw it", async t => {
   const write = { name: "email_send_new", args: { connectionId: "fixture", to: "example@example.com",
     subject: "Progress", body: "The test is complete." } };

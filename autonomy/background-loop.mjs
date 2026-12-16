@@ -1,7 +1,7 @@
 import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { addOffers, offersFor, readOfferSources, renderOfferText } from "./offers/proactive-offers.mjs";
 import { randomUUID } from "node:crypto";
-import { connectionIsReady } from "../adapters/mcp-client.mjs";
+import { createCalendarReader } from "../capabilities/calendar/calendar-window.mjs";
 import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
   calendarAccountKey, calendarSourceKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
@@ -24,7 +24,7 @@ import { packetSkillName } from "../packets/packet-registry.mjs";
 
 export function attachBackgroundLoop({ store, serial, assistant, deliver, mail = true, hasPendingOwnerMessages = () => false,
   latestOwnerMessageAt = () => undefined, trackBackground = job => job, reviewSignal }, {
-  now, zone, log, recordDiagnostic = () => {}, mcp, memoryPort, judge, vault, complete,
+  now, zone, log, recordDiagnostic = () => {}, mcp, calendarReader, memoryPort, judge, vault, complete,
   readPacketTexts, edit, rebuild, snapshotPackets, work, steps, backfillMemory, taskListFence, packetWriteVersion,
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal, discretionaryReviews,
   minute, day, week, moment, learnPackets, selfLimits, pruneSelfSchedules, sweepSlot,
@@ -44,6 +44,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   const goalResults = createGoalDelivery({ store, serial, work, gate, zone, now, log, limits: selfLimits, saveCached, dispatchText, saveDeliverySettlement, hasPendingOwnerMessages });
   const clock = value => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(value));
   let calendar = null;
+  const calendarForReader = snapshot => calendarReader !== null && snapshot?.binding === calendarReader?.binding ? snapshot ?? null : null;
   let reminding = false;
   let nudging = false;
   let syncRetryAt = 0;
@@ -58,7 +59,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     projectGateMeetings(state, now());
     const saved = await store.save(state, revision);
     cached = structuredClone(saved.state);
-    calendar = structuredClone(cached.autonomy.calendar);
+    calendar = structuredClone(calendarForReader(cached.autonomy.calendar));
     return saved;
   });
 
@@ -67,37 +68,39 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
   }
 
   async function syncCalendar(at) {
-    const inventory = mcp.connectionInventory ? await mcp.connectionInventory() : { connections: await mcp.connections(), omittedConnections: 0 };
-    const providerOf = item => item?.provider || item?.providerConfigKey;
-    const accounts = inventory.connections.filter(item => providerOf(item) === "google-calendar");
-    const inventoryComplete = inventory.omittedConnections === 0 && inventory.connections.every(item => typeof providerOf(item) === "string" &&
-      providerOf(item).trim()) && accounts.every(connectionIsReady);
-    const connectionIds = new Set(accounts.filter(connectionIsReady).map(item => item.connectionId));
+    const calendarWindow = await calendarReader({
+      from: new Date(at).toISOString(), to: new Date(at + calendarCoverageMs).toISOString(),
+    }, { signal: reviewSignal });
     const found = [];
     const completeAccounts = new Set();
     const completeSources = new Set();
+    const incompleteAccounts = new Set(calendarWindow.limitedAccounts);
     let read = 0;
-    for (const connectionId of connectionIds) {
-      const raw = await mcp.call("read_service_connection", { connectionId, tool: "list-events",
-        args: { calendarId: "primary", timeMin: new Date(at).toISOString(), timeMax: new Date(at + calendarCoverageMs).toISOString(), maxResults: 25, singleEvents: true } }).catch(() => null);
-      const { coverage, events } = decodeCalendarRead(raw, connectionId, at);
-      if (coverage === "unavailable") continue;
-      read++;
-      if (coverage === "complete") {
-        completeAccounts.add(calendarAccountKey(connectionId));
-        completeSources.add(calendarSourceKey(connectionId, "primary"));
+    for (const source of calendarWindow.sources) {
+      if (source.coverage === "unavailable") {
+        incompleteAccounts.add(source.connectionId);
+        continue;
       }
+      const { coverage, events } = decodeCalendarRead({ events: source.rows }, source.connectionId, at, source.identityId);
+      read++;
+      if (coverage === "complete" && source.coverage === "complete") {
+        completeAccounts.add(source.connectionId);
+        completeSources.add(calendarSourceKey(source.connectionId, source.identityId));
+      } else incompleteAccounts.add(source.connectionId);
       found.push(...events);
     }
-    const fullyCovered = inventoryComplete && completeAccounts.size === connectionIds.size;
+    const fullyCovered = !calendarWindow.failure && !calendarWindow.partial && incompleteAccounts.size === 0;
     if (!fullyCovered) {
-      log(read ? "Calendar coverage was partial." : "Calendar coverage was unavailable.");
+      log(read ? "Calendar coverage was partial." : calendarWindow.failure === "unavailable"
+        ? "The calendar could not be read." : "Calendar coverage was unavailable.");
       if (!read) {
         retryCalendar();
         return;
       }
     }
-    const coverage = { completeAccounts, completeSources, fullyCovered };
+    const coverage = { fullyCovered, completeSources,
+      completeAccounts: new Set([...completeAccounts].filter(id => !incompleteAccounts.has(id)).map(calendarAccountKey)),
+    };
     const merged = mergeCalendar(calendar, found, at, coverage);
     const keys = new Set(found.map(event => event.key));
     for (const event of merged.events) {
@@ -110,7 +113,10 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     // Carry forward the classification while the serialized merge takes receipts from storage.
     const classified = found.map(event => ({ ...event, meeting: meetings.get(event.key) }));
     try {
-      await persistCalendar(previous => mergeCalendar(previous, classified, at, coverage));
+      await persistCalendar(previous => ({
+        ...mergeCalendar(calendarForReader(previous), classified, at, coverage),
+        ...(calendarReader.binding ? { binding: calendarReader.binding } : {}),
+      }));
       if (fullyCovered) syncRetryAt = 0;
       else retryCalendar();
     } catch {
@@ -307,7 +313,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
         }
       }, {
         onSaved(saved) {
-          calendar = structuredClone(saved.autonomy?.calendar ?? null);
+          calendar = structuredClone(calendarForReader(saved.autonomy?.calendar));
           savedPhase = calendar?.events.find(item => item.key === event.key)?.[kind];
         },
         scheduleFailure: {
@@ -338,16 +344,18 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       const at = now();
       const settings = settingsOf(cached);
       const leads = reminderLeads(settings);
-      calendar ??= cached.autonomy?.calendar ? structuredClone(cached.autonomy.calendar) : null;
+      if (calendarReader === undefined) calendarReader = createCalendarReader({ mcp });
+      // Missing or changed readers must not invalidate the last saved calendar until a new read succeeds.
+      calendar = structuredClone(calendarForReader(cached.autonomy?.calendar));
       const watching = leads.length || ((settings.meetingPrep || settings.meetingDebrief) && !cached.autonomy?.paused);
-      if (watching && mcp.connected !== false && (mcp.connectionInventory || mcp.connections) && at >= syncRetryAt &&
+      if (watching && calendarReader && at >= syncRetryAt &&
           (syncRetryAt || !calendar || at - calendar.syncedAt >= 10 * minute)) {
         await syncCalendar(at).catch(() => {
           retryCalendar();
           log("The calendar could not be read.");
         });
       }
-      if (leads.length) await remind(at, leads);
+      if (calendar && leads.length) await remind(at, leads);
       if (settings.replyReminders && !cached.autonomy?.paused) nudgeReplies(at);
       await mirror(at);
     } finally {

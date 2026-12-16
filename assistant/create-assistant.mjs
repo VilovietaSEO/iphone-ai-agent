@@ -21,7 +21,7 @@ import { ownerApprovalMode } from "../permission/owner-approval.mjs";
 import { standingGrantLimitSchema } from "../permission/permission-router.mjs";
 import { actionTools } from "./build-action-tools.mjs";
 import { during, periodRange, periods } from "../ledger/create-ledger.mjs";
-import { calendarRows, decodeCalendarRead } from "../autonomy/on-time.mjs";
+import { createCalendarReader, readCalendarAgenda } from "../capabilities/calendar/calendar-window.mjs";
 import { createToolbox } from "./create-toolbox.mjs";
 import { validateDiscoveredArguments } from "./validate-discovered-arguments.mjs";
 import { z } from "zod";
@@ -283,8 +283,10 @@ function modelTool({ name, description, inputSchema, schema }) {
   } };
 }
 
-export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, cliHost = sites, plugins, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, familiarChrome, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
-  const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog, now }) : null);
+export function createAssistant({ complete, mcp, durableStore, forgetDurableMemory, statePath, calendarReader, ownerContext = "", defaultProvider = "openrouter", now = Date.now, cloud, sites, cliHost = sites, plugins, images = [], files = [], credentials, agents, tailscale, autonomy, transcript, judge, codingChatJudge = judge, paymentJudge, readApprovalMode, permissionRouter, pilotMail, expenseSharing, expenseShareManagement, harness, familiarChrome, download = fetch, ledger, accountUsage, zone = "UTC", toolbox, extras = [], log = () => {}, recordFailure = () => {}, contextInspection, continuationNow = () => performance.now() }) {
+  const usesBuiltInCalendar = () => calendarReader !== null && !calendarReader?.binding;
+  const enabledConnectorTool = tool => usesBuiltInCalendar() || !tool.name.startsWith("google_calendar_");
+  const box = toolbox ?? (mcp.catalog ? createToolbox({ catalog: () => mcp.catalog.filter(enabledConnectorTool), now }) : null);
   const reservedPaths = [statePath, ownerContextPath].map(path => path.toLowerCase().replace(/\.md$/, ""));
   const ceilings = { maps_place_intel: { maxReviews: 500 }, facebook_page_intel: { maxAds: 50 }, google_ads_page_intel: { maxAds: 50 },
     g2_reviews: { maxPages: 50 }, trustpilot_reviews: { maxPages: 25 }, video_frame_analysis: { maxFrames: 120 }, maps_search: { maxResults: 20 },
@@ -340,7 +342,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   };
   const transcripts = new Map();
   const artifactReads = new Set(["report_artifact_read", "artifact_read"]);
-  const scopedReads = (artifacts, continuationRead) => scoped(artifacts, mcp.reads, 16_000, 10_000, continuationRead);
+  const scopedReads = (artifacts, continuationRead) => scoped(artifacts, mcp.reads.filter(enabledConnectorTool), 16_000, 10_000, continuationRead);
   const gates = new WeakMap();
   const trustedContinuationReads = new WeakSet();
   const scopedConnectorReads = new WeakSet();
@@ -501,6 +503,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
   }
 
   async function turn(state, text, runRequest, hooks, browserResearch) {
+    if (calendarReader === undefined) calendarReader = createCalendarReader({ mcp });
     const inspection = runRequest ? undefined : contextInspection?.begin();
     if (!runRequest && autonomy?.status && text.length <= 600 && reviewStatusTopic.test(text) && durableTextIsSafe(text)) {
       const answer = await answerReviewStatus(state, text, hooks, inspection);
@@ -797,51 +800,54 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           return { evidenceId: `transcript:${id}`, ...coverage, page, pages: Math.ceil(text.length / size), text: text.slice((page - 1) * size, page * size) };
         } });
     }
-    const readCalendar = async ({ from, to, search }, { recordEvidence = true, maxAccounts = Infinity } = {}) => {
-      const start = Date.parse(from);
-      const end = Date.parse(to);
-      if (!(start < end) || end - start > 62 * 86_400_000) return { error: "Give a time frame of up to 62 days, start before end." };
-      if (!recordEvidence) signal.throwIfAborted();
-      const deadline = performance.now() + recallCalendarDeadlineMs;
-      const inventory = await (recordEvidence ? refreshAccounts : fetchAccountInventory)().catch(() => null);
-      if (!Array.isArray(inventory?.connections)) return { error: "The calendars could not be reached." };
-      const { ready, coverage } = providerAccounts(inventory, "google-calendar");
-      const calendars = recordEvidence ? ready : [...new Map(ready.map(item => [item.connectionId, item])).values()].slice(0, maxAccounts);
-      const remaining = Math.ceil(deadline - performance.now());
-      if (!recordEvidence && (signal.aborted || remaining <= 0)) return { ...coverage, error: "The calendars could not be reached." };
-      if (!calendars.length) return { ...coverage, error: Object.keys(coverage).length ? "No ready calendar was found." : "No calendar is connected." };
-      const read = await Promise.all(calendars.map(async item => {
-        const args = { connectionId: item.connectionId, tool: "list-events",
-          args: { calendarId: "primary", timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), maxResults: 100, singleEvents: true, ...(search ? { q: search } : {}) } };
-        const raw = await Promise.resolve().then(() => recordEvidence ? mcp.call("read_service_connection", args)
-          : mcp.call("read_service_connection", args, remaining)).catch(() => null);
-        if (!raw || raw.ok === false || (!recordEvidence && raw.error)) return null;
-        // The sync decoder tracks malformed and paginated envelopes. Use calendarRows for historical events and IDs.
-        const decoded = recordEvidence ? "complete" : decodeCalendarRead(raw, item.connectionId, Infinity).coverage;
-        return decoded === "unavailable" ? null : { partial: decoded === "partial",
-          events: calendarRows(raw, { connectionId: item.connectionId, label: item.providerAccountEmail ?? item.label }) };
-      }));
-      const failed = read.filter(part => part === null).length;
-      if (failed === calendars.length) return { ...coverage, calendarsNotReached: failed, error: "The calendars could not be read." };
-      const rows = read.flatMap(part => part?.events ?? []).sort((a, b) => String(a.start).localeCompare(String(b.start)));
-      const events = rows.slice(0, 120);
-      const evidenceId = `calendar:${start}:${end}`;
+    const readCalendar = async (calendarQuery, { recordEvidence = true, maxAccounts = Infinity } = {}) => {
+      const calendarWindow = await calendarReader(calendarQuery, {
+        signal, maxAccounts, readInventory: recordEvidence ? refreshAccounts : fetchAccountInventory,
+        ...(recordEvidence ? {} : { timeoutMs: recallCalendarDeadlineMs }),
+      });
+      const agenda = readCalendarAgenda(calendarWindow);
+      if (calendarWindow.failure === "invalid-window") return { error: "Give a time frame of up to 62 days, start before end." };
+      if (!agenda.calendarsRead) {
+        const error = calendarWindow.failure === "not-connected" ? "No calendar is connected."
+          : calendarWindow.failure === "not-ready" ? "No ready calendar was found." : "The calendars could not be read.";
+        if (calendarWindow.failure === "not-connected" || calendarWindow.failure === "not-ready") {
+          return { ...(agenda.omittedConnections ? { omittedConnections: agenda.omittedConnections } : {}),
+            ...(agenda.unavailableConnections ? { unavailableConnections: agenda.unavailableConnections } : {}), error };
+        }
+        return { ...agenda, error };
+      }
+      const evidenceId = `calendar:${Date.parse(calendarQuery.from)}:${Date.parse(calendarQuery.to)}`;
       if (recordEvidence) supported.add(evidenceId);
-      const omitted = ready.length - calendars.length;
-      return { ...(recordEvidence ? { evidenceId } : {}), ...coverage, calendarsRead: calendars.length - failed,
-        ...(failed ? { calendarsNotReached: failed } : {}), ...(omitted ? { calendarsOmitted: omitted } : {}),
-        ...(!recordEvidence && (rows.length > events.length || read.some(part => part?.partial)) ? { partial: true } : {}),
-        count: events.length, events };
+      return { ...(recordEvidence ? { evidenceId } : {}), ...agenda, count: agenda.events.length };
     };
-    if (hasInventory()) {
+    if (calendarReader) {
       outside.add("calendar_events");
-      tools.set("calendar_events", { name: "calendar_events",
+      tools.set("calendar_events", { name: "calendar_events", readOnly: true,
         schema: z.strictObject({
           from: z.iso.datetime({ offset: true }).describe("Start of the time frame."),
           to: z.iso.datetime({ offset: true }).describe("End of it. At most 62 days after the start."),
           search: z.string().trim().min(2).max(100).optional().describe("Words to look for in the events, such as a name.") }),
-        description: "Read Alex's calendar for any time frame in one call. It covers every connected calendar and returns each event with its time, who it is with, where, and the IDs needed to change it. Use this for anything about his schedule.",
+        description: "Read events from the selected Calendar source over an exact time window. Check coverage before drawing conclusions about an empty or incomplete calendar.",
         run: readCalendar });
+    }
+    if (!runRequest) {
+      const name = "calendar_saved_events";
+      outside.add(name);
+      tools.set(name, { name, readOnly: true, schema: z.strictObject({}),
+        description: "Read the calendar snapshot saved on this Mac. Use when the owner asks for saved or offline calendar data. The result is a cached snapshot, not live availability.",
+        run: () => {
+          const calendar = state.autonomy?.calendar;
+          return {
+            source: "saved_calendar",
+            lastCompleteSync: calendar?.syncedAt ? new Date(calendar.syncedAt).toISOString() : null,
+            events: (calendar?.events ?? []).map(({ title, start, end }) => ({
+              title, start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+            })),
+          };
+        },
+      });
+    }
+    if (hasInventory()) {
       tools.set("accounts_list", { name: "accounts_list",
         schema: z.strictObject({
           service: z.string().trim().min(2).max(60).optional().describe("A service name or provider key."),
@@ -1020,7 +1026,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       const wanted = new Set(grantsTools ? catalog.find(skill => skill.name === name)?.tools ?? [] : []);
       if (!wanted.size) return;
       const roomy = deferred ? [...wanted].map(tool => box.get(tool)).filter(tool => tool?.kind === "read")
-        : [...(mcp.granted ?? []).filter(tool => wanted.has(tool.name)), ...mcp.reads];
+        : [...(mcp.granted ?? []).filter(tool => wanted.has(tool.name)), ...mcp.reads].filter(enabledConnectorTool);
       const reads = resumedContinuation ? roomy.filter(discoveredContinuationRead) : roomy;
       for (const tool of scoped(artifacts, reads, 60_000, 40_000, resumedContinuation)) tools.set(tool.name, tool);
       if (!resumedContinuation) for (const tool of local) if (wanted.has(tool.name)) tools.set(tool.name, tool);
@@ -1177,7 +1183,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         signal.throwIfAborted();
         return inventory;
       };
-      const connected = createConnectedRecall({ mcp, now, ...(hasInventory() ? { readAccounts, calendarRead: readCalendar } : {}) });
+      const connected = createConnectedRecall({ mcp, now, ...(hasInventory() ? { readAccounts } : {}), ...(calendarReader ? { calendarRead: readCalendar } : {}) });
       const inScope = ownerRecallScope(text);
       const recall = createUnifiedRecallTool({ store: durableStore, transcript, state, connected, now,
         allowConnected: (source, query) => !signal.aborted && inScope(source, query), scrub: withoutSavedValues });
@@ -1354,7 +1360,8 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     let draftsSaved = 0;
     const normalActionAllowed = tool => !runRequest || (runRequest.category === "goal" ? tool.draft : runRequest.category === "upkeep" ? tool.reply : false);
     const acting = new Map(actionTools({ mcp, unattended: Boolean(runRequest) })
-      .filter(tool => ownerDelegated || normalActionAllowed(tool))
+      .filter(tool => (usesBuiltInCalendar() || !tool.name.startsWith("calendar_event_")) &&
+        (ownerDelegated || normalActionAllowed(tool)))
       .map(tool => [tool.name, tool]));
     for (const tool of acting.values()) tools.set(tool.name, tool);
     const changesThings = name => tools.get(name)?.write === true;

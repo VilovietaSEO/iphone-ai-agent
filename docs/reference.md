@@ -101,7 +101,7 @@ No built-in skill names a model of its own today, so every one of them runs on y
 
 ## Tools the assistant has
 
-A tool is one single thing the assistant can do, and it has 144 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
+A tool is one single thing the assistant can do, and it has 145 of its own in 20 families. You never call one yourself; the names are here so you can recognise them in its replies and in the log.
 
 Background work means scheduled briefings, scheduled watches, the hourly check, meeting preparation, background goals and the nightly tidy-up. The hourly check also prepares you for meetings and follows up after them. A plain reminder sends its saved text and uses no tools.
 
@@ -115,7 +115,8 @@ When each one is offered differs, so the last column says.
 
 | Tool | What it does | When it is offered |
 | --- | --- | --- |
-| `calendar_events` | Read the owner's calendar for any time frame in one call. | Always, in a conversation and in every kind of background work. |
+| `calendar_events` | Read events from the selected Calendar source over an exact time window. | Always, in a conversation and in every kind of background work. |
+| `calendar_saved_events` | Read the calendar snapshot saved on this Mac. | In a conversation only, never in background work. |
 | `accounts_list` | Find connected accounts and their exact provider keys, identities, and connection IDs. | Always, in a conversation and in every kind of background work. |
 | `slack_conversations` | List the Slack conversations the owner is in, for every connected workspace, as short rows: the conversation ID, whether it is a direct message, a group chat, a private or a public channel, and its name or the other person's user ID. | Always, in a conversation and in every kind of background work. |
 | `meeting_transcript` | Read what was said in a Zoom meeting the owner hosted, from its cloud transcript: the speakers and their words. | In a conversation, the hourly check and background goals. |
@@ -627,7 +628,7 @@ When MCP Scraper and a vault are set, eligible notes are written locally first a
 
 ### What stays in MCP Scraper
 
-Mail, calendar, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save stay in MCP Scraper. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.
+Mail, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save through MCP Scraper stay there. The default calendar reader uses MCP Scraper. A configured adapter can supply calendar reads independently, and the calendar snapshot is saved locally. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.
 
 ### Looking back through the conversation
 
@@ -769,6 +770,7 @@ Remove the leading "# " to use one.
 | `EA_PILOT_MAILGUN_READ_KEY` | Restricted read API key for a dedicated pilot Mailgun account. | Empty |
 | `EA_PILOT_MAILGUN_SEND_KEY` | Optional domain sending key. Leave empty for a read-only pilot inbox. | Empty |
 | `EA_FILE_SHARE_ORIGIN` | Private Files. Optional HTTPS origin of the dedicated private Files gateway. Enables approval-bound expense sharing in Messages. | Empty |
+| `EA_CAPABILITY_SETTINGS` | Optional absolute path to the owner-controlled JSON capability settings. See docs/capability-adapters.md for Calendar and the HTTP, MCP and CLI transports. | Empty |
 
 ## Where things are kept
 

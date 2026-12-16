@@ -79,6 +79,8 @@ iPhone AI Agent is a self-hosted AI agent and personal AI assistant for iPhone: 
 
 These are illustrative conversations. [Try the interactive iMessage demo](https://iphoneagent.ai/?utm_source=github&utm_medium=referral&utm_campaign=iphoneagent_readme&utm_content=readme_demo#routine-workflow).
 
+Choose which API, MCP tool, or CLI supplies Calendar from [capability adapter settings](docs/capability-adapters.md).
+
 ## Quick start
 
 Use a spare Mac as the host. It needs macOS 14 or newer and Messages signed in with a separate Apple Account. Any iPhone that can send and receive iMessages from your configured mobile number can control the agent. Have an API key for your [model provider](docs/getting-started.md#model-providers) ready. An MCP Scraper key and a private MCP Scraper Memory vault are recommended, not required.
