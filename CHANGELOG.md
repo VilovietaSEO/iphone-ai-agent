@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.40.18] - 2026-12-16
+
 ### Added
 
 - Choose an HTTP, MCP, or CLI calendar adapter for Messages, reminders, and connected calendar tools. Ask for the saved calendar snapshot when live access is unavailable.
