@@ -168,7 +168,6 @@ The local engine runs through the Mac's sandbox with an isolated workspace. The 
 | `EA_CODE_REPO` | Optional absolute path to the local Git checkout you want available. Ordinary Git reads work with this setting alone. |
 | `EA_CODE_REPO_ID`, `EA_CODE_GH` | The exact GitHub `owner/repository` identity for issue work and the optional absolute path to a signed-in GitHub CLI. |
 | `EA_LIFE_ROOT` | The local Life workspace, which defaults to `~/life`. It holds editable notes, current calendar and task views, and the inbox proposal file. |
-| `EA_CODE_PACKAGE_MANIFEST`, `EA_CODE_PYTHON` | Optional owner-private package manifest and absolute Python path for the configured Database v2 tool. Set up and verify its separate store using the authorized native Database v2 workflow before using it from Messages. |
 
 **Desktop consent.** The helper acts in the foreground login of the account running the assistant. Keep that session unlocked for the action. In System Settings → Privacy & Security, allow the requesting helper or host **Accessibility** access for observation and input, and **Screen and System Audio Recording** for screenshots. Use the permission prompt or the log to identify the program that requested access. The assistant asks separately in your direct chat before controlling a window or taking a screenshot. Read-only observation approval stays with the chosen app, window and graphical session. Clipboard access starts with a direct request and a separate approval.
 
@@ -181,12 +180,6 @@ The local engine runs through the Mac's sandbox with an isolated workspace. The 
 **Verify the installed setup.** Check the installed revision and running worker on the Mac mini after restart. The packaged harness modules and Swift helper source should match the approved release artifact. Send a harmless, unique text from your usual direct conversation and match the reply and receipt on both Macs. For desktop checks, choose an installed browser and a disposable window showing public test content. Match the permission prompt and visible result to that app and window. Leave any other browser untouched. Use a separate test for a declined action and verify that it had no effect. Keep screenshots in the private artifact store and record only the result and a reference in shared notes. Tests with fixtures establish the software behavior. A separate check on the installed Mac establishes desktop permissions, delivery and browser availability.
 
 Set `EA_CODE_HARNESS=0` and restart to disable these tools. This keeps the installed skills, local files, and existing Messages permission history available.
-
-### Thorbit
-
-| Setting | Value | What it does |
-| --- | --- | --- |
-| `EA_THORBIT` | `0` | Removes the Thorbit connections, tools and skill. |
 
 ## If a change does not seem to work
 

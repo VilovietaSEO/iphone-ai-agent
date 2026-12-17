@@ -136,15 +136,10 @@ const reason = error => (error?.status === 401 || error?.status === 403
     : error?.status ? `it answered HTTP ${error.status}.`
       : error?.name === "TimeoutError" ? "it did not answer in time." : "it could not be reached or did not speak MCP at that address.");
 
-const refusal = error => (error?.status === 401 || error?.status === 403 ? "the server refused the key." : reason(error));
-
-export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, presets = [], stdio = process.env.EA_STDIO_SERVERS !== "0" }) {
+export function createServers({ dir, request = fetch, connect = connectServer, connectStdio = connectStdioServer, workbench, credentials, findExecutable = findProgram, now = Date.now, log = () => {}, most = 8, freshMs = 3_600_000, stdio = process.env.EA_STDIO_SERVERS !== "0" }) {
   const file = dir ? join(dir, "servers.json") : null;
   const saved = [];
-  const fixed = [];
   const plugins = [];
-  const keyed = presets.filter(preset => preset.needsKey);
-  let waiting = [];
   const live = new Map();
   let merged = null;
   let opening = null;
@@ -191,11 +186,11 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
   const hasEnded = state => state?.link?.isOpen?.() === false;
   async function reconnect(id) {
     const state = live.get(id);
-    const server = [...saved, ...fixed].find(item => item.id === id);
+    const server = saved.find(item => item.id === id);
     if (!server || !hasEnded(state)) return state;
     try {
       const next = await open(server);
-      if (![...saved, ...fixed].includes(server) || live.get(id) !== state) {
+      if (!saved.includes(server) || live.get(id) !== state) {
         next.link?.close?.();
         return live.get(id);
       }
@@ -223,15 +218,13 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     if (plugins.some(item => item.name === plugin.name || item.directory === plugin.directory)) return "That plugin is already added.";
     if (plugins.length >= most) return `At most ${most} plugins can be added at once.`;
     if (saved.length + plugin.servers.length > most) return `There is room for ${most - saved.length} more MCP servers.`;
-    if (plugin.servers.some(id => isSaved(id) || fixed.some(item => item.id === id))) return "A plugin server name is already in use.";
+    if (plugin.servers.some(id => isSaved(id))) return "A plugin server name is already in use.";
   }
   const find = name => {
     const wanted = plain(name).replaceAll("_", "");
     return saved.find(server => server.id === wanted || plain(server.name).replaceAll("_", "") === wanted);
   };
   const isSaved = id => saved.some(server => server.id === id);
-  const settle = () => { waiting = keyed.filter(preset => !isSaved(preset.id)); };
-  const fromKey = server => keyed.some(preset => preset.id === server.id && preset.url === server.url);
   const named = (state, kind) => state.tools.filter(tool => tool.kind === kind).map(tool => tool.name);
 
   let loading;
@@ -245,14 +238,13 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
           log("Skipped a saved MCP connector with invalid settings.");
           continue;
         }
-        if (!isSaved(checked.data.id) && !presets.some(preset => !preset.needsKey && preset.id === checked.data.id)) saved.push(checked.data);
+        if (!isSaved(checked.data.id)) saved.push(checked.data);
       }
       for (const row of Array.isArray(stored?.plugins) ? stored.plugins.slice(0, most) : []) {
         const checked = savedPluginSchema.safeParse(row);
         if (checked.success && !plugins.some(plugin => plugin.name === checked.data.name) &&
             checked.data.servers.every(isSaved)) plugins.push(checked.data);
       }
-      settle();
     })();
     return loading;
   }
@@ -261,21 +253,12 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     ready() {
       opening ??= (async () => {
         await restore();
-        const [, keyless] = await Promise.all([
-          Promise.all(saved.map(async server => {
-            try { live.set(server.id, await open(server)); } catch (error) {
-              live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: managedBy(server.id) && !error?.status ? "the plugin endpoint could not be reached or needs a saved credential." : reason(error) });
-              log("An added MCP server could not be reached.");
-            } finally { merged = null; }
-          })),
-          Promise.all(presets.filter(preset => !preset.needsKey && !isSaved(preset.id)).map(async preset => {
-            try { return [preset, await open(preset)]; } catch { return null; }
-          })),
-        ]);
-        for (const [preset, state] of keyless.filter(Boolean)) {
-          live.set(preset.id, state);
-          fixed.push(preset);
-        }
+        await Promise.all(saved.map(async server => {
+          try { live.set(server.id, await open(server)); } catch (error) {
+            live.set(server.id, { link: null, tools: [], instructions: null, listedAt: 0, problem: managedBy(server.id) && !error?.status ? "the plugin endpoint could not be reached or needs a saved credential." : reason(error) });
+            log("An added MCP server could not be reached.");
+          } finally { merged = null; }
+        }));
         merged = null;
       })();
       return opening;
@@ -286,19 +269,18 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     },
     has: name => [...live.values()].some(item => item.tools.some(tool => tool.name === name)),
     notes() {
-      return [...saved, ...fixed].map(server => {
+      return saved.map(server => {
         const said = live.get(server.id)?.instructions;
         return said ? `How the ${server.name} server says to use its tools, in that server's own words. Their names here begin with ${server.id}__.\n${said}`
           : `Tools from the ${server.name} server begin with ${server.id}__.`;
       });
     },
-    list: () => [...[...saved, ...fixed].map(server => {
+    list: () => saved.map(server => {
       const state = live.get(server.id);
       const where = server.command ? { kind: "command", command: server.command } : { kind: "remote", address: server.url };
       return { name: server.name, ...where, prefix: `${server.id}__`, tools: state?.tools.length ?? 0, usesKey: Boolean(server.header || server.credential) || Object.keys(server.envCredentials ?? {}).length > 0, ...(server.readOnly ? { readOnly: true } : {}),
         ...(state?.problem ? { problem: `Not connected: ${state.problem}` } : {}) };
-    }), ...waiting.map(preset => ({ name: preset.name, kind: "remote", address: preset.url, prefix: `${preset.id}__`, tools: 0, needsKey: true }))],
-    hasKeyedPresets: () => keyed.length > 0,
+    }),
     pluginSkills: async () => {
       await restore();
       return plugins.flatMap(plugin => plugin.skills.map(skill => ({ ...skill, root: plugin.directory, plugin: plugin.name })));
@@ -371,14 +353,14 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       relisting = (async () => {
         await before;
         await registry.ready();
-        await Promise.all([...saved, ...fixed].map(async server => {
+        await Promise.all(saved.map(async server => {
           const state = live.get(server.id);
           if (!force && state?.link && !hasEnded(state) && !state.link.toolsChanged?.() && now() - state.listedAt < freshMs) return;
           try {
             const next = state?.link && !hasEnded(state)
               ? { ...state, tools: entries(server, await state.link.list()), listedAt: now(), problem: undefined }
               : await open(server);
-            if (![...saved, ...fixed].includes(server) || live.get(server.id) !== state) {
+            if (!saved.includes(server) || live.get(server.id) !== state) {
               if (state?.link !== next.link) next.link?.close?.();
               return;
             }
@@ -416,22 +398,22 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       await this.ready();
       signal?.throwIfAborted();
       const id = name.split("__")[0];
-      const server = [...saved, ...fixed].find(candidate => candidate.id === id);
+      const server = saved.find(candidate => candidate.id === id);
       const state = await reconnect(id);
       const tool = state?.tools.find(item => item.name === name && item.explicitReadOnly);
       signal?.throwIfAborted();
-      if (!server || ![...saved, ...fixed].includes(server) || !tool || !state.link || live.get(id) !== state) {
+      if (!server || !saved.includes(server) || !tool || !state.link || live.get(id) !== state) {
         throw new Error("Configured MCP read tool is unavailable.");
       }
       return state.link.call(tool.remote, args, timeoutMs);
     },
     readToolAt(url, remote) {
-      const server = [...saved, ...fixed].find(item => item.url === url && !item.header && !item.credential &&
+      const server = saved.find(item => item.url === url && !item.header && !item.credential &&
         live.get(item.id)?.tools.some(tool => tool.remote === remote && tool.explicitReadOnly));
       if (!server) return null;
       return async (args, timeoutMs) => {
         const state = await reconnect(server.id);
-        if (![...saved, ...fixed].includes(server) ||
+        if (!saved.includes(server) ||
             !state?.tools.some(tool => tool.remote === remote && tool.explicitReadOnly) || !state.link) {
           throw new Error("The configured read-only connector changed.");
         }
@@ -459,7 +441,6 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       const id = plain(name).replaceAll("_", "").slice(0, 12);
       if (!mcpServerId.safeParse(id).success) return { error: "Give it a short name that starts with a letter." };
       if (isSaved(id)) return { error: "A server with that name is already connected. Remove it first to replace it." };
-      if (fixed.some(preset => preset.id === id)) return { error: "That name belongs to a server that is built in. Choose another name." };
       if (saved.length >= most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
       const base = { id, name: String(name).trim().slice(0, 60), addedAt: now(), ...(readOnly ? { readOnly: true } : {}) };
       const proposedServer = command !== undefined
@@ -480,7 +461,6 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       }
       saved.push(server);
       live.set(id, state);
-      settle();
       merged = null;
       try { await persist(); } catch {
         return { connected: server.name, kept: false, note: "It is connected now, but it could not be saved, so it will be gone after a restart." };
@@ -497,55 +477,9 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       saved.splice(saved.indexOf(server), 1);
       live.get(server.id)?.link?.close?.();
       live.delete(server.id);
-      settle();
       merged = null;
       try { await persist(); } catch { return { error: "It was disconnected for now, but the change could not be saved." }; }
       return { removed: server.name };
-    },
-    async connectKey(key) {
-      await this.ready();
-      if (!keyed.length) return { error: "Thorbit is switched off on this assistant." };
-      if (!waiting.length) return { error: "Thorbit is already connected. To use a different key, run thorbit_disconnect first." };
-      if (saved.length + waiting.length > most) return { error: `${most} servers is the most that can be connected. Remove one first.` };
-      const header = { name: "authorization", value: `Bearer ${key}` };
-      const tried = await Promise.all(waiting.map(async preset => {
-        const server = { id: preset.id, name: preset.name, url: preset.url, addedAt: now(), header };
-        if (!savedServerSchema.safeParse(server).success) return { server, problem: "the connector settings are invalid." };
-        try {
-          const state = await open(server);
-          if (preset.check) await state.link.call(preset.check, {}, 30_000);
-          return { server, state };
-        } catch (error) {
-          return { server, problem: (error?.toolError ? "the server refused the key." : refusal(error)).split(key).join("the key") };
-        }
-      }));
-      const opened = tried.filter(item => item.state);
-      const failed = tried.filter(item => !item.state);
-      if (!opened.length) return { error: `The key was not accepted. Check it with Thorbit. ${failed[0].server.name}: ${failed[0].problem}` };
-      for (const { server, state } of opened) {
-        saved.push(server);
-        live.set(server.id, state);
-      }
-      settle();
-      merged = null;
-      const result = { connected: opened.map(item => item.server.name), notConnected: failed.map(item => ({ name: item.server.name, reason: item.problem })),
-        reads: opened.flatMap(item => named(item.state, "read")).slice(0, 60), changes: opened.flatMap(item => named(item.state, "write")).slice(0, 60) };
-      try { await persist(); } catch {
-        return { ...result, kept: false, note: "They are connected now, but the key could not be saved, so they will be gone after a restart." };
-      }
-      return result;
-    },
-    async forgetKey() {
-      await this.ready();
-      const gone = saved.filter(fromKey);
-      for (const server of gone) {
-        saved.splice(saved.indexOf(server), 1);
-        live.delete(server.id);
-      }
-      settle();
-      merged = null;
-      if (gone.length) try { await persist(); } catch { return { error: "Thorbit was disconnected for now, but the change could not be saved." }; }
-      return { removed: gone.map(server => server.name) };
     },
   };
   return registry;
@@ -579,7 +513,6 @@ export function withServers(mcp, servers) {
 }
 
 const serverName = mcpServerName;
-const thorbitKey = /^[A-Za-z0-9_-]{43,128}$/;
 
 const stdioFields = {
   command: mcpCommand.optional().describe("A program on this Mac that speaks MCP over standard input and output, such as npx or uvx or an absolute path. Give this instead of url, never both. Shells, env, sudo and osascript are refused."),
@@ -624,26 +557,4 @@ export const serverTools = (servers, credentials, { stdio = process.env.EA_STDIO
     description: "Refresh the tool catalog of added MCP servers. Use after a server adds tools or when a connected server's expected tool is missing. Then search_tools can load the refreshed schemas.",
     run: async () => ({ servers: await servers.refresh({ force: true }) }),
   },
-  ...(servers.hasKeyedPresets?.() ? [
-    { name: "thorbit_connect", write: true, outward: true,
-      schema: z.strictObject({
-        key: z.string().regex(thorbitKey).optional().describe("The Thorbit key exactly as the owner sent it: 43 to 128 letters, digits, underscores or hyphens."),
-        credential: z.string().regex(credentialNamePattern).optional().describe("The name of a saved key to use as the Thorbit key, in place of key. See credential_list."),
-      }),
-      description: "Connect this assistant to Thorbit with the key Thorbit gave the account owner. After that the owner's Thorbit data and Reviews tools are in search_tools. Use it only when the owner gives you the key and asks.",
-      describe: change => (change.credential ? `Connect Thorbit with the saved key ${change.credential}` : "Connect Thorbit with the key the owner gave"),
-      run: ({ key, credential }) => {
-        if ((key === undefined) === (credential === undefined)) return { error: "Give the key itself or the name of a saved one, and not both." };
-        if (credential === undefined) return servers.connectKey(key);
-        if (!credentials?.has(credential)) return { error: `No key is saved under ${credential}. See credential_list.` };
-        const held = credentials.value(credential);
-        if (!thorbitKey.test(held)) return { error: `What is saved under ${credential} is not a Thorbit key. Check it with Thorbit.` };
-        return servers.connectKey(held);
-      } },
-    { name: "thorbit_disconnect", write: true, outward: true,
-      schema: z.strictObject({}),
-      description: "Forget the Thorbit key and remove the Thorbit data and Reviews tools.",
-      describe: () => "Forget the Thorbit key and remove the Thorbit data and Reviews tools",
-      run: () => servers.forgetKey() },
-  ] : []),
 ];

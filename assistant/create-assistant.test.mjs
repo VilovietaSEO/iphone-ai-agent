@@ -230,8 +230,8 @@ test("routes direct owner texts, with or without the old prefix", () => {
   assert.equal(assistantText({ ...row, text: "Plain text" }, owner), "Plain text");
   assert.equal(assistantText({ ...row, text: "An older text" }, owner, 1), null);
   assert.equal(assistantText(row, owner, 1), "rundown");
-  assert.equal(assistantText({ ...row, text: "Thorbit, what is new on my site?" }, owner), "Thorbit, what is new on my site?", "no word at the start of a text is set aside");
-  assert.equal(assistantText({ ...row, text: "What is Thorbit?" }, owner), "What is Thorbit?");
+  assert.equal(assistantText({ ...row, text: "Acme, what is new on my site?" }, owner), "Acme, what is new on my site?", "no word at the start of a text is set aside");
+  assert.equal(assistantText({ ...row, text: "What is Acme?" }, owner), "What is Acme?");
   for (const change of [{ sender: "+15551234568" }, { text: " " }, { is_from_me: true },
     { is_group: true }, { type: "edited" }]) {
     assert.equal(assistantText({ ...row, ...change }, owner), null);

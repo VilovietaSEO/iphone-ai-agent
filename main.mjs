@@ -23,9 +23,8 @@ import { createTailscale } from "./adapters/tailscale.mjs";
 import { defaultPrograms, programName } from "./cloud/site-command-rules.mjs";
 import { ownerNamer } from "./assistant/owner-name.mjs";
 import * as prompts from "./packets/plain-prompt.mjs";
-import { hideSkills, loadSkill, skillCatalog, skillPackage, skillTools, useOwnerName, usePluginSkills, useSkillHome } from "./skill-system/skills.mjs";
+import { loadSkill, skillCatalog, skillPackage, skillTools, useOwnerName, usePluginSkills, useSkillHome } from "./skill-system/skills.mjs";
 import { createServers, serverTools, withServers } from "./adapters/mcp-servers.mjs";
-import { thorbitPresets } from "./adapters/thorbit-servers.mjs";
 import { createJudge } from "./permission/create-judge.mjs";
 import { ownerApprovalMode } from "./permission/owner-approval.mjs";
 import { createPermissionRouter, localPermissionCheck, localStandingPermissionCheck } from "./permission/permission-router.mjs";
@@ -88,7 +87,6 @@ import { createHarnessRunStore } from "./harness/run-store.mjs";
 import { createGitHubSkillArchive, createSkillInstaller, createSkillSyntaxValidator } from "./harness/skill-install.mjs";
 import { createGitOperations, createHttpOperations, createWorkspaceOperations } from "./harness/workspace-operations.mjs";
 import { credentialFree } from "./packets/check-packet-usable.mjs";
-import { createDatabaseV2ProjectRead, thorbitPackagePlan } from "./harness/thorbit-packages.mjs";
 
 import { imessagePhonePattern } from "./imessage/routing.mjs";
 
@@ -148,8 +146,6 @@ function harnessConfiguration(env, dataDir) {
     checkout: path("EA_CODE_REPO"),
     helper: path("EA_CODE_HELPER"),
     gh: path("EA_CODE_GH"),
-    packageManifest: path("EA_CODE_PACKAGE_MANIFEST"),
-    packagePython: path("EA_CODE_PYTHON", "/usr/bin/python3"),
     remote: { apiKey: env.E2B_API_KEY?.trim(), templateId: env.EA_E2B_TEMPLATE_ID?.trim(),
       buildId: env.EA_E2B_BUILD_ID?.trim() },
   };
@@ -408,7 +404,7 @@ export async function createProductionHarness({ config, ownerStore, mcp, calenda
   });
   const githubHome = homedir();
   const ghArchive = config.gh ? createGitHubSkillArchive({ gh: config.gh, githubHome }) : undefined;
-  const skillInstaller = createSkillInstaller(approvedInstaller({ fetchGitArchive: ghArchive, allowBundledOverride: ["thorbit"] }));
+  const skillInstaller = createSkillInstaller(approvedInstaller({ fetchGitArchive: ghArchive }));
   const git = config.checkout ? createGitOperations({
     repositories: { [config.repository]: config.checkout }, gh: config.repository !== "local/selected" ? config.gh : undefined, githubHome,
   }) : [];
@@ -651,7 +647,6 @@ export async function createProductionHarness({ config, ownerStore, mcp, calenda
     if (group === "artifact") return scopes.includes("artifact") || name === "artifact.save_text" &&
       ["files", "computer", "code", "sqlite"].some(scope => scopes.includes(scope));
     if (group === "browser") return backend === "remote" && scopes.includes("http") && scopes.includes("remote");
-    if (group === "database_v2") return scopes.includes("sqlite");
     if (group === "github") return scopes.includes("git");
     return scopes.includes(group);
   };
@@ -912,7 +907,6 @@ function readRuntimeConfig(env, argv) {
     voiceTranscribes: env.EA_VOICE_TRANSCRIBE !== "0",
     voiceModel: chosenVoiceModel,
     agentsEnabled: env.EA_AGENTS === "1",
-    thorbitEnabled: env.EA_THORBIT !== "0",
     sitePrograms,
     falKey: env.FAL_KEY?.trim() ?? "",
     imageDailyLimit: Number(imageDailyLimit),
@@ -1073,7 +1067,6 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const messages = macMessages(binary, owner, { intakeSignal: abort.signal, effectSignal: effects.signal, log });
     const ledger = createLedger({ dir: join(dataDir, "usage"), log });
     useSkillHome(join(dataDir, "skills"));
-    if (!config.thorbitEnabled) hideSkills(["thorbit"]);
     const stdioServers = process.env.EA_STDIO_SERVERS !== "0";
     const credentials = createCredentials({ dataDir, ownerEnv, secureEntry: true,
       configured: Object.fromEntries(configuredCredentialNames.map(name => [name, runtimeEnv[name]])) });
@@ -1081,7 +1074,7 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
     const privatePaths = [dataDir, dirname(credentialFile), runtimeEnv.EA_CAPABILITY_SETTINGS].filter(Boolean);
     const credentialIntake = createCredentialIntake({ path: credentialFile, saved: credentials.rememberOwnerValue });
     await credentials.ready();
-    const servers = createServers({ dir: dataDir, log, presets: config.thorbitEnabled ? thorbitPresets : [], workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
+    const servers = createServers({ dir: dataDir, log, workbench: join(dataDir, "workbench"), credentials, stdio: stdioServers });
     usePluginSkills(servers.pluginSkills);
     withoutSavedValues = credentials.scrub;
     const siteHost = createSites({ roots: { artifact: join(dataDir, "artifacts"), site: join(dataDir, "sites") }, programs: config.sitePrograms,
@@ -1166,15 +1159,6 @@ export async function main({ shutdownTimeoutMs, cloudRoot = fileURLToPath(new UR
       const selectedSecrets = [...Object.values(keys), input.remote.apiKey, scraperKey, config.falKey, config.pilotMail?.readKey, config.pilotMail?.sendKey]
         .filter(value => typeof value === "string" && value.length >= 6);
       const scrub = value => selectedSecrets.reduce((safe, secret) => safe.split(secret).join("[protected]"), credentials.scrub(value));
-      if (input.packageManifest) {
-        try {
-          const plan = await thorbitPackagePlan({ manifestPath: input.packageManifest });
-          await access(input.packagePython, constants.X_OK);
-          operations.push(createDatabaseV2ProjectRead({ plan, python: input.packagePython }));
-        } catch {
-          log("Database v2 was not enabled. Check the private package manifest and selected Python runtime.");
-        }
-      }
       if (!input.gh) {
         const candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
         for (const candidate of candidates) {

@@ -60,7 +60,6 @@
     "harness/run-contract.mjs",
     "harness/run-store.mjs",
     "harness/skill-install.mjs",
-    "harness/thorbit-packages.mjs",
     "harness/workspace-operations.mjs",
     "history",
     "imessage",

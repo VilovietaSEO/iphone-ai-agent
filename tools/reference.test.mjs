@@ -8,7 +8,6 @@ import { createCredentials } from "../adapters/credentials.mjs";
 import { createImageTools } from "../adapters/fal-images.mjs";
 import { createFileTools } from "../adapters/local-files.mjs";
 import { createServers, serverTools } from "../adapters/mcp-servers.mjs";
-import { thorbitPresets } from "../adapters/thorbit-servers.mjs";
 import { createSites } from "../cloud/sites.mjs";
 import { scheduleTools } from "../autonomy/schedules.mjs";
 import { loadSkill, skillCatalog, skillTools, useSkillHome } from "../skill-system/skills.mjs";
@@ -41,7 +40,7 @@ test("every built-in skill and every tool family appears in the reference", asyn
     "site tools": createSites({ roots: { artifact: `${nowhere}/artifacts`, site: `${nowhere}/sites` } }).tools({ state: {}, run: "conversation", ask: async () => false }),
     "image tools": createImageTools({ key: "" }),
     "file tools": createFileTools({ home: nowhere }),
-    "MCP server tools": serverTools(createServers({ presets: thorbitPresets })),
+    "MCP server tools": serverTools(createServers({})),
     "skill tools": [loadSkill, ...skillTools()],
     "key and password tools": createCredentials({ secureEntry: true }).tools({ run: "conversation" }),
     "Codex and Claude Code tools": createCodingAgents({}).tools({ state: {}, run: "conversation", ask: async () => false }),

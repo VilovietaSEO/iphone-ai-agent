@@ -15,7 +15,8 @@ export const mcpCommand = z.string().trim().min(1).max(200).refine(command => !r
 export const mcpCommandArgs = z.array(z.string().max(400)).max(40);
 export const mcpEnvironment = z.record(z.string().regex(credentialNamePattern), z.string().regex(credentialNamePattern));
 
-const shared = { id: z.union([mcpServerId, z.literal("thorbitreviews")]), name: mcpServerName, addedAt: z.number().optional(), readOnly: z.boolean().optional() };
+const savedServerId = z.string().regex(/^[a-z][a-z0-9]{1,13}$/);
+const shared = { id: savedServerId, name: mcpServerName, addedAt: z.number().optional(), readOnly: z.boolean().optional() };
 const remote = z.strictObject({
   ...shared,
   url: mcpServerUrl,

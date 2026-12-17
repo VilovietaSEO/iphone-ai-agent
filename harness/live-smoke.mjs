@@ -27,15 +27,14 @@ const runtimeFiles = [
   "ambient-context.mjs", "approval-adapter.mjs", "broker.mjs", "computer-use.mjs", "guest-program.mjs",
   "life-queue.mjs", "life-workspace.mjs", "local-profile.mjs", "local-runtime.mjs", "macos-computer-use.swift",
   "messages-continuation.mjs", "remote-runtime.mjs", "run-contract.mjs", "run-store.mjs", "skill-install.mjs",
-  "thorbit-packages.mjs", "workspace-operations.mjs",
+  "workspace-operations.mjs",
 ].map(file => `harness/${file}`);
 const applicationFiles = [
   "main.mjs", "imessage/worker.mjs", "assistant/create-assistant.mjs",
   "permission/permission-router.mjs", "skill-system/skills.mjs", "package.json", "npm-shrinkwrap.json",
 ];
 const skills = [
-  "thorbit", "database-v2", "local-onpage-v2", "semantic-html", "advanced-seo-audit-v2",
-  "internal-linking-v2", "interactive-elements",
+  "cloud-site", "data-viz",
 ];
 const observations = [
   "owner-messages", "mac-mini-messages", "mac-mini-runtime", "mac-mini-desktop",
@@ -114,13 +113,6 @@ const liveEvidence = exact({
         reason: z.literal("remote-validation-unavailable"), proof: mini }),
     ]),
   }),
-  database: exact({
-    applicationId: z.literal(1129338418),
-    migrations: z.array(exact({ version: z.int().min(1).max(8), sha256 })).length(8),
-    integrity: z.literal("ok"),
-    reopened: yes,
-    databaseLocation: sha256, notesLocation: sha256, proof: mini,
-  }),
   workspace: exact({
     item: sha256, applied: z.literal(1), duplicateChecked: yes, restartChecked: yes, ownerStateMatched: yes, proof: mini,
   }),
@@ -197,7 +189,6 @@ function observation(record, path, owner) {
     case "skills":
       return { source: name === "script" ? "installed-script-receipt" : name === "reference" ? "installed-skill-resource" : "installed-skill-catalog",
         outcome: name === "script" && owner.state === "blocked" ? "blocked" : "confirmed", claim };
-    case "database": return { source: "sqlite-native-readback", outcome: "confirmed", claim };
     case "workspace": return { source: "workspace-owner-state", outcome: "confirmed", claim };
     case "context": return { source: "worker-context-readback", outcome: "confirmed", claim };
     case "remote":
@@ -256,7 +247,7 @@ function validateRecord(raw, mode) {
   }
   const record = result.data;
   requireProof(record.mode === mode, "Synthetic evidence cannot verify a live release.");
-  const { mac, messages, permissions, clipboard, package: packed, release, skills: installed, database } = record;
+  const { mac, messages, permissions, clipboard, package: packed, release, skills: installed } = record;
   requireProof(mac.deployedFrom === release.commit, "Installed revision does not match the released commit.");
   requireProof(release.tag === `v${packed.version}`, "Package version does not match the release tag.");
   for (const file of runtimeFiles) {
@@ -289,9 +280,6 @@ function validateRecord(raw, mode) {
   requireProof((record.remote.state === "not-configured") === (installed.script.state === "blocked"),
     "Installed script readiness must match the verified provider configuration.");
   requireProof(installed.dataViz.beforeRevision === installed.dataViz.afterRevision, "The existing Data Viz skill changed.");
-  requireProof(database.migrations.every((migration, index) => migration.version === index + 1) &&
-    new Set(database.migrations.map(migration => migration.sha256)).size === 8 &&
-    database.databaseLocation !== database.notesLocation, "Database V2 migration order or store identity does not match.");
   for (const engine of [release.chromium, release.webkit]) {
     requireProof(engine.htmlSha256 === release.changelogHtmlSha256, "Browser render does not match the recorded changelog revision.");
   }
@@ -416,7 +404,6 @@ export async function runHarnessSmoke({ mode, path } = {}) {
         "skills.installed and skills.dataViz": "installed-skill-catalog / confirmed",
         "skills.reference": "installed-skill-resource / confirmed",
         "skills.script": "installed-script-receipt / confirmed or blocked",
-        database: "sqlite-native-readback / confirmed",
         workspace: "workspace-owner-state / confirmed",
         context: "worker-context-readback / confirmed",
         "remote.proof": "installed-provider-readiness / not-configured",
@@ -490,12 +477,9 @@ async function selfTest() {
       runtimes: Object.fromEntries(["javascript", "typescript", "python"].map(name => [name,
         { backend: "local", outputMatched: true, proof: proof("mac-mini-runtime") }])),
       skills: { installed: skill, dataViz: { count: 1, beforeRevision: digest("data-viz"), afterRevision: digest("data-viz"), proof: proof("mac-mini-runtime") },
-        reference: { skill: "thorbit", revision: skill.thorbit.revision, readBack: true, proof: proof("mac-mini-runtime") },
-        script: { state: "blocked", skill: "thorbit", revision: skill.thorbit.revision, executed: false,
+        reference: { skill: "cloud-site", revision: skill["cloud-site"].revision, readBack: true, proof: proof("mac-mini-runtime") },
+        script: { state: "blocked", skill: "cloud-site", revision: skill["cloud-site"].revision, executed: false,
           reason: "remote-validation-unavailable", proof: proof("mac-mini-runtime") } },
-      database: { applicationId: 1129338418,
-        migrations: Array.from({ length: 8 }, (_, i) => ({ version: i + 1, sha256: digest(`sql-${i}`) })),
-        integrity: "ok", reopened: true, databaseLocation: digest("database"), notesLocation: digest("notes"), proof: proof("mac-mini-runtime") },
       workspace: { item: digest("item"), applied: 1, duplicateChecked: true, restartChecked: true, ownerStateMatched: true, proof: proof("mac-mini-runtime") },
       context: { ordinaryHarnessTools: 0, clipboardWithoutConsent: 0, intermediateOutputExcluded: true, finalOutputBounded: true, proof: proof("mac-mini-runtime") },
       remote: { state: "not-configured", reason: "no-provider-binding", proof: proof("mac-mini-runtime") },
@@ -544,10 +528,9 @@ async function selfTest() {
       copy => { copy.permissions.revoked.effects = 1; },
       copy => { copy.clipboard.denied.reads = 1; },
       copy => { copy.skills.dataViz.count = 2; },
-      copy => { copy.database.migrations.reverse(); },
       copy => { copy.workspace.applied = 2; },
       copy => { copy.remote = { state: "verified", backend: "e2b", terminated: false }; },
-      copy => { copy.skills.script = { state: "verified", skill: "thorbit", revision: skill.thorbit.revision,
+      copy => { copy.skills.script = { state: "verified", skill: "cloud-site", revision: skill["cloud-site"].revision,
         executed: true, resultMatched: true, proof: proof("mac-mini-runtime") }; },
       copy => { copy.release.commit = "4".repeat(40); },
       copy => { copy.release.chromium.htmlSha256 = digest("wrong"); },
@@ -560,7 +543,7 @@ async function selfTest() {
     }
     assert.throws(() => validateRecord(record, "live"));
     const duplicate = structuredClone(record);
-    duplicate.database.proof = duplicate.mac.manifest;
+    duplicate.workspace.proof = duplicate.mac.manifest;
     await assert.rejects(verifyArtifacts(duplicate, root), /own evidence receipt/);
     const mismatched = structuredClone(record);
     mismatched.mac.helperSha256 = digest("different helper");
@@ -577,7 +560,7 @@ async function selfTest() {
       ["release.webkit.proof", observation => { observation.claim.htmlSha256 = digest("different-html"); }],
       ["package.proof", observation => { observation.claim.archiveSha256 = digest("different-archive"); }],
       ["remote.proof", observation => { delete observation.artifacts; }],
-      ["database.proof", observation => { observation.mode = "live"; }],
+      ["workspace.proof", observation => { observation.mode = "live"; }],
     ];
     for (const [caseId, change] of mismatchedObservations) {
       const { item, envelope } = saved.get(caseId);
@@ -600,7 +583,7 @@ async function selfTest() {
     installedProof.remote = { state: "verified", backend: "e2b", syntheticInputOnly: true, outputMatched: true,
       desktopUnavailable: true, terminated: true, sandbox: digest("synthetic-sandbox"), run: proof("provider"), teardown: proof("provider") };
     assert.throws(() => validateRecord(installedProof, "synthetic"), /script readiness/);
-    installedProof.skills.script = { state: "verified", skill: "thorbit", revision: skill.thorbit.revision,
+    installedProof.skills.script = { state: "verified", skill: "cloud-site", revision: skill["cloud-site"].revision,
       executed: true, resultMatched: true, proof: proof("mac-mini-runtime") };
     await writeObservations(installedProof);
     assert.equal(await verifyArtifacts(validateRecord(installedProof, "synthetic"), root), offlineReceipts + 1);

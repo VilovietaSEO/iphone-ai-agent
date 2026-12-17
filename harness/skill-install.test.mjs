@@ -371,7 +371,7 @@ test("a matching inactive revision left before a crash can be completed without 
 });
 
 test("an explicitly configured bundled collision needs the exact bundled revision", async t => {
-  const bundle = await skillFolder("thorbit");
+  const bundle = await skillFolder("data-viz");
   const walk = async (dir, prefix = "") => {
     const members = [];
     for (const item of await readdir(dir, { withFileTypes: true })) {
@@ -386,18 +386,18 @@ test("an explicitly configured bundled collision needs the exact bundled revisio
   };
   const manifest = (await walk(bundle)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const expected = digest(JSON.stringify(manifest));
-  const { installer, root } = await useFixture(t, { allowBundledOverride: ["thorbit"] });
-  const copy = archive([["SKILL.md", skill("thorbit", "Use this deliberately selected owner copy.")]]);
-  assert.deepEqual(await installer.preview({ name: "thorbit" }, founder),
-    { name: "thorbit", revision: expected, bundled: true, canReplace: true });
-  await assert.rejects(installer.stage({ name: "thorbit", source: copy }, founder), /changed/);
+  const { installer, root } = await useFixture(t, { allowBundledOverride: ["data-viz"] });
+  const copy = archive([["SKILL.md", skill("data-viz", "Use this deliberately selected owner copy.")]]);
+  assert.deepEqual(await installer.preview({ name: "data-viz" }, founder),
+    { name: "data-viz", revision: expected, bundled: true, canReplace: true });
+  await assert.rejects(installer.stage({ name: "data-viz", source: copy }, founder), /changed/);
   const forbidden = createSkillInstaller({ root, authorize: async () => true, verifyAuthorization: async () => true });
   const replace = { revision: expected, bundled: true };
-  await assert.rejects(forbidden.stage({ name: "thorbit", source: copy, replace }, founder), /changed/);
-  const approved = await installer.stage({ name: "thorbit", source: copy, replace }, founder);
+  await assert.rejects(forbidden.stage({ name: "data-viz", source: copy, replace }, founder), /changed/);
+  const approved = await installer.stage({ name: "data-viz", source: copy, replace }, founder);
   await installer.install({ stageId: approved.stageId }, founder);
-  assert.equal((await skillCatalog()).filter(item => item.name === "thorbit").length, 1);
-  assert.match((await loadSkill.run({ skill: "thorbit" })).guidance, /selected owner copy/);
+  assert.equal((await skillCatalog()).filter(item => item.name === "data-viz").length, 1);
+  assert.match((await loadSkill.run({ skill: "data-viz" })).guidance, /selected owner copy/);
 });
 
 test("script use checks package revision, capability scope, exact consent and validator provenance", async t => {

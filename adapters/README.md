@@ -39,7 +39,5 @@ An adapter translates an outside service or program into assistant calls and res
 | [`stdio-server.test.mjs`](stdio-server.test.mjs) | Covers the subprocess MCP transport. |
 | [`tailscale.mjs`](tailscale.mjs) | Finds and describes connected Tailscale devices. |
 | [`tailscale.test.mjs`](tailscale.test.mjs) | Tests for tailscale. |
-| [`thorbit-servers.mjs`](thorbit-servers.mjs) | Lists presets for supported MCP servers. |
-| [`thorbit-servers.test.mjs`](thorbit-servers.test.mjs) | Tests for thorbit servers. |
 
 Decision record [016](../docs/decisions/016-the-repository-root-holds-only-the-composition-root.md).
