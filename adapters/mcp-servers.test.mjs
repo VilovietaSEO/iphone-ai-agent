@@ -93,6 +93,23 @@ test("an added server is kept across restarts, its tools are named under it, and
   assert.deepEqual(after.list(), []);
 });
 
+test("a longer connector ID saved by an older version still restores as a local MCP connection", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aa-servers-"));
+  const id = "privatedbtools";
+  const file = join(dir, "servers.json");
+  const saved = JSON.stringify({ version: 1, servers: [{
+    id, name: "Private database", url: "https://pages.example/mcp",
+    header: { name: "x-api-key", value: "k-123" },
+  }] });
+  await writeFile(file, saved, { mode: 0o600 });
+
+  const servers = createServers({ dir, request: newestServer() });
+  await servers.ready();
+  assert.deepEqual(await servers.call(`${id}__search_pages`, {}), { ran: "searchPages" });
+  assert.equal(await readFile(file, "utf8"), saved);
+  assert.deepEqual(await servers.remove("Private database"), { removed: "Private database" });
+});
+
 test("added tools sit in the same catalog and the same search as MCP Scraper's, and each call goes to its own server", async () => {
   const servers = createServers({ request: olderServer() });
   await servers.add({ name: "notes", url: "https://notes.example/mcp" });

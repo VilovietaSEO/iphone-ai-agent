@@ -12,7 +12,6 @@ import { browserFolders, createFileTools, credentialFolders } from "../adapters/
 import { createImageTools } from "../adapters/fal-images.mjs";
 import { createServers, serverTools } from "../adapters/mcp-servers.mjs";
 import { createMedia } from "../imessage/media-messages.mjs";
-import { thorbitPresets } from "../adapters/thorbit-servers.mjs";
 import { createTailscale } from "../adapters/tailscale.mjs";
 import { createAssistant } from "../assistant/create-assistant.mjs";
 import { createAutonomy } from "../autonomy/create-autonomy.mjs";
@@ -113,7 +112,7 @@ async function assistantParts(catalog, places, without) {
     tailscale: createTailscale({ execute: refuse, home: places.home, env: {} }),
     images: createImageTools({ key: "", credentials, sites, request: refuse }),
     files: without === "files" ? [] : createFileTools({ home: places.home, execute: refuse, protectedFolders: [places.data] }),
-    servers: createServers({ request: refuse, connect: refuse, presets: without === "thorbit" ? [] : thorbitPresets }),
+    servers: createServers({ request: refuse, connect: refuse }),
     cloud: without === "cloud" ? undefined : createCloud({ root: join(places.data, "cloud-drafts"), githubOwner: "owner", vercelScope: "scope", command: refuse, request: refuse }),
     transcript: without === "transcript" ? undefined : { view: async () => ({ messages: [], checkpoint: "" }), search: async () => [] },
     hooks: { acknowledge: () => true, ...(without === "tapbacks" ? {} : { react: async () => true }) } };
@@ -146,7 +145,6 @@ const switches = [
   { without: "agents", says: setting => `Needs ${setting("EA_AGENTS", 1)}.` },
   { without: "transcript", says: setting => `Removed by ${setting("EA_TRANSCRIPT", 0)}.` },
   { without: "tapbacks", says: setting => `Needs ${setting("EA_TAPBACK", 1)}.` },
-  { without: "thorbit", says: setting => `Removed by ${setting("EA_THORBIT", 0)}.` },
   { without: "cloud", says: setting => `Needs ${setting("EA_GITHUB_OWNER")} and ${setting("EA_VERCEL_SCOPE")}, plus the publishing credentials file on the Mac.` },
   { without: "scraper", says: () => "Needs the matching action in your MCP Scraper account." },
 ];

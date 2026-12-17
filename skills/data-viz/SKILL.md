@@ -9,10 +9,6 @@ description: "Create verified interactive charts, maps, timelines and diagrams w
 
 Identify the opportunities for visualizations and create visualizations wherever you identify that visualization could enhance the page.
 
-## Thorbit integration
-
-Use this skill's complete five-phase workflow, 35-type library, chosen visualization guide, data tables, PNG exports and rendered checks for Thorbit visualization work. Reuse adequate accepted evidence and opportunity context from the originating writer or research owner.
-
 For an HTML-builder destination, read [HTML builder integration](references/html-builder-integration.md) for packet paths, portal DATA, no-script tables, checklist records and evidence retention. For another destination, apply the same Data Viz method using its actual host implementation and browser checks. A standalone visualization does not require a website build.
 
 ## Instruction
