@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Recognize a standalone provider key even when part of it looks like a card number. Real card details still go to the Link setup notice.
+
 - Daytime check-ins lead with a recommendation, carry verified findings into the next wake, and send at most two texts a day. The second waits for your reply. The morning rundown, requested results, and blockers have separate delivery rules.
 - A meeting time already reported in the rundown, a watch, or a wake stays quiet until the meeting moves again.
 

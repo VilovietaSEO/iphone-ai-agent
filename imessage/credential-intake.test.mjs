@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -142,7 +141,7 @@ test("pending credentials are isolated by verified chat and cleared on a differe
     { name: "DEMO_API_SECRET", value: fake, replace: false });
   assert.deepEqual(credentialEntry("Here’s my demo API secret: " + fake + ". Go ahead and save the secret for me."),
     { name: "DEMO_API_SECRET", value: fake, replace: false });
-  const providerFixture = "sk-or-v1-" + randomBytes(16).toString("hex");
+  const providerFixture = "sk-or-v1-" + "abcde" + "4242".repeat(4) + "fabcdeabcde";
   assert.deepEqual(credentialEntry(providerFixture),
     { name: "OPENROUTER_API_KEY", value: providerFixture, pending: true });
 });
