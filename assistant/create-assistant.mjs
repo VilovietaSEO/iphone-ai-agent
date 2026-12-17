@@ -7,7 +7,9 @@ import { workVisibleDuringCleanup } from "../privacy/reviewed-work-cleanup.mjs";
 import { createHash } from "node:crypto";
 import { linkWalletHelp } from "../permission/link-wallet-help.mjs";
 import { createCrmEvidence } from "../autonomy/crm-evidence.mjs";
-import { bindOfferProposals, offerSource } from "../autonomy/offers/proactive-offers.mjs";
+import { calendarMove, calendarMoveRef, calendarMoveRefs, pendingCalendarMoves, previousCalendarMove } from "../autonomy/calendar-delivery.mjs";
+import { bindWakeEvidence, bindWakeFollowUp, recentWakeEvidence, recordPublicWakeRead, wakeReply } from "../autonomy/wake-context.mjs";
+import { bindOfferProposals, offerProposalSchema, offerSource } from "../autonomy/offers/proactive-offers.mjs";
 import { isExplicitGoalSave, isExplicitNewGoal } from "../autonomy/goals/start-goal.mjs";
 import { goalCompletedForReview, goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { createRecallTool } from "../durable-memory/create-recall-tool.mjs";
@@ -97,6 +99,7 @@ const reportSchema = z.discriminatedUnion("disposition", [
     message: z.string().trim().min(1).max(24000),
     eventKey: z.string().trim().min(1).max(200).describe("Stable item ID plus material change. Reuse it if the same issue persists."),
     evidence: z.array(z.string().min(1).max(160)).min(1).max(8),
+    calendarMoveRefs,
   }),
 ]);
 
@@ -107,16 +110,23 @@ const discretionaryReviewTool = {
     z.strictObject({ disposition: z.literal("quiet"), reason: quietReviewReason,
       evidenceId: z.string().min(1).max(160).optional()
         .describe("Give the exact evidenceId that establishes already_handled, or that settled the same question after a failed or partial read."),
-      completedGoalId: z.uuid().optional().describe("For already_handled, the exact ID of a listed completed goal that covers the same work.") }),
+      completedGoalId: z.uuid().optional().describe("For already_handled, the exact ID of a listed completed goal that covers the same work."),
+      commitmentId: z.uuid().optional().describe("For already_handled, the listed commitment settled by this exact Gmail thread.") }),
     z.strictObject({ disposition: z.literal("unavailable") }),
     z.strictObject({
       disposition: z.enum(["look", "decide"]),
-      message: z.string().trim().min(1).max(880).describe("What changed, why it matters to the owner, and the original source link when available."),
-      nextStep: z.string().trim().min(1).max(280).describe("One specific action you can prepare or one decision the owner can make now."),
+      message: z.string().trim().min(1).max(880).describe("The one or two facts that explain your recommendation. Include the original link on its own line. Leave the recommendation out of this field."),
+      nextStep: z.string().trim().min(1).max(280).describe("The first sentence the owner reads. Give your recommendation once, in plain words."),
+      calendarMoveRefs,
+      verifiedFacts: z.array(z.string().trim().min(12).max(220)).min(1).max(3).optional()
+        .describe("For a public source, exact short passages from the cited evidence that the next wake can reuse. Copy decisive dates or conditions and the text that identifies what they apply to."),
       eventKey: z.string().trim().min(1).max(200).describe("Stable subject and material change. Reuse it when the finding is unchanged."),
       evidenceId: z.string().min(1).max(160).describe("Copy the exact evidenceId field returned by the one primary source read. Put the URL in message."),
       interestId: z.uuid().optional().describe("If this finding is about a saved interest listed in the review context, copy that interest's ID, even if it also has a goal."),
       goalId: z.uuid().optional().describe("If this finding is about an open goal listed in the review context, copy that goal's ID."),
+      commitmentId: z.uuid().optional().describe("The listed commitment whose exact Gmail thread changed what he should do."),
+      draftOffer: offerProposalSchema.refine(offer => offer.action === "draft_reply")
+        .optional().describe("One reply you can draft for a verified thread. Cite the primary read and an exact excerpt."),
     }),
   ]),
 };
@@ -124,7 +134,7 @@ const discretionaryReviewTool = {
 const briefingSchema = z.discriminatedUnion("disposition", [
   z.object({ disposition: z.literal("quiet") }),
   z.object({ disposition: z.literal("unavailable") }),
-  z.object({ disposition: z.literal("notice"), message: z.string().trim().min(1).max(24000).describe("The text Alex gets, exactly as it should read.") }),
+  z.object({ disposition: z.literal("notice"), message: z.string().trim().max(24000).describe("The text Alex gets. Put moved meetings in calendarMoveRefs instead. Leave empty if the moves are the entire briefing."), calendarMoveRefs }),
 ]);
 
 const reactTool = {
@@ -533,10 +543,20 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
       "gmail_search_messages", "gmail_get_thread", "gmail_get_message", "slack_search_messages", "slack_get_thread"]);
     const reviewReads = new Set();
     const reviewEvidence = new Map();
+    const calendarMoveReads = new Map();
+    const publicWakeReads = new Map();
+    const publicWakeArtifacts = new Map();
+    const publicWakeJobs = new Map();
+    const priorWakeReads = new Map(review ? recentWakeEvidence(state, runRequest.nextAt).map(entry => [entry.id, entry]) : []);
     const reviewPreviews = new Set(["search_serp", "search_serp_status", "news_search", "youtube_harvest",
       "crm_person_search", "crm_organization_search", "crm_work_search", "gmail_search_messages", "slack_search_messages"]);
     function hasReviewContent(name, args, result) {
       if (reviewPreviews.has(name)) return false;
+      if (name === "gmail_get_thread") {
+        const data = result.data ?? result.result ?? result;
+        const messages = data.thread?.messages ?? data.messages;
+        return Array.isArray(messages) && messages.length > 0;
+      }
       if (name === "extract_url" || name === "extract_url_status") {
         const body = (result.result ?? result).bodyMarkdown;
         return typeof body === "string" && Boolean(body.trim());
@@ -816,10 +836,32 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
         }
         return { ...agenda, error };
       }
+      if (runRequest && (["briefing", "watch"].includes(runRequest.category) || review)) {
+        agenda.events = agenda.events.map(row => {
+          const move = calendarMove(row);
+          if (!move || calendarMoveReads.size >= 240) return row;
+          const ref = calendarMoveRef(move);
+          calendarMoveReads.set(ref, move);
+          const previous = previousCalendarMove(state, move, now());
+          return { ...row, calendarMoveRef: ref,
+            calendarMoveAlreadyReported: !pendingCalendarMoves(state, [move], now()).length,
+            ...(previous ? { previouslyReportedStart: new Date(previous.start).toISOString() } : {}) };
+        });
+      }
       const evidenceId = `calendar:${Date.parse(calendarQuery.from)}:${Date.parse(calendarQuery.to)}`;
       if (recordEvidence) supported.add(evidenceId);
       return { ...(recordEvidence ? { evidenceId } : {}), ...agenda, count: agenda.events.length };
     };
+    if (review && calendarReader) {
+      outside.add("wake_calendar");
+      tools.set("wake_calendar", { name: "wake_calendar", readOnly: true, schema: z.strictObject({}),
+        description: "Read the next 48 hours from the connected calendars. Check for a moved meeting, a conflict, or a deadline. Report a move by calendarMoveRef, and stay quiet if that time was already reported.",
+        run: () => {
+          const at = now();
+          return readCalendar({ from: new Date(at).toISOString(), to: new Date(at + 48 * 3_600_000).toISOString() },
+            { recordEvidence: false, maxAccounts: 6 });
+        } });
+    }
     if (calendarReader) {
       outside.add("calendar_events");
       tools.set("calendar_events", { name: "calendar_events", readOnly: true,
@@ -827,7 +869,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           from: z.iso.datetime({ offset: true }).describe("Start of the time frame."),
           to: z.iso.datetime({ offset: true }).describe("End of it. At most 62 days after the start."),
           search: z.string().trim().min(2).max(100).optional().describe("Words to look for in the events, such as a name.") }),
-        description: "Read events from the selected Calendar source over an exact time window. Check coverage before drawing conclusions about an empty or incomplete calendar.",
+        description: "Read events from the selected Calendar source over an exact time window. Check coverage before drawing conclusions about an empty or incomplete calendar. Report a moved meeting by calendarMoveRef and leave the move out of the message body.",
         run: readCalendar });
     }
     if (!runRequest) {
@@ -1298,7 +1340,7 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
     const permittedForContinuation = tool => !resumedContinuation || (continuedRead(tool) ||
       continuationControls.has(tool) || goalLocal.has(tool) || browserReads.has(tool) || tool === finish);
     const saveOnly = () => !runRequest && isExplicitGoalSave(steered.at(-1) ?? text);
-    const permittedInTurn = tool => (!review || tool === finish || tool === searchTools ||
+    const permittedInTurn = tool => (!review || tool === finish || tool === searchTools || tool === tools.get("wake_calendar") ||
       (scopedConnectorReads.has(tool) && reviewSources.has(tool.name))) && permittedForContinuation(tool) &&
       (!saveOnly() || ["goal_start", "self_status"].includes(tool.name));
     const continuationArgumentsSafe = (tool, args) => {
@@ -1601,18 +1643,42 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
           if (handed && !handed.error) return handed;
           if (handed) result = handed;
           else if (name === finish.name) {
-            if (review) {
+            const calendarMoves = parsed.calendarMoveRefs?.map(ref => calendarMoveReads.get(ref));
+            const scheduledCalendarOnly = review || runRequest?.category === "watch";
+            if (calendarMoves?.some(move => !move) || new Set(calendarMoves?.map(move => move?.event)).size !== (calendarMoves?.length ?? 0) ||
+                calendarMoves?.some(move => withoutSavedValues(move.title) !== move.title)) {
+              result = { error: "Use one calendarMoveRef per meeting from a successful calendar read in this run." };
+            } else if (calendarMoves?.length && scheduledCalendarOnly && calendarMoves.length !== 1) {
+              result = { error: "Report one moved meeting per watch or daytime check-in." };
+            } else if (calendarMoves?.length && ["look", "decide", "notice"].includes(parsed.disposition)) {
+              const pending = pendingCalendarMoves(state, calendarMoves, now());
+              if (!pending.length && scheduledCalendarOnly) {
+                return { disposition: "quiet", reason: "already_handled" };
+              }
+              return { disposition: parsed.disposition, calendarMoves: pending, eventKey: parsed.eventKey,
+                message: scheduledCalendarOnly ? "" : withoutSavedValues(parsed.message) };
+            } else if (calendarMoveReads.size && (review || ["briefing", "watch"].includes(runRequest?.category)) &&
+                /\b(?:mov(?:ed|es)|reschedul(?:ed|es)|pushed back|new (?:start )?time)\b/iu.test(parsed.message ?? "") &&
+                [...calendarMoveReads.values()].some(move => (parsed.message ?? "").toLowerCase().includes(move.title.toLowerCase()))) {
+              result = { error: "Use calendarMoveRefs for moved meetings. Keep those moves out of the message body." };
+            } else if (review) {
               const sources = [...reviewReads];
               if (parsed.disposition === "unavailable" || (parsed.disposition === "quiet" && reviewReadFailures > 0 &&
                   reviewEvidence.get(parsed.evidenceId) !== reviewReadFailures)) {
                 return { disposition: "unavailable", reason: "source_unavailable", sources };
               }
-              if (parsed.disposition === "quiet") {
+              const source = offerReferences.get(parsed.evidenceId)?.source;
+              const followUp = parsed.commitmentId && reviewEvidence.has(parsed.evidenceId)
+                ? bindWakeFollowUp(state, parsed.commitmentId, source) : undefined;
+              if (parsed.commitmentId && (!followUp || (parsed.disposition === "quiet" && parsed.reason !== "already_handled"))) {
+                result = { error: "To follow up on a commitment, use a successful read of its exact saved Gmail account and thread." };
+              } else if (parsed.disposition === "quiet") {
                 const goal = parsed.reason === "already_handled" && workVisibleDuringCleanup(state).autonomy?.goals?.find(item =>
                   item.id === parsed.completedGoalId && goalCompletedForReview(item));
                 if (parsed.reason !== "already_handled" || goal || reviewEvidence.has(parsed.evidenceId)) {
                   return { disposition: "quiet", reason: parsed.reason, sources,
-                    ...(goal ? { completedGoal: { id: goal.id, updatedAt: goal.updatedAt } } : {}) };
+                    ...(goal ? { completedGoal: { id: goal.id, updatedAt: goal.updatedAt } } : {}),
+                    ...(followUp ? { followUp } : {}) };
                 }
                 reviewEvidenceMissing = true;
                 result = { error: "To record already_handled, cite the exact completedGoalId of a listed goal that covers the same work or the exact evidenceId from a successful read. Use no_open_question when the context presents no open decision." };
@@ -1621,11 +1687,27 @@ export function createAssistant({ complete, mcp, durableStore, forgetDurableMemo
               } else if (parsed.goalId && !workVisibleDuringCleanup(state).autonomy?.goals?.some(goal =>
                 goal.id === parsed.goalId && goalNeedsReview(goal))) {
                 return { disposition: "quiet", reason: "no_open_question", sources };
-              } else if (reviewEvidence.has(parsed.evidenceId)) {
-                return { disposition: parsed.disposition, sources,
-                  message: withoutSavedValues(`${parsed.message}
-
-${parsed.nextStep}`), eventKey: parsed.eventKey, ...(parsed.interestId ? { interestId: parsed.interestId } : {}), ...(parsed.goalId ? { goalId: parsed.goalId } : {}) };
+              } else if (reviewEvidence.has(parsed.evidenceId) || (priorWakeReads.has(parsed.evidenceId) && reviewReadFailures === 0)) {
+                const publicRead = publicWakeReads.get(parsed.evidenceId) ?? priorWakeReads.get(parsed.evidenceId);
+                const captured = bindWakeEvidence(publicRead, parsed.verifiedFacts, parsed.message);
+                const encoded = captured && JSON.stringify(captured);
+                const verifiedEvidence = captured && durableTextIsSafe(encoded) && withoutSavedValues(encoded) === encoded ? captured : undefined;
+                if (parsed.verifiedFacts?.length && !verifiedEvidence) {
+                  result = { error: "Copy exact, nonsensitive facts from the cited public source, or leave verifiedFacts out." };
+                } else {
+                  const proposal = parsed.draftOffer;
+                  const [offer] = proposal?.evidence.some(entry => entry.id === parsed.evidenceId) && source?.name === "gmail_get_thread"
+                    ? bindOfferProposals([proposal], offerReferences) ?? [] : [];
+                  const recommendation = withoutSavedValues(parsed.nextStep);
+                  const draftOffer = offer && withoutSavedValues(JSON.stringify(offer)) === JSON.stringify(offer)
+                    ? { ...offer, whyNow: withoutSavedValues(parsed.message).slice(0, 220), recommendation } : undefined;
+                  return { disposition: parsed.disposition, sources,
+                    message: withoutSavedValues(wakeReply(parsed.nextStep, parsed.message)), eventKey: parsed.eventKey,
+                    ...(verifiedEvidence && publicWakeReads.has(parsed.evidenceId) ? { verifiedEvidence } : {}),
+                    ...(parsed.interestId ? { interestId: parsed.interestId } : {}),
+                    ...(parsed.goalId ? { goalId: parsed.goalId } : {}), ...(followUp ? { followUp } : {}),
+                    ...(draftOffer ? { draftOffer } : {}) };
+                }
               } else {
                 reviewEvidenceMissing = true;
                 result = { error: "Use the exact evidenceId field returned by a successful read of the source itself. If that read failed or was empty, try another source that verifies the same fact before reporting unavailable." };
@@ -1789,6 +1871,16 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                 : `Saved “${result.title}”. Next run ${localTime}.`;
               if (localTime && !result.deleted) result = { ...result, nextRunLocal: localTime };
             }
+            if (name === "wake_calendar") {
+              if (result.error || result.partial || result.calendarsNotReached || result.calendarsOmitted ||
+                  result.omittedConnections || result.unavailableConnections) {
+                reviewReadFailures++;
+              } else {
+                reviewReads.add(name);
+                reviewEvidence.set(call.id, reviewReadFailures);
+                result = { ...result, evidenceId: call.id };
+              }
+            }
             if (!tool.schema && result && result.ok !== false && !result.error && result.success !== false &&
                 result.isError !== true && result.delivery?.sourceIsError !== true) {
               supported.add(call.id);
@@ -1797,6 +1889,9 @@ Action: ${JSON.stringify(proposal.details)}`, { signal }) === goAheadVerdict.go;
                   !["pending", "queued", "running", "processing", "failed", "unavailable", "error"].includes(result.status)) {
                 reviewReads.add(name);
                 if (hasReviewContent(name, parsed, result)) reviewEvidence.set(call.id, reviewReadFailures);
+              }
+              if (review && !upstreamOnly && scopedConnectorReads.has(tool)) {
+                recordPublicWakeRead(publicWakeReads, publicWakeArtifacts, publicWakeJobs, name, call.id, parsed, result);
               }
               if (scopedConnectorReads.has(tool) && offerSourceArguments.has(result)) {
                 crmEvidence?.observe(call.id, name, offerSourceArguments.get(result), result);

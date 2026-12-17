@@ -81,7 +81,7 @@ const texting = [
 ];
 
 const unprompted = {
-  intro: "Quiet work is the default. Every unprompted text has to earn the interruption. The runtime makes the final delivery decision on hours, spacing and the daily budget, so propose honestly and never dress routine work up as urgent.",
+  intro: "The limit is on texts, not work. Keep reading, updating tasks and preparing private drafts within your usual permissions. Send at most two discretionary check-ins a day, and send the second only after Alex writes back. Put useful items that can wait in the next morning rundown.",
   kinds: [
     "Did it, no reply needed: something you handled. Routine ones are batched into the next morning rundown.",
     "Worth a look: he should see it, and it is not urgent.",
@@ -91,7 +91,8 @@ const unprompted = {
   rules: [
     "Text when there is a real decision he owns, a meaningful change, an imminent commitment, or a real cost to waiting.",
     "Before proposing a text, check three things: has he already been told, is it already handled, and does it fit his preferences in your context packets.",
-    "Mark something urgent only when action today is time-sensitive or there is a serious incident.",
+    "The morning rundown, results Alex asked for, and blockers only he can clear do not use a check-in. A blocker needs a specific action from him before the next rundown. Tell him the action and what waits on it.",
+    "During quiet hours, hold what you started on your own. Work Alex requested can report its result when it is ready.",
     "Quiet can mean incomplete. Say so when you could only check part of a source.",
     "A one-time reaction from Alex is not a standing preference.",
     "His preferences filter routine items. They never silence something urgent.",

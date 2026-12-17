@@ -79,7 +79,7 @@ function dropReviewedState(state, entries, stamp) {
   if (removed.has("receipt")) {
     state.autonomy.gate.log = state.autonomy.gate.log.map(row => {
       if (!removed.get("receipt").has(row.deliveryKey)) return row;
-      const { interestGoalId, scheduleRun, offerIds, ...receipt } = row;
+      const { interestGoalId, scheduleRun, offerIds, commitment, ...receipt } = row;
       return { ...receipt, summary: hiddenSummary };
     });
   }
@@ -120,11 +120,12 @@ export function workVisibleDuringCleanup(state) {
   const keep = (rows, kind, id = row => row.id) => rows?.filter(row => !workUnderCleanup(state, kind, id(row)));
   const gate = a?.gate;
   const linked = item => workUnderCleanup(state, "goal", item.interestGoalId) ||
-    workUnderCleanup(state, "schedule", item.scheduleRun?.id) || item.offerIds?.some(id => workUnderCleanup(state, "offer", id));
+    workUnderCleanup(state, "schedule", item.scheduleRun?.id) || workUnderCleanup(state, "reply", item.commitment?.id) ||
+    item.offerIds?.some(id => workUnderCleanup(state, "offer", id));
   return {
     ...state, tasks: keep(state.tasks, "schedule"), todos: keep(state.todos, "todo"),
     ...(a ? { autonomy: {
-      ...a, goals: keep(a.goals, "goal"), offers: keep(a.offers, "offer"),
+      ...a, goals: keep(a.goals, "goal"), offers: keep(a.offers, "offer")?.filter(item => !linked(item)),
       replies: keep(a.replies, "reply"),
       interests: keep(a.interests, "interest")?.filter(item => !workUnderCleanup(state, "goal", item.goalId)),
       ...(gate ? { gate: {
@@ -145,9 +146,10 @@ function workTargets(state, selection, stamp) {
     if (linked && available.goal.get(linked)?.origin === "inferred") chosen.goal.add(linked);
   }
   for (const [id, row] of available.interest) if (chosen.goal.has(row.goalId)) chosen.interest.add(id);
+  for (const [id, row] of available.offer) if (chosen.reply.has(row.commitment?.id)) chosen.offer.add(id);
   for (const kind of ["notice", "receipt"]) {
     for (const [id, row] of available[kind]) {
-      if (chosen.goal.has(row.interestGoalId) || chosen.schedule.has(row.scheduleRun?.id) || row.offerIds?.some(id => chosen.offer.has(id))) chosen[kind].add(id);
+      if (chosen.goal.has(row.interestGoalId) || chosen.schedule.has(row.scheduleRun?.id) || chosen.reply.has(row.commitment?.id) || row.offerIds?.some(id => chosen.offer.has(id))) chosen[kind].add(id);
     }
   }
   const targets = [];
@@ -248,17 +250,19 @@ export function createReviewedWorkCleanup({ work, steps, taskListFence }) {
       for (const { kind, id, target } of entries) {
         const row = kind === "file" ? undefined : available[kind].get(id);
         const clean = kind === "file" ? remainingFiles.get(id)?.length === 0
-          : kind === "receipt" ? row?.summary === hiddenSummary && !row.scheduleRun && !row.interestGoalId && !row.offerIds : !row;
+          : kind === "receipt" ? row?.summary === hiddenSummary && !row.scheduleRun && !row.interestGoalId && !row.offerIds && !row.commitment : !row;
         if (clean) proven.push(target);
       }
       const removedGoals = new Set(entries.filter(entry => entry.kind === "goal").map(entry => entry.id));
       const removedSchedules = new Set(entries.filter(entry => entry.kind === "schedule").map(entry => entry.id));
       const removedOffers = new Set(entries.filter(entry => entry.kind === "offer").map(entry => entry.id));
-      const restoredWork = [...available.interest.values()].some(row => removedGoals.has(row.goalId)) ||
+      const removedReplies = new Set(entries.filter(entry => entry.kind === "reply").map(entry => entry.id));
+      const restoredWork = [...available.offer.values()].some(row => removedReplies.has(row.commitment?.id)) ||
+        [...available.interest.values()].some(row => removedGoals.has(row.goalId)) ||
         (state.autonomy?.discretionaryReviews ?? []).some(receipt => removedGoals.has(receipt.completedGoal?.id));
       const restoredCopies = [...available.notice.values(), ...available.receipt.values()].some(row =>
         removedGoals.has(row.interestGoalId) || removedSchedules.has(row.scheduleRun?.id) ||
-        row.offerIds?.some(id => removedOffers.has(id)));
+        removedReplies.has(row.commitment?.id) || row.offerIds?.some(id => removedOffers.has(id)));
       const cleanTargets = proven.filter(item => !(restoredWork && item.category === "work") && !(restoredCopies && item.category === "derived"));
       return { complete: targets.length > 0 && !restoredWork && !restoredCopies && cleanTargets.length === targets.length, targets: cleanTargets };
     },

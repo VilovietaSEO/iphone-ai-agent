@@ -36,6 +36,7 @@ export const meetingSchema = z.strictObject({
 });
 export const calendarSchema = z.strictObject({ syncedAt: at, events: z.array(meetingSchema).max(20),
   binding: z.string().regex(/^[a-f0-9]{64}$/u).optional() });
+export const commitmentRevision = z.strictObject({ id: z.uuid(), updatedAt: at });
 export const trackedCommitmentSchema = z.strictObject({
   id: z.uuid(), who: z.string().min(1).max(100), about: z.string().min(1).max(180), level: z.enum(levels),
   since: at, nextAt: at, nudges: z.number().int().nonnegative(), updatedAt: at,
@@ -160,7 +161,7 @@ export function calendarRows(raw, account) {
     const who = namesOf(people).slice(0, 12);
     return [{ title: titleOf(event, 200), start, ...(end ? { end } : {}), ...(allDay ? { allDay: true } : {}),
       ...(who.length ? { with: who } : {}), ...(where ? { where: where.slice(0, 300) } : {}), ...(mine && mine !== "accepted" ? { hisResponse: mine } : {}),
-      ...(account.label ? { calendar: account.label } : {}), connectionId: account.connectionId, ...(account.calendarId ? { calendarId: account.calendarId } : {}), eventId: (string(event.id) ?? "").slice(0, 200) }];
+      ...(account.label ? { calendar: account.label } : {}), ...(string(event.updated) ? { updated: event.updated } : {}), connectionId: account.connectionId, ...(account.calendarId ? { calendarId: account.calendarId } : {}), eventId: (string(event.id) ?? "").slice(0, 200) }];
   });
 }
 

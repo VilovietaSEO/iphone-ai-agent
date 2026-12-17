@@ -1,5 +1,6 @@
+import { calendarMoveReceiptSchema, calendarMoveSchema } from "./calendar-delivery.mjs";
 import { offerRecordSchema } from "./offers/proactive-offers.mjs";
-import { calendarSchema, trackedCommitmentSchema } from "./on-time.mjs";
+import { calendarSchema, commitmentRevision, trackedCommitmentSchema } from "./on-time.mjs";
 import { z } from "zod";
 import { savedVercelTargetSchema } from "../cloud/vercel-production-target.mjs";
 import { packetNames } from "../packets/packet-registry.mjs";
@@ -26,6 +27,8 @@ const outboxItem = z.strictObject({
   interestGoalId: z.uuid().optional(), interestId: z.uuid().optional(),
   scheduleRun: z.strictObject({ id: z.uuid(), at }).optional(),
   reviewSlot: at.optional(),
+  commitment: commitmentRevision.optional(),
+  calendarMoves: z.array(calendarMoveSchema).min(1).max(5).optional(),
   offerIds: z.array(z.uuid()).min(1).max(2).optional(),
   document: z.strictObject({ title: z.string().min(1).max(100), markdown: z.string().min(1).max(8000) }).optional(),
 });
@@ -76,13 +79,18 @@ export const settingsSchema = z.strictObject({
     agent: z.enum(["codex", "claude"]), endpoint: z.string().max(420), grant: z.string().regex(/^[0-9a-f]{32}$/) })).max(42).optional(),
 });
 
+export const maxDailyCheckIns = 2;
+
 export const defaultSettings = {
-  tapbacks: true, sweeps: true, learning: true, dailyTexts: 3, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
+  tapbacks: true, sweeps: true, learning: true, dailyTexts: maxDailyCheckIns, preparedTexts: 3, cooldownMinutes: 15, spacingMinutes: 20,
   sweepEveryHours: 1, sweepStartHour: 8, sweepEndHour: 17, sweepWeekends: true, deliverFrom: "08:00", deliverUntil: "21:00",
   meetingReminderMinutes: [30, 10], replyReminders: true, meetingPrep: true, meetingDebrief: true,
   interestFollowUps: true, interestsPerDay: 2, goalCheckInEvery: 24, goalStepsPerDay: 144,
 };
-export const settingsOf = state => ({ ...defaultSettings, ...(state.autonomy?.settings ?? {}) });
+export const settingsOf = state => {
+  const saved = state.autonomy?.settings;
+  return { ...defaultSettings, ...saved, dailyTexts: Math.min(saved?.dailyTexts ?? maxDailyCheckIns, maxDailyCheckIns) };
+};
 
 export const interestSchema = z.strictObject({
   id: z.uuid(), title: text(80), quote: text(400), at,
@@ -105,6 +113,7 @@ export function draftRecord(a) {
 }
 
 export const autonomySchema = z.strictObject({
+  calendarMoveReceipts: z.array(calendarMoveReceiptSchema).max(96).optional(),
   paused: z.boolean().optional(),
   goals: z.array(goalSchema).optional(),
   interests: z.array(interestSchema).max(24).optional(),
@@ -164,6 +173,7 @@ export const autonomySchema = z.strictObject({
       at, kind: z.enum(messageKinds), summary: text(140), replied: z.boolean().optional(), checkIn: z.boolean().optional(),
       deliveryKey: z.uuid().optional(), deliveryOutcome: deliveryOutcome.optional(), deliveryAt: at.optional(),
       offerIds: z.array(z.uuid()).min(1).max(2).optional(),
+      commitment: commitmentRevision.optional(),
       interestGoalId: z.uuid().optional(),
       scheduleRun: z.strictObject({ id: z.uuid(), at }).optional(),
     })).max(30).optional(),
