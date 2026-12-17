@@ -56,6 +56,9 @@ function naturalEntry(body) {
 export function credentialEntry(text) {
   if (typeof text !== "string") return null;
   const body = text.trim();
+  // A standalone provider key may contain a digit sequence that passes a card checksum.
+  const standaloneProviderKey = knownSecret.exec(body)?.[0] === body && knownNames.find(([prefix]) => prefix.test(body));
+  if (standaloneProviderKey) return { name: standaloneProviderKey[1], value: body, pending: true };
   if (containsCardDetails(body)) return { paymentDetails: true };
   const natural = naturalEntry(body);
   if (natural) return natural;
