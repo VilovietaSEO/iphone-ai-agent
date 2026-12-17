@@ -271,6 +271,18 @@ test("a typed provider read binds to the configured endpoint and an explicit rea
   assert.equal(sent.length, 1);
 });
 
+test("calendar adapters can call only explicitly read-only tools from the configured MCP server", async () => {
+  const called = [];
+  const servers = createServers({ connect: async () => ({
+    tools: [{ name: "lookup", annotations: { readOnlyHint: true } }, { name: "update" }],
+    async call(name) { called.push(name); return { ok: true }; },
+  }) });
+  await servers.add({ name: "records", url: "https://records.example/mcp", readOnly: true });
+  assert.deepEqual(await servers.callRead("records__lookup", {}), { ok: true });
+  await assert.rejects(servers.callRead("records__update", {}), /read tool is unavailable/);
+  assert.deepEqual(called, ["lookup"]);
+});
+
 test("refresh replaces the tool list and an old read offer cannot run a newly writable tool", async () => {
   let called = false;
   const lookup = { name: "lookup", description: "Find an entry.", annotations: { readOnlyHint: true } };

@@ -186,7 +186,7 @@ export function sweepSlot(at, zone, settings) {
   return at - (local % (60 * minute)) - (at % 1000);
 }
 
-export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
+export function createAutonomy({ mcp, calendarReader, memoryPort, vault, complete, durableStore, backfillMemory, zone, playbooks = {}, skills, conversation, dataDir, judge, seeds = {}, now = Date.now, log = () => {},
   readOwnerContext, ownerContextStore, noteExports, replicated, conflictCopies, recordDiagnostic, discretionaryReviews = process.env.EA_DISCRETIONARY_REVIEWS === "1",
   captureRecentMemory, readRecentMemoryPending, recentMemorySignal,
   defaultProvider = provider.openrouter, usualModel = defaultOpenRouterModel, modelCatalog = sharedModelCatalog[defaultProvider],
@@ -1201,7 +1201,7 @@ export function createAutonomy({ mcp, memoryPort, vault, complete, durableStore,
 
   function attach(options) {
     return attachBackgroundLoop(options, {
-      now, zone, log, recordDiagnostic, mcp, memoryPort: memoryPort ?? mcp, judge, vault, complete,
+      now, zone, log, recordDiagnostic, mcp, calendarReader, memoryPort: memoryPort ?? mcp, judge, vault, complete,
       readPacketTexts, edit, rebuild, work, steps, backfillMemory, taskListFence, packetWriteVersion: () => packetGeneration,
       snapshotPackets: slot => withPacketState(async () => {
         await rebuildPackets();

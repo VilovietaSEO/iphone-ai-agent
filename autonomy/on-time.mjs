@@ -34,7 +34,8 @@ export const meetingSchema = z.strictObject({
   prepped: z.boolean().optional(), debriefed: z.boolean().optional(),
   prep: phaseSchema.optional(), debrief: phaseSchema.optional(),
 });
-export const calendarSchema = z.strictObject({ syncedAt: at, events: z.array(meetingSchema).max(20) });
+export const calendarSchema = z.strictObject({ syncedAt: at, events: z.array(meetingSchema).max(20),
+  binding: z.string().regex(/^[a-f0-9]{64}$/u).optional() });
 export const trackedCommitmentSchema = z.strictObject({
   id: z.uuid(), who: z.string().min(1).max(100), about: z.string().min(1).max(180), level: z.enum(levels),
   since: at, nextAt: at, nudges: z.number().int().nonnegative(), updatedAt: at,
@@ -102,10 +103,11 @@ const calendarDateTime = z.iso.datetime({ offset: true, local: true });
 export const calendarAccountKey = connectionId => createHash("sha256").update(connectionId).digest("hex").slice(0, 32);
 export const calendarSourceKey = (connectionId, calendarId) => calendarAccountKey(`${connectionId}\n${calendarId}`);
 
-export function decodeCalendarRead(raw, connectionId, now) {
+export function decodeCalendarRead(raw, connectionId, now, calendarId = "primary") {
   const { rows, found, partial } = unpackCalendar(raw);
   if (!found) return { coverage: "unavailable", events: [] };
   const accountKey = calendarAccountKey(connectionId);
+  const reminderScope = calendarId === "primary" ? connectionId : JSON.stringify([connectionId, calendarId]);
   let incomplete = partial;
   const events = [];
   for (const event of rows) {
@@ -136,8 +138,8 @@ export function decodeCalendarRead(raw, connectionId, now) {
     if (people.some(person => person.self === true && person.responseStatus === "declined")) continue;
     const where = locationOf(event);
     const who = namesOf(people).slice(0, 6);
-    events.push({ key: createHash("sha256").update(`${connectionId}\n${event.id}\n${startAt}`).digest("hex").slice(0, 32),
-      calendarAccountKey: accountKey, title: titleOf(event, 160), start: startAt, end: endAt,
+    events.push({ key: createHash("sha256").update(`${reminderScope}\n${event.id}\n${startAt}`).digest("hex").slice(0, 32),
+      calendarAccountKey: accountKey, calendarSourceKey: calendarSourceKey(connectionId, calendarId), title: titleOf(event, 160), start: startAt, end: endAt,
       ...(where ? { where: where.slice(0, 300) } : {}), ...(who.length ? { who } : {}) });
   }
   return { coverage: incomplete ? "partial" : "complete", events };
@@ -158,7 +160,7 @@ export function calendarRows(raw, account) {
     const who = namesOf(people).slice(0, 12);
     return [{ title: titleOf(event, 200), start, ...(end ? { end } : {}), ...(allDay ? { allDay: true } : {}),
       ...(who.length ? { with: who } : {}), ...(where ? { where: where.slice(0, 300) } : {}), ...(mine && mine !== "accepted" ? { hisResponse: mine } : {}),
-      ...(account.label ? { calendar: account.label } : {}), connectionId: account.connectionId, eventId: (string(event.id) ?? "").slice(0, 200) }];
+      ...(account.label ? { calendar: account.label } : {}), connectionId: account.connectionId, ...(account.calendarId ? { calendarId: account.calendarId } : {}), eventId: (string(event.id) ?? "").slice(0, 200) }];
   });
 }
 

@@ -2875,7 +2875,7 @@ const cachedMeeting = (connectionId, id, startsIn) => ({
   ...calendarEvents({ events: [event(id, startsIn)] }, connectionId, quiet)[0], meeting: true,
 });
 
-function calendarCoverageFixture(events) {
+function calendarCoverageFixture(events, calendarReader) {
   const syncedAt = quiet - 15 * minute;
   const time = { now: quiet };
   const memory = stateStore(stateSchema.parse({ ...fresh(), autonomy: {
@@ -2899,7 +2899,7 @@ function calendarCoverageFixture(events) {
     load: memory.load,
     save: (state, revision) => memory.save(stateSchema.parse(state), revision),
   };
-  const autonomy = createAutonomy({ mcp, zone, now: () => time.now, log: line => logs.push(line) });
+  const autonomy = createAutonomy({ mcp, calendarReader, zone, now: () => time.now, log: line => logs.push(line) });
   let tail = Promise.resolve();
   const loop = autonomy.attach({ store, assistant: {}, serial: job => {
     const next = tail.then(job);
@@ -2909,6 +2909,28 @@ function calendarCoverageFixture(events) {
   loop.observe(memory.peek());
   return { tick: loop.tick, time, mcp, accounts, replies, logs, reads, sent, syncedAt, state: () => memory.peek().autonomy };
 }
+
+test("an unavailable or disabled Calendar reader keeps the snapshot and suppresses stale reminders", async () => {
+  const due = cachedMeeting("fixture-a", "old-source", 30);
+  const offline = Object.assign(async () => ({ sources: [], partial: true, failure: "unavailable" }),
+    { binding: "a".repeat(64) });
+  for (const replacement of [offline, null]) {
+    const home = calendarCoverageFixture([due], replacement);
+    await home.tick();
+    assert.deepEqual(home.sent, []);
+    assert.deepEqual(home.reads, []);
+    assert.deepEqual(home.state().calendar, { syncedAt: home.syncedAt, events: [due] });
+  }
+});
+
+test("an inventory with no connected calendars does not replace the saved snapshot", async () => {
+  const event = cachedMeeting("fixture-a", "previously-connected", 90);
+  const home = calendarCoverageFixture([event]);
+  home.accounts.length = 0;
+  await home.tick();
+  assert.deepEqual(home.state().calendar, { syncedAt: home.syncedAt, events: [event] });
+  assert.deepEqual(home.reads, []);
+});
 
 test("a failed Calendar account keeps its due meeting when a different account is empty", async () => {
   const due = cachedMeeting("fixture-b", "due", 30);
@@ -2945,10 +2967,10 @@ test("a continued or malformed Calendar page does not advance full freshness", a
   home.replies.set("fixture-b", wrapped([null, { id: "bad", start: { dateTime: "unusable" } }, event("usable", 100)]));
   home.time.now += 3 * minute - 1;
   await home.tick();
-  assert.equal(home.reads.length, 2);
+  assert.equal(home.reads.length, 3);
   home.time.now++;
   await home.tick();
-  assert.equal(home.reads.length, 4);
+  assert.equal(home.reads.length, 5);
   assert.equal(home.state().calendar.syncedAt, home.syncedAt);
   assert.deepEqual(home.state().calendar.events.map(item => item.title), ["Call known", "Call new", "Call usable"]);
   assert.deepEqual(home.logs, ["Calendar coverage was partial.", "Calendar coverage was partial."]);
@@ -3423,9 +3445,9 @@ test("the calendar is read in one call across every connected calendar, and a fa
   assert.ok(seen[0].tools.includes("calendar_events"));
   const got = JSON.parse(seen[1].messages.at(-1).content);
   assert.deepEqual([got.calendarsRead, got.calendarsNotReached, got.count, most], [1, 1, 2, 2], "both working calendars are asked at once, and the one that failed is reported");
-  assert.deepEqual(got.events, [{ title: "Event a", start: "2026-12-02", end: "2026-12-02", allDay: true, calendar: "a@x.example", connectionId: "cal-1", eventId: "a" },
+  assert.deepEqual(got.events, [{ title: "Event a", start: "2026-12-02", end: "2026-12-02", allDay: true, calendar: "a@x.example", connectionId: "cal-1", calendarId: "primary", eventId: "a" },
     { title: "Event b", start: "2026-12-02T14:00:00-07:00", end: "2026-12-02T14:00:00-07:00", with: ["Sam Wu"], where: "Room 4", hisResponse: "tentative",
-      calendar: "a@x.example", connectionId: "cal-1", eventId: "b" }]);
+      calendar: "a@x.example", connectionId: "cal-1", calendarId: "primary", eventId: "b" }]);
   assert.match(got.evidenceId, /^calendar:/);
   assert.equal(mcp.calls.filter(item => item.name === "read_service_connection").length, 2, "a calendar that needs reconnecting is not asked");
 

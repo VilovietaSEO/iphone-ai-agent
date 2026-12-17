@@ -156,7 +156,7 @@ function toolFamilies({ scraper, credentials, sites, agents, tailscale, autonomy
   const sessions = [undefined, "upkeep", "nightly", "goal", "briefing"].map(category => autonomy.session({ state: freshState(), text: "", supported: new Set(),
     task: category && { category, journal: [], goal: { id: "reference" } } }));
   return [
-    { id: "connected", title: "Reading your calendar, accounts, Slack and Zoom", tools: ["calendar_events", "accounts_list", "slack_conversations", "meeting_transcript"],
+    { id: "connected", title: "Reading your calendar, accounts, Slack and Zoom", tools: ["calendar_events", "calendar_saved_events", "accounts_list", "slack_conversations", "meeting_transcript"],
       about: "Reads every connected calendar, lists your connected accounts and Slack conversations, and reads what was said in a Zoom meeting." },
     { id: "actions", title: "Acting in mail, calendar, Zoom and Slack", tools: names(actionTools({ mcp: scraper })),
       about: "Drafts and sends mail, files messages, makes and changes calendar events, creates Zoom meetings and posts to Slack." },
@@ -768,7 +768,7 @@ function memorySection({ setting }) {
     "The local worker keeps its state and individual goal records on this Mac. The first state save after upgrading moves existing goals into separate SQLite records. Each goal keeps its own wake time, so ready work can advance while another goal is waiting. Back up the local database to retain this work across reinstalls.",
     `When MCP Scraper and a vault are set, eligible notes are written locally first and copied to the vault in the background. A vault outage never stops a text. On a fresh install, the assistant can restore those notes and import a legacy worker state from the vault. New worker state and goal changes stay on this Mac. If the vault and this Mac both changed a note, this Mac's version wins and the vault's version is kept under ${code("memory/conflicts/")}. Until the first copy reaches the vault, the local database is the only copy.`,
     heading(3, "What stays in MCP Scraper"),
-    "Mail, calendar, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save stay in MCP Scraper. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.",
+    "Mail, Slack, CRM, connected accounts, web research, semantic memory search, and the transcripts and research you ask it to save through MCP Scraper stay there. The default calendar reader uses MCP Scraper. A configured adapter can supply calendar reads independently, and the calendar snapshot is saved locally. The assistant's own notes, state, context packets, owner context and task list are local. The conversation itself is in local files, as before.",
     heading(3, "Looking back through the conversation"),
     `When older conversation is compacted, the summary says when, through which exchange, that nothing was deleted, and how to read the rest. ${code("conversation_search")} finds exchanges by a few words and ${code("conversation_open")} reads one with the exchanges around it. The file tools cannot read the data folder, so the assistant goes through these two.`,
     heading(3, "Choosing where notes are kept"),

@@ -6,8 +6,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { memoryStore } from "../adapters/memory-store.mjs";
 import { createAssistant } from "../assistant/create-assistant.mjs";
+import { CapabilityAdapterRegistry } from "../capabilities/adapter-registry.mjs";
+import { capabilitySettingsSchema } from "../capabilities/adapter-settings.mjs";
+import { calendarCapability, createCalendarReader } from "../capabilities/calendar/calendar-window.mjs";
 import { createWorker } from "../imessage/worker.mjs";
 import { createProductionHarness } from "../main.mjs";
 import { createPermissionRouter } from "../permission/permission-router.mjs";
@@ -35,7 +39,7 @@ function lastTool(messages) {
   return result && JSON.parse(result.content);
 }
 
-async function setup(t, complete, { mcp = noNetwork, remote = {}, local, remoteFactory, taskOwner } = {}) {
+async function setup(t, complete, { mcp = noNetwork, remote = {}, local, remoteFactory, taskOwner, calendarReader } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "iphone-harness-e2e-"));
   const lifeRoot = join(dataDir, "life");
   const skillRoot = join(dataDir, "skills");
@@ -57,10 +61,10 @@ async function setup(t, complete, { mcp = noNetwork, remote = {}, local, remoteF
   await store.provision(0);
   const harness = await createProductionHarness({
     config: { dataDir, lifeRoot, remote, repository: "local/selected" },
-    ownerStore: store, mcp, local, remoteFactory,
+    ownerStore: store, mcp, calendarReader, local, remoteFactory,
   });
   const permissionRouter = createPermissionRouter({ adapters: [harness.continuation.adapter] });
-  const assistant = createAssistant({ mcp, harness, permissionRouter, statePath: "local/state", complete });
+  const assistant = createAssistant({ mcp, calendarReader, harness, permissionRouter, statePath: "local/state", complete });
   const sent = [];
   const received = new EventEmitter();
   const worker = createWorker({
@@ -101,8 +105,39 @@ async function setup(t, complete, { mcp = noNetwork, remote = {}, local, remoteF
     await receive(verb + " permission " + approval.exec(prompt.text)[1]);
     return prompt;
   }
-  return { dataDir, lifeRoot, assistant, store, sent, receive, decide, message };
+  return { dataDir, lifeRoot, assistant, harness, store, sent, receive, decide, message };
 }
+
+test("the harness and Life agenda use the selected Calendar when Scraper is disconnected", { timeout }, async t => {
+  const at = Date.now();
+  const appointment = { id: "test-appointment", title: "Custom Calendar appointment",
+    start: new Date(at + 3_600_000).toISOString(), end: new Date(at + 7_200_000).toISOString() };
+  const settings = capabilitySettingsSchema.parse({
+    version: 1, bindings: { [calendarCapability]: "test-calendar" },
+    adapters: { "test-calendar": { transport: "http", url: "https://calendar.example.test/events" } },
+  });
+  let reads = 0;
+  const adapterRegistry = new CapabilityAdapterRegistry(settings, { request: async () => {
+    reads++;
+    return Response.json({ calendars: [{ id: "work", label: "Custom Calendar", events: [appointment] }] });
+  } });
+  const calendarReader = createCalendarReader({ mcp: noNetwork, adapterRegistry });
+  const home = await setup(t, async () => assert.fail("Publishing the agenda does not call the model."), { calendarReader });
+  assert.match(home.harness.describe(["connected"]), /connected\.calendar_events/u);
+  const path = join(home.lifeRoot, "calendar", "agenda.json");
+  const signal = AbortSignal.timeout(6_000);
+  let agenda;
+  while (!agenda) {
+    try { agenda = JSON.parse(await readFile(path, "utf8")); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await sleep(25, undefined, { signal });
+    }
+  }
+  assert.equal(agenda.events[0].title, appointment.title);
+  assert.equal(agenda.events[0].connectionId, "adapter:test-calendar:work");
+  assert.equal(reads, 1);
+});
 
 test("ordinary Messages leave run_code unloaded and do not surface clipboard through discovery", { timeout }, async t => {
   let ordinaryCalls = 0;

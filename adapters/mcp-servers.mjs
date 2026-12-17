@@ -195,9 +195,9 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
     if (!server || !hasEnded(state)) return state;
     try {
       const next = await open(server);
-      if (![...saved, ...fixed].includes(server)) {
+      if (![...saved, ...fixed].includes(server) || live.get(id) !== state) {
         next.link?.close?.();
-        return null;
+        return live.get(id);
       }
       live.set(id, next);
       merged = null;
@@ -408,6 +408,20 @@ export function createServers({ dir, request = fetch, connect = connectServer, c
       if (!tool || !state.link) throw new Error("MCP tool unavailable.");
       if (selected && (tool.remote !== selected.remote || tool.kind !== selected.kind)) {
         throw Object.assign(new Error("The MCP tool changed."), { toolError: "The tool changed. Search for it again to see its current permissions." });
+      }
+      return state.link.call(tool.remote, args, timeoutMs);
+    },
+    async callRead(name, args, { timeoutMs, signal } = {}) {
+      signal?.throwIfAborted();
+      await this.ready();
+      signal?.throwIfAborted();
+      const id = name.split("__")[0];
+      const server = [...saved, ...fixed].find(candidate => candidate.id === id);
+      const state = await reconnect(id);
+      const tool = state?.tools.find(item => item.name === name && item.explicitReadOnly);
+      signal?.throwIfAborted();
+      if (!server || ![...saved, ...fixed].includes(server) || !tool || !state.link || live.get(id) !== state) {
+        throw new Error("Configured MCP read tool is unavailable.");
       }
       return state.link.call(tool.remote, args, timeoutMs);
     },
