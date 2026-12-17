@@ -33,6 +33,7 @@ import { createServers, serverTools, withServers } from "../adapters/mcp-servers
 import { buildTail } from "../packets/extra-context.mjs";
 import { prefetchConnectedContext, rosterMatches } from "../adapters/contact-prefetch.mjs";
 import { describeGoalStep } from "./goals/describe-goal-step.mjs";
+import { calendarMove, claimCalendarMoves } from "./calendar-delivery.mjs";
 import { deliveryWindow, eventKey, gateLimits, localDay, ownerSpoke, release, settleGateDelivery, submit, takeRollup, withdrawGateAdmissions } from "./unprompted-text-gate.mjs";
 import { applyEdit } from "../packets/apply-packet-edit.mjs";
 import { authorized } from "../packets/check-packet-usable.mjs";
@@ -253,57 +254,52 @@ test("the hours for texting him come from the settings", () => {
   assert.deepEqual(deliveryWindow({ deliverFrom: "22:00", deliverUntil: "06:00" }), { start: 1320, end: 360 });
 });
 
-test("the gate spaces texts, respects hours, the cooldown, meetings and the daily budget, and batches routine work", () => {
+test("two discretionary check-ins require a reply, while quiet work and urgent blockers use separate paths", () => {
   const state = fresh();
   let now = morning;
   const at = () => ({ now, zone });
-  const propose = (kind, name, extra = {}) => submit(state, { kind, message: `${name} needs a look.`, key: eventKey(name), ...extra }, at());
+  const propose = (kind, subject, extra = {}) => submit(state, { kind, message: subject, key: eventKey(subject), ...extra }, at());
 
-  propose("did", "filed the notes");
+  propose("did", "Filed the notes.");
   assert.deepEqual(release(state, at()), []);
-  assert.deepEqual(state.autonomy.gate.rollup, ["filed the notes needs a look."]);
-
-  propose("look", "one");
-  propose("look", "two");
-  assert.deepEqual(release(state, at()).map(item => item.message), ["one needs a look."]);
-  assert.deepEqual(release(state, at()), [], "the second waits for spacing");
+  propose("look", "First check-in.");
+  propose("prepared", "Meeting prep.", { document: { title: "Brief", markdown: "Body" } });
+  const [first] = release(state, at());
+  assert.equal(first.message, "First check-in.");
+  settleGateDelivery(state, first.id, "accepted", now + minute);
   now += gateLimits.spacingMs;
-  assert.equal(release(state, at()).length, 1);
-  assert.equal(propose("look", "one"), false, "a delivered key is never proposed again");
+  assert.deepEqual(release(state, at()), [], "spacing elapsed, but the owner has not replied");
+  assert.ok(state.autonomy.gate.rollup.includes("Recheck for next brief: Meeting prep."));
+  ownerSpoke(state, { ...at(), at: morning + minute });
+  assert.deepEqual(release(state, at()), [], "a text at the recorded delivery instant does not open another slot");
 
-  now += gateLimits.spacingMs;
+  now += minute;
   ownerSpoke(state, at());
-  assert.equal(state.autonomy.gate.log.at(-1).replied, true);
-  propose("look", "three");
-  assert.deepEqual(release(state, at()), [], "held during the cooldown after Alex texts");
-  propose("alert", "outage", { urgent: true });
-  assert.deepEqual(release(state, at()).map(item => item.kind), ["alert"], "urgent passes the cooldown");
+  assert.deepEqual(release(state, at()), [], "respect the cooldown after a reply");
+  propose("decide", "Only the owner can clear this blocker.", { urgent: true });
+  assert.equal(release(state, at())[0].kind, "decide");
   now += gateLimits.spacingMs;
   state.autonomy.gate.meetings = [{ start: now - minute, end: now + 30 * minute }];
-  assert.deepEqual(release(state, at()), [], "held while he is in a meeting");
+  assert.deepEqual(release(state, at()), [], "discretionary work waits until the meeting ends");
   now += 31 * minute;
-  assert.equal(release(state, at()).length, 1);
-  assert.equal(state.autonomy.gate.sent, 3);
-
-  now += gateLimits.spacingMs;
-  propose("look", "four");
-  assert.deepEqual(release(state, at()), []);
-  assert.ok(state.autonomy.gate.rollup.includes("four needs a look."), "over budget goes to the rundown");
-  propose("prepared", "brief", { document: { title: "Brief", markdown: "Body" } });
   assert.equal(release(state, at())[0].document.title, "Brief");
+  assert.equal(state.autonomy.gate.sent + state.autonomy.gate.prepared, 2);
+  assert.ok(!state.autonomy.gate.rollup.includes("Recheck for next brief: Meeting prep."));
 
-  propose("look", "stale", { expiresAt: now - 1 });
+  propose("look", "The launch moved to Wednesday.");
   assert.deepEqual(release(state, at()), []);
-  assert.equal(state.autonomy.gate.outbox.length, 0);
+  assert.ok(state.autonomy.gate.rollup.includes("Recheck for next brief: The launch moved to Wednesday."));
+  assert.deepEqual(takeRollup(state, at()), ["Filed the notes."], "the fallback never repeats unchecked leads");
+  assert.deepEqual(state.autonomy.gate.rollup, ["Recheck for next brief: The launch moved to Wednesday."]);
+  assert.deepEqual(takeRollup(state, { ...at(), reviewed: true }), []);
+  assert.deepEqual(state.autonomy.gate.rollup, [], "the regular rundown consumes the leads it saw");
 
   now = Date.parse("2026-12-01T06:00:00Z");
-  propose("alert", "night", { urgent: true });
-  assert.deepEqual(release(state, at()), [], "nothing leaves outside delivery hours");
+  propose("decide", "Blocker discovered during quiet hours.", { urgent: true });
+  assert.deepEqual(release(state, at()), [], "assistant-initiated blockers wait during quiet hours");
   now = Date.parse("2026-12-01T15:30:00Z");
   assert.equal(release(state, at()).length, 1);
   assert.equal(state.autonomy.gate.sent, 0, "the budget resets each local day");
-  assert.equal(takeRollup(state, at()).length, 2);
-  assert.deepEqual(state.autonomy.gate.rollup, []);
 });
 
 test("an evicted review is recorded without carrying its old text into a rundown", () => {
@@ -518,13 +514,13 @@ test("composed prompts distinguish today's admissions, transport receipts and ne
     } });
   response = { content: "Fixture response." };
   await assistant.reply(state, "What is the text status?");
-  assert.match(prompt, /Today's routine text admission budget used: 2 of 3/);
+  assert.match(prompt, /Today's discretionary check-ins used: 2 of 2/);
 
   clock = midnight + 5 * minute;
   set(clock);
   await assistant.reply(state, "What is the text status now?");
   function assertDeliveryContext(prompt) {
-    assert.match(prompt, /Today's routine text admission budget used: 0 of 3/);
+    assert.match(prompt, /Today's discretionary check-ins used: 0 of 2/);
     assert.match(prompt, /Accepted text · Transport accepted · Alex texted near admission\n/);
     assert.match(prompt, /Accepted without activity · Transport accepted\n/);
     assert.match(prompt, /Attempted text · Attempt recorded, acceptance unconfirmed\n/);
@@ -1038,7 +1034,8 @@ async function household({ replies = [], seed, at = morning, judge = trusting, r
   const complete = async (messages, tools) => {
     seen.push({ messages: structuredClone(messages), tools: tools.map(item => item.function.name),
       help: Object.fromEntries(tools.map(item => [item.function.name, item.function.description])) });
-    return replies.shift();
+    const reply = replies.shift();
+    return typeof reply === "function" ? reply(messages, tools) : reply;
   };
   const assistant = createAssistant({ mcp: servers ? withServers(mcp, servers) : mcp, statePath: "ea/state", complete, now: () => time.now, autonomy, judge, download: request, ledger, accountUsage, zone,
     ...(servers ? { extras: serverTools(servers) } : {}) });
@@ -1175,7 +1172,8 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   assert.match(autonomy.context.packetsText(), /- \*\*meeting-prep\*\*: /);
   assert.deepEqual(await run(chat, "autonomy_settings", {}), { paused: false, ...defaultSettings });
   const tool = chat.tools.find(item => item.name === "autonomy_settings");
-  assert.throws(() => tool.schema.parse({ dailyTexts: 50 }), "the budget has a ceiling");
+  assert.throws(() => tool.schema.parse({ dailyTexts: 3 }), "the cap is two even if the old settings accepted three");
+  assert.equal(settingsOf({ autonomy: { settings: { dailyTexts: 5 } } }).dailyTexts, 2, "old stored limits stay readable");
   assert.throws(() => tool.schema.parse({ spacingMinutes: 0 }), "texts always keep some spacing");
   assert.throws(() => tool.schema.parse({ ownerNumber: "+15550000000" }), "nothing outside the settings can be set");
   for (const change of [{ sitePermissions: { always: ["vercel"] } }, { sitePrograms: ["wrangler"] }, { siteAccounts: { github: "someone" } }]) {
@@ -1186,17 +1184,18 @@ test("the assistant changes its own autonomy settings on Alex's words, inside fi
   assert.deepEqual(state.autonomy.settings, { dailyTexts: 2, sweepEveryHours: 3, sweepWeekends: false, deliverFrom: "09:00" });
   assert.throws(() => tool.schema.parse({ deliverFrom: "9am" }), "hours are clock times, not prose");
   assert.match((await run(chat, "autonomy_settings", { sweepStartHour: 12, sweepEndHour: 12, dailyTexts: 2 })).error, /start before/);
-  assert.match(await chat.message(), /## Your autonomy settings\n- Autonomy is on; sweeps every 3 hours from 8 AM to 5 PM, weekdays only; learning on; up to 2 unprompted texts/);
-  assert.match(autonomy.status(state).summary, /up to 2 unprompted texts and 3 prepared briefs a day/);
+  assert.match(await chat.message(), /## Your autonomy settings\n- Autonomy is on; sweeps every 3 hours from 8 AM to 5 PM, weekdays only; learning on; up to 2 discretionary check-ins/);
+  assert.match(autonomy.status(state).summary, /up to 2 discretionary check-ins a day/);
 
   const at = () => ({ now: clock, zone });
   for (const name of ["one", "two", "three"]) {
     submit(state, { kind: "look", message: `${name} needs a look.`, key: eventKey(name) }, at());
     release(state, at());
+    if (name === "one") ownerSpoke(state, { now: clock + minute, zone });
     clock += 30 * minute;
   }
   assert.equal(state.autonomy.gate.sent, 2, "the gate uses the new budget");
-  assert.deepEqual(state.autonomy.gate.rollup, ["three needs a look."]);
+  assert.deepEqual(state.autonomy.gate.rollup, ["Recheck for next brief: three needs a look."]);
 
   const settings = settingsOf(state);
   const monday = hour => Date.parse(`2026-11-30T${String(hour + 7).padStart(2, "0")}:20:00Z`);
@@ -2171,7 +2170,7 @@ test("out of steps, it carries on as a goal; a blocked goal asks once and resume
     await worker.autonomyTick();
     await worker.autonomyTick();
   }
-  assert.deepEqual([(await goalNow()).status, hours >= 10], ["ready", true], "it gives up only after about ten hours of failed tries");
+  assert.deepEqual([(await goalNow()).status, hours >= 10], ["done", true], "requested work reports its result after bounded retries, including outside quiet hours");
   for (let wait = 0; wait < 14 && !/couldn’t keep going/.test(sent.at(-1)); wait++) {
     await worker.autonomyTick();
     home.time.now += 60 * minute;
@@ -3213,6 +3212,10 @@ test("promises are kept in both directions: he is reminded before his own are du
   const facts = JSON.stringify(seen.at(-1).messages);
   assert.match(facts, /Dana Ortiz said they would send the signed contract\.[\s\S]*That time has passed\.[\s\S]*has not arrived/);
 
+  time.now = morning + 5 * hour;
+  const replied = await store.load();
+  ownerSpoke(replied.state, { now: time.now, zone });
+  await store.save(replied.state, replied.revision);
   time.now = morning + 6 * hour + 5 * minute;
   home.replies.push({ content: "The proposal for Sam is due tomorrow at 4. Nothing is drafted yet." });
   await worker.autonomyTick();
@@ -3252,6 +3255,9 @@ test("before a meeting with other people he gets a brief, and after it the follo
   await worker.autonomyTick();
   assert.equal(seen.length, calls, "one brief a meeting");
 
+  const repliedAfterPrep = await store.load();
+  ownerSpoke(repliedAfterPrep.state, { now: morning + 80 * minute, zone });
+  await store.save(repliedAfterPrep.state, repliedAfterPrep.revision);
   time.now = morning + 110 * minute;
   home.replies.push(call("meeting_transcript", { meeting: link }, "m1"),
     call("promise_track", { who: "Robin Hale", what: "send pricing", direction: "owner_owes", due: new Date(morning + 96 * 60 * minute).toISOString(), source: "Zoom call" }, "p1"),
@@ -4061,9 +4067,9 @@ test("gated and fallback texts keep their delivery receipts across restart", asy
     assert.deepEqual(home.deliveries[1].attachment, { ...prepared.document, format: "pdf" });
     const saved = await home.read();
     assert.deepEqual(gate(saved).log.map(row => row.deliveryOutcome), ["unknown", "accepted"]);
-    assert.deepEqual([gate(saved).sent, gate(saved).prepared], [0, 1]);
+    assert.deepEqual([gate(saved).sent, gate(saved).prepared], [0, 0]);
     const status = await home.status("texts");
-    assert.deepEqual([status.admittedToday, status.preparedAdmittedToday, status.acceptedToday], [0, 1, 1]);
+    assert.deepEqual([status.admittedToday, status.preparedAdmittedToday, status.acceptedToday], [0, 0, 1]);
     assert.deepEqual(status.recent.map(row => row.deliveryOutcome), ["unknown", "accepted"]);
     assert.equal(propose(saved.state, plain), false);
     assert.equal(propose(saved.state, prepared), false);
@@ -5533,7 +5539,7 @@ test("daytime review status explains a live hold and distinguishes it from a sav
   saved.state.autonomy.gate.lastOwnerAt = undefined;
   saved.state.autonomy.gate.sent = 3;
   await fixture.save(saved.state, saved.revision);
-  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "daily budget" });
+  assert.deepEqual((await current()).at(-1).queue, { status: "held", reason: "next morning brief" });
 
   saved = await fixture.read();
   saved.state.autonomy.gate.day = "2026-12-09";
@@ -5736,9 +5742,9 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     { name: "uncertain transport does not count as accepted or resend after restart",
       source: extracted,
       decision: finding, outcome: "queued", reason: "useful_finding", delivery: "unknown" },
-    { name: "daily limit holds the finding only until its review window expires",
+    { name: "daily limit saves a lead to recheck for the morning brief",
       source: extracted, budgetReached: true,
-      decision: finding, outcome: "skipped", reason: "window_expired" },
+      decision: finding, outcome: "skipped", reason: "next_rundown" },
     { name: "new owner text withdraws a queued offer", source: extracted,
       decision: finding, newerText: true, outcome: "skipped", reason: "new_owner_activity" },
     { name: "an arrival while the review is reading withdraws the proposed text",
@@ -5779,7 +5785,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     if (example.budgetReached) initial.autonomy = { gate: { day: "2026-12-09", sent: 3 } };
     const reviewTime = Date.parse("2026-12-09T16:00:00Z");
     const priorSend = reviewTime - 50 * minute;
-    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend,
+    if (example.ownerTextAtClaim || example.closeAtClaim || example.dismissAtClaim) initial.autonomy = { gate: { day: "2026-12-09", sent: 1, lastSentAt: priorSend, lastOwnerAt: priorSend + minute,
       keys: [{ key: eventKey("previously sent"), at: priorSend }] } };
     if (example.linkedGoal) {
       initial.autonomy ??= {};
@@ -5888,10 +5894,8 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     await loop.tick();
     if (example.budgetReached) {
       const { state } = await fixture.read();
-      assert.equal(state.autonomy.gate.outbox.length, 1, "the finding is held through the normal gate");
-      assert.deepEqual(state.autonomy.gate.rollup, []);
-      fixture.at += 60 * minute;
-      await loop.tick();
+      assert.equal(state.autonomy.gate.outbox.length, 0, "the deferred finding does not take a check-in slot");
+      assert.match(state.autonomy.gate.rollup[0], /^Recheck for next brief:/u);
     }
     const saved = (await fixture.read()).state.autonomy.discretionaryReviews;
     assert.equal(saved.length, 1);
@@ -5918,7 +5922,7 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
     }
     const standalone = ["accepted", "unknown"].includes(example.delivery);
     assert.deepEqual(fixture.deliveries.map(item => item.text), standalone
-      ? [finding.message + "\n\n" + finding.nextStep] : []);
+      ? [finding.nextStep + "\n\n" + finding.message] : []);
     if (standalone) {
       const [attempt] = fixture.deliveries;
       assert.equal(attempt.state.autonomy.discretionaryReviews[0].delivery, "attempted");
@@ -5928,4 +5932,251 @@ test("daytime review receipts preserve quiet and incomplete reasons and text one
       assert.equal(fixture.deliveries.length, 1);
     }
   });
+});
+
+test("a daytime wake offers a grounded reply and the next wake closes the same commitment quietly", async () => {
+  const at = Date.parse("2026-12-01T16:05:00Z");
+  const id = gateFixtureId(97);
+  const account = { connectionId: "work-account", threadId: "release" };
+  const initial = fresh();
+  initial.autonomy = { replies: [{ id, who: "Lucas", about: "approve the smaller change before the review",
+    level: "today", since: at - minute, nextAt: at - minute, nudges: 0, updatedAt: at - minute,
+    thread: "gmail:work-account:release" }] };
+  const mcp = fakeVault();
+  mcp.reads.push({ name: "gmail_get_thread", description: "Read the exact thread",
+    inputSchema: z.toJSONSchema(z.strictObject({ connectionId: z.string(), threadId: z.string() })) });
+  const other = mcp.call.bind(mcp);
+  let thread = "I need approval on the smaller change before our 2 p.m. review.";
+  mcp.call = async (name, args, ...rest) => {
+    if (name === "gmail_get_thread") return { messages: [{ text: thread }] };
+    return other(name, args, ...rest);
+  };
+  const fixture = lifecycleFixture({ initial, at, mcp, mail: false, discretionaryReviews: true });
+  fixture.script.push(messages => {
+    assert.ok(messages.some(message => message.content?.includes("Lucas") && message.content.includes("still news to him")));
+    return call("gmail_get_thread", account, "thread");
+  }, call("report_discretionary_review", { disposition: "decide", evidenceId: "thread", commitmentId: id,
+    eventKey: "Lucas needs approval", message: "Lucas needs your approval before the 2 p.m. review.",
+    nextStep: "I’d approve the smaller change and defer the rest.",
+    draftOffer: { title: "Release reply", workKey: "release approval reply", action: "draft_reply",
+      whyNow: thread, deliverable: "draft that reply to Lucas", evidence: [{ id: "thread", excerpt: thread }] } }));
+  let loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.equal(fixture.script.length, 0);
+  assert.equal(fixture.deliveries.length, 1);
+  assert.match(fixture.deliveries[0].text, /^I’d approve the smaller change and defer the rest\. Lucas needs your approval before the 2 p.m. review\. I can draft that reply to Lucas\./u);
+  assert.equal((await fixture.read()).state.autonomy.offers[0].status, "offered");
+
+  fixture.at += 120 * minute;
+  fixture.ownerArrival = fixture.at - 30 * minute;
+  thread = "The review moved to 1 p.m. I still need the approval before then.";
+  fixture.script.push(call("gmail_get_thread", account, "changed"),
+    call("report_discretionary_review", { disposition: "decide", evidenceId: "changed", commitmentId: id,
+      eventKey: "Lucas needs approval", message: "The review moved to 1 p.m. Lucas still needs your approval.",
+      nextStep: "I’d approve the smaller change before lunch." }));
+  loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.equal(fixture.deliveries.length, 2);
+  assert.match(fixture.deliveries[1].text, /^I’d approve the smaller change before lunch\.\s+The review moved to 1 p.m. Lucas still needs your approval\./u);
+
+  fixture.at += 120 * minute;
+  thread = "I saw your approval. The smaller change is ready for review.";
+  fixture.script.push(call("gmail_get_thread", { ...account, connectionId: "other-account" }, "wrong"),
+    call("report_discretionary_review", { disposition: "quiet", reason: "already_handled", commitmentId: id, evidenceId: "wrong" }),
+    messages => {
+      assert.match(messages.at(-1).content, /exact saved Gmail account and thread/u);
+      return call("gmail_get_thread", account, "right");
+    }, call("report_discretionary_review", { disposition: "quiet", reason: "already_handled", commitmentId: id, evidenceId: "right" }));
+  loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  const { state } = await fixture.read();
+  assert.equal(fixture.script.length, 0);
+  assert.equal(state.autonomy.discretionaryReviews.at(-1).reason, "already_handled");
+  assert.equal(state.autonomy.replies[0].doneAt, fixture.at);
+  assert.equal(fixture.deliveries.length, 2);
+});
+
+test("a wake can use live calendar evidence and distinguishes a partial calendar read", async t => {
+  for (const partial of [false, true]) await t.test(partial ? "partial" : "complete", async () => {
+    const at = Date.parse("2026-12-01T16:05:00Z");
+    const mcp = fakeVault();
+    mcp.connections = async () => [
+      { provider: "google-calendar", connectionId: "work-calendar", status: "connected" },
+      ...(partial ? [{ provider: "google-calendar", connectionId: "other-calendar", status: "needs_reauth" }] : []),
+    ];
+    const priorCall = mcp.call;
+    mcp.call = async (name, args, ...rest) => {
+      if (name !== "read_service_connection") return priorCall(name, args, ...rest);
+      assert.equal(args.connectionId, "work-calendar");
+      assert.equal(Date.parse(args.args.timeMax) - Date.parse(args.args.timeMin), 48 * 3_600_000);
+      return { events: [{ id: "launch", summary: "Launch review",
+        start: { dateTime: "2026-12-01T20:00:00Z" }, end: { dateTime: "2026-12-01T20:30:00Z" } }] };
+    };
+    const fixture = lifecycleFixture({ at, mcp, mail: false, discretionaryReviews: true });
+    fixture.script.push(call("wake_calendar", {}, "calendar"), messages => {
+      const checked = JSON.parse(messages.at(-1).content);
+      assert.equal(checked.evidenceId, partial ? undefined : "calendar");
+      if (partial) return call("report_discretionary_review", { disposition: "quiet", reason: "no_material_change" });
+      assert.equal(checked.events[0].title, "Launch review");
+      return call("report_discretionary_review", { disposition: "look", evidenceId: "calendar", eventKey: "review:1pm",
+        message: "The launch review moved to 1 p.m.", nextStep: "Move the smaller-change decision ahead of the review.",
+        calendarMoveRefs: [checked.events[0].calendarMoveRef] });
+    });
+    const loop = await fixture.restart();
+    await loop.tick();
+    await fixture.background;
+    await loop.tick();
+    const receipt = (await fixture.read()).state.autonomy.discretionaryReviews[0];
+    assert.equal(receipt.reason, partial ? "source_unavailable" : "useful_finding");
+    assert.equal(fixture.deliveries.length, partial ? 0 : 1);
+  });
+});
+
+test("wake drafts lead with the pick and reuse an exact public source excerpt after requirements change", async () => {
+  const at = Date.parse("2026-12-01T16:05:00Z");
+  const url = "https://example.com/release-schedule";
+  const fact = "Release 26 is supported through April 30, 2029.";
+  const firstPick = "Use release 26.";
+  const secondPick = "Choose neither release without an upgrade plan.";
+  const mcp = fakeVault();
+  mcp.reads.push({ name: "extract_url", description: "Read original source", inputSchema: {
+    type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false } });
+  mcp.reads.push({ name: "extract_url_status", description: "Read the extraction receipt", inputSchema: {
+    type: "object", properties: { jobId: { type: "string" } }, required: ["jobId"], additionalProperties: false } });
+  mcp.reads.push({ name: "report_artifact_read", description: "Read the extracted text", inputSchema: {
+    type: "object", properties: { artifactId: { type: "string" } }, required: ["artifactId"], additionalProperties: false } });
+  const other = mcp.call.bind(mcp);
+  mcp.call = async (name, ...args) => {
+    if (name === "extract_url") return { status: "queued", jobId: "release-job" };
+    if (name === "extract_url_status") return { status: "done", result: { artifact: { artifactId: "schedule-artifact" } } };
+    if (name === "report_artifact_read") return { artifactId: "schedule-artifact", text: fact };
+    return other(name, ...args);
+  };
+  const fixture = lifecycleFixture({ at, mcp, mail: false, discretionaryReviews: true });
+  const report = fields => call("report_discretionary_review", fields);
+  const first = { disposition: "decide", nextStep: firstPick, message: firstPick, eventKey: "release-before-2029", evidenceId: "source" };
+  fixture.script.push(call("extract_url", { url }, "request"),
+    call("extract_url_status", { jobId: "release-job" }, "receipt"),
+    call("report_artifact_read", { artifactId: "schedule-artifact" }, "source"),
+    report({ ...first, verifiedFacts: ["Release 26 is supported through December 31, 2029."] }),
+    messages => {
+      assert.match(messages.at(-1).content, /Copy exact, nonsensitive facts/u);
+      return report({ ...first, message: firstPick + " " + fact, verifiedFacts: [fact] });
+    });
+  let loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.deepEqual(fixture.deliveries.map(item => item.text), [firstPick + " " + fact]);
+  const [previous] = (await fixture.read()).state.autonomy.discretionaryReviews;
+  assert.equal(previous.verifiedEvidence.url, url);
+  assert.deepEqual(previous.verifiedEvidence.excerpts, [fact]);
+
+  fixture.at += 120 * minute;
+  fixture.ownerArrival = fixture.at - 30 * minute;
+  fixture.script.push(messages => {
+    assert.ok(messages.some(entry => entry.content.includes(fact) && entry.content.includes("previous-wake:" + previous.slot)));
+    return report({ ...first, nextStep: secondPick, message: fact, evidenceId: "previous-wake:" + previous.slot,
+      eventKey: "release-through-december-2029", verifiedFacts: [fact] });
+  });
+  loop = await fixture.restart();
+  await loop.tick();
+  await fixture.background;
+  await loop.tick();
+  assert.equal(fixture.script.length, 0);
+  assert.equal(fixture.deliveries.at(-1).text, secondPick + "\n\n" + fact);
+});
+
+test("the rundown covers a calendar move for watches and wakes, and the next version earns one alert", async () => {
+  const at = Date.parse("2026-12-01T16:05:00Z");
+  const initial = fresh();
+  const schedule = (serial, category, title, nextAt) => ({ id: gateFixtureId(serial), title,
+    category, enabled: true, instruction: "Report this event's new time.", firstAt: new Date(nextAt).toISOString(), nextAt, frequency: "once" });
+  initial.tasks.push(schedule(91, "briefing", "Morning rundown", at), schedule(92, "watch", "Launch watch", at + minute));
+  const mcp = fakeVault();
+  mcp.connections = async () => [{ provider: "google-calendar", connectionId: "calendar-id", status: "connected" }];
+  let updated = "2026-12-01T15:30:00Z";
+  let start = "2026-12-01T20:00:00Z";
+  let end = "2026-12-01T20:30:00Z";
+  const fallback = mcp.call.bind(mcp);
+  mcp.call = async (name, ...args) => name === "read_service_connection" ? {
+    events: [{ id: "launch-event", summary: "Launch review", start: { dateTime: start }, end: { dateTime: end }, updated }],
+  } : fallback(name, ...args);
+  const home = await household({ at, seed: state => Object.assign(state, initial), discretionaryReviews: true });
+  home.mcp.connections = mcp.connections;
+  const homeCall = home.mcp.call.bind(home.mcp);
+  home.mcp.call = (name, ...args) => name === "read_service_connection" ? mcp.call(name, ...args) : homeCall(name, ...args);
+  const scheduledRead = () => call("calendar_events", { from: "2026-12-01T16:00:00Z", to: "2026-12-02T03:00:00Z" }, "calendar");
+  const finish = (tool, expectedAlready, label) => messages => {
+    const calendar = JSON.parse(messages.at(-1).content);
+    const result = calendar.data ?? calendar;
+    const [event] = result.events;
+    assert.equal(event.calendarMoveAlreadyReported, expectedAlready, label);
+    return call(tool, tool === "report_discretionary_review"
+      ? { disposition: "look", message: "The launch time changed.", nextStep: "Move prep ahead.", evidenceId: "calendar",
+        eventKey: label, calendarMoveRefs: [event.calendarMoveRef] }
+      : label === "rundown" ? { disposition: "notice", message: "Nothing else needs you.", calendarMoveRefs: [event.calendarMoveRef] }
+        : { disposition: "notice", message: "The launch time changed.", eventKey: label,
+          evidence: [calendar.evidenceId], calendarMoveRefs: [event.calendarMoveRef] });
+  };
+  home.replies.push(scheduledRead(), finish("report_scheduled_result", false, "rundown"));
+  await home.worker.tick();
+  assert.match(home.sent[0], /Launch review moved to Tuesday at 1:00 PM/u);
+
+  home.time.now += minute;
+  home.replies.push(scheduledRead(), finish("report_scheduled_result", true, "separate watch key"));
+  await home.worker.tick();
+  assert.equal(home.sent.length, 1, "the watch stays quiet after the rundown");
+
+  home.replies.push(call("wake_calendar", {}, "calendar"), finish("report_discretionary_review", true, "separate daytime key"));
+  await home.worker.autonomyTick();
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await home.worker.autonomyTick();
+  assert.equal(home.sent.length, 1, "the next wake stays quiet after the rundown");
+
+  updated = "2026-12-01T17:30:00Z";
+  start = "2026-12-01T22:00:00Z";
+  end = "2026-12-01T22:30:00Z";
+  home.time.now += 120 * minute;
+  const s = await home.store.load();
+  s.state.tasks.push(schedule(93, "watch", "Launch watch", home.time.now), schedule(94, "watch", "Another watch", home.time.now + minute));
+  await home.store.save(s.state, s.revision);
+  home.replies.push(scheduledRead(), finish("report_scheduled_result", false, "the second move"));
+  await home.worker.tick();
+  assert.equal(home.sent[1], "Launch review moved to Tuesday at 3:00 PM.");
+  home.time.now += minute;
+  home.replies.push(scheduledRead(), finish("report_scheduled_result", true, "another key after the second move"));
+  await home.worker.tick();
+  home.replies.push(call("wake_calendar", {}, "calendar"), finish("report_discretionary_review", true, "the wake sees the second move"));
+  await home.worker.autonomyTick();
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await home.worker.autonomyTick();
+  assert.equal(home.sent.length, 2);
+  const { state } = await home.store.load();
+  assert.equal(state.autonomy.calendarMoveReceipts.length, 1);
+  assert.equal(state.autonomy.calendarMoveReceipts[0].start, Date.parse(start));
+});
+
+test("a rundown claim beats an in-flight wake and older Calendar versions cannot replace a later move", () => {
+  const state = fresh();
+  const at = { now: morning, zone };
+  const event = (start, revision) => calendarMove({ connectionId: "calendar", eventId: "meeting", title: "Launch review",
+    start: new Date(start).toISOString(), end: new Date(start + 30 * minute).toISOString(), updated: new Date(revision).toISOString() });
+  const first = event(morning + 60 * minute, morning - minute);
+  const next = event(morning + 120 * minute, morning);
+  assert.equal(submit(state, { kind: "look", message: "Launch review moved.", calendarMoves: [first],
+    key: eventKey("a model-generated key") }, at), true);
+  assert.deepEqual(claimCalendarMoves(state, [first], morning), [first], "the rundown reserves the move before attempting transport");
+  assert.deepEqual(release(state, at), [], "a wake that queued earlier cannot send the same move");
+  assert.deepEqual(claimCalendarMoves(state, [next], morning + minute), [next]);
+  assert.deepEqual(claimCalendarMoves(state, [first], morning + 2 * minute), [], "an older read cannot replace a newer claim");
+  const movedBack = event(first.start, morning + 3 * minute);
+  assert.deepEqual(claimCalendarMoves(state, [movedBack], morning + 3 * minute), [movedBack], "moving back is a new version");
+  assert.deepEqual(claimCalendarMoves(state, [movedBack], morning + 4 * minute), [], "an uncertain send still holds the reservation");
 });

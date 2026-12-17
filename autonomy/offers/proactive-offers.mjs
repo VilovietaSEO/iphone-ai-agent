@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { commitmentRevision } from "../on-time.mjs";
 import { durableTextIsSafe } from "../../durable-memory/check-durable-text.mjs";
 
 const phrase = max => z.string().trim().min(1).max(max).refine(durableTextIsSafe);
@@ -28,6 +29,8 @@ export const offerProposalSchema = z.strictObject({
 
 export const offerCandidateSchema = offerProposalSchema.omit({ evidence: true }).extend({
   sources: z.array(sourceSchema).min(1).max(2),
+  recommendation: phrase(280).optional(),
+  commitment: commitmentRevision.optional(),
 });
 export const offerRecordSchema = offerCandidateSchema.extend({
   id: z.uuid(), key: fingerprint, createdAt: time, expiresAt: time,
@@ -120,10 +123,15 @@ export const offersFor = (state, ids) => ids.flatMap(id => {
 });
 
 export function renderOfferText(offers) {
-  const lead = offers.map(offer => `${offer.whyNow.replace(/[.!?]+$/u, "")}. I can ${offer.deliverable.replace(/[.!?]+$/u, "")}.`);
+  const sentence = text => /[.!?]$/u.test(text) ? text : `${text}.`;
+  const lead = offers.map(offer => [
+    offer.recommendation && sentence(offer.recommendation),
+    sentence(offer.whyNow),
+    sentence(`I can ${offer.deliverable}`),
+  ].filter(Boolean).join(" "));
   return offers.length > 1
     ? lead.map((line, index) => `${index + 1}. ${line}`).join("\n\n") + '\n\nReply “Start 1” or “Start 2”. To dismiss one, reply “Hide” with its number.'
-    : lead[0] + '\n\nReply “Start” or “Hide”.';
+    : offers[0].recommendation ? lead[0] : lead[0] + '\n\nReply “Start” or “Hide”.';
 }
 
 export async function readOfferSources(mcp, offer, signal) {

@@ -1,16 +1,18 @@
 import { rundownUnderCleanup, workUnderCleanup } from "../privacy/reviewed-work-cleanup.mjs";
+import { calendarMoveRef, claimCalendarMoves, withCalendarMoves } from "./calendar-delivery.mjs";
+import { currentWakeCommitment } from "./wake-context.mjs";
 import { addOffers, offersFor, readOfferSources, renderOfferText } from "./offers/proactive-offers.mjs";
 import { randomUUID } from "node:crypto";
 import { createCalendarReader } from "../capabilities/calendar/calendar-window.mjs";
 import { autonomyOf, calendarCoverageMs, liveInterests, settingsOf } from "./autonomy-state.mjs";
 import {
-  calendarAccountKey, calendarSourceKey, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
+  calendarAccountKey, calendarSourceKey, changeReply, debriefDue, decodeCalendarRead, dueReminders, dueReplies, looksLikeMeeting,
   meetingPhaseOpen, mergeCalendar, nudgeKey, nudged, openReplies, prepDue, replyLine, taskListNote,
   taskListPath, urgency,
 } from "./on-time.mjs";
 import { credentialFree } from "../packets/check-packet-usable.mjs";
 import {
-  assessOfferNotice, deliveryWindow, eventKey, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
+  assessOfferNotice, deliveryWindow, eventKey, inDeliveryWindow, isDeferredCheckIn, localDay, ownerSpoke, projectGateMeetings, release, reviewReceipt, rollUp,
   setUpkeepMeetings, settleGateDelivery, settleOffers, submit, takeRollup, noticeUnderCleanup, staleReviewNotice, staleReviewSubject, withdrawGateAdmissions,
 } from "./unprompted-text-gate.mjs";
 import { during } from "../ledger/create-ledger.mjs";
@@ -223,7 +225,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
                 guide: "Remind him that this person is waiting, in one or two short lines. Say what it would take to clear it. Do not scold, and do not repeat the wording of an earlier reminder." };
           const fallback = item.kind ? `${line}.` : `Still waiting on you: ${line}.`;
           const message = assistant.say ? await assistant.say(state, situation, fallback) : fallback;
-          submit(state, { kind: level === "now" ? "decide" : "look", message, key: nudgeKey(item), urgent: level === "now" }, context);
+          submit(state, { kind: level === "now" ? "decide" : "look", message, key: nudgeKey(item), urgent: level === "now" && item.kind !== "owed" }, context);
         } else {
           quiet.push(item.kind ? line : `Waiting on your reply: ${line}`);
         }
@@ -359,7 +361,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
           log("The calendar could not be read.");
         });
       }
-      if (calendar && leads.length) await remind(at, leads);
+      if (calendar && leads.length && inDeliveryWindow(at, zone, deliveryWindow(settings))) await remind(at, leads);
       if (settings.replyReminders && !cached.autonomy?.paused) nudgeReplies(at);
       await mirror(at);
     } finally {
@@ -397,6 +399,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     const reason = staleReviewNotice(state, item, { now: now(),
       observedOwnerAt: latestOwnerMessageAt() ?? 0, pendingOwnerMessages: hasPendingOwnerMessages() });
     if (!reason) return false;
+    if (item.offerIds) settleOffers(state, item.offerIds, "stale", "The review changed before the text went out.");
     const receipt = reviewReceipt(state, item);
     if (receipt) {
       Object.assign(receipt, { outcome: "skipped", reason });
@@ -462,6 +465,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     }
     const admittedAt = now();
     const previousGate = { ...state.autonomy?.gate };
+    const previousCalendarMoves = state.autonomy?.calendarMoveReceipts;
     const due = release(state, { now: admittedAt, zone,
       canReleaseOffer: item => !hasPendingOwnerMessages() && checkedOffers.has(item.id) });
     if (JSON.stringify(state.autonomy.gate) === before) return revision;
@@ -504,13 +508,17 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       changed = true;
     }
     withdrawGateAdmissions(admitted, { due, withdrawn, admittedAt, previous: previousGate });
+    if (due.some(item => item.calendarMoves?.length && withdrawn.has(item.id))) {
+      settled.autonomy.calendarMoveReceipts = previousCalendarMoves;
+      for (const item of due) if (!withdrawn.has(item.id)) claimCalendarMoves(settled, item.calendarMoves, admittedAt);
+    }
     return changed ? saveDeliverySettlement(settled, saved.revision, "Gated text") : saved.revision;
   }
 
   function fallbackDue(state, at) {
     const a = state.autonomy;
     const gate = a?.gate;
-    if (mail || a?.paused || rundownUnderCleanup(state) || !gate?.rollup?.length || state.tasks?.some(task => task.enabled && task.category === "briefing")) return false;
+    if (mail || a?.paused || rundownUnderCleanup(state) || !gate?.rollup?.some(line => !isDeferredCheckIn(line)) || state.tasks?.some(task => task.enabled && task.category === "briefing")) return false;
     const local = new Date(wallTime(at, zone));
     const day = local.toISOString().slice(0, 10);
     return local.getUTCHours() >= 8 && gate.rundownDay !== day && gate.rundownReceipt?.day !== day;
@@ -520,7 +528,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     await serial(async () => {
       const { state, revision } = await store.load();
       if (!fallbackDue(state, now())) return;
-      const lines = state.autonomy.gate.rollup;
+      const lines = state.autonomy.gate.rollup.filter(line => !isDeferredCheckIn(line));
       const listed = lines.map(line => "• " + line).join("\n");
       const body = assistant.say ? await assistant.say(state, { facts: lines,
         guide: "This is his rundown of what you handled since the last one. Keep every item on its own line and add nothing." }, listed) : listed;
@@ -657,7 +665,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
       }
       if (result.disposition && result.disposition !== "quiet" && result.message && credentialFree(result.message)) {
         submit(latest, { kind: result.disposition, message: result.message, key: eventKey(result.eventKey),
-          urgent: result.urgent === true, expiresAt: result.expiresAt ? Date.parse(result.expiresAt) : undefined,
+          urgent: result.disposition === "decide" && result.urgent === true, expiresAt: result.expiresAt ? Date.parse(result.expiresAt) : undefined,
           document: result.disposition === "prepared" ? result.document : undefined }, context);
       }
     }, { source: state, scheduleFailure: {
@@ -717,19 +725,47 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
           if (stillCompleted && !workUnderCleanup(state, "goal", cited.id)) receipt.completedGoal = cited;
           else Object.assign(receipt, { outcome: "incomplete", reason: "evidence_missing" });
         }
-        if (["look", "decide"].includes(result?.disposition) && result.message && result.eventKey && credentialFree(result.message)) {
-          const recentOwnerText = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0));
+        const followUp = result?.followUp;
+        const ownerMovedOn = (state.history ?? []).some(pair => pair.at > slot && pair.at > (starting.history.at(-1)?.at ?? 0)) ||
+          (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages();
+        const current = followUp && currentWakeCommitment(state, followUp);
+        if (current && !ownerMovedOn && at < expiresAt && result.disposition === "quiet" && result.reason === "already_handled") {
+          a.replies = changeReply(a.replies, { id: followUp.id, action: "done" }, at).replies;
+        }
+        const message = withCalendarMoves(result?.message, result?.calendarMoves ?? [], zone);
+        const calendarKey = result?.calendarMoves?.[0] && calendarMoveRef(result.calendarMoves[0]);
+        if (["look", "decide"].includes(result?.disposition) && message && (result.eventKey || calendarKey) && credentialFree(message)) {
           const staleSubject = staleReviewSubject(state, result.goalId, result.interestId, at);
           receipt.outcome = "skipped";
           if (at >= expiresAt) receipt.reason = "window_expired";
-          else if (recentOwnerText || (latestOwnerMessageAt() ?? 0) > ownerAtStart || hasPendingOwnerMessages()) receipt.reason = "new_owner_activity";
+          else if (ownerMovedOn) receipt.reason = "new_owner_activity";
+          else if (followUp && !current) receipt.reason = "already_handled";
           else if (staleSubject) receipt.reason = staleSubject;
           else if ((a.gate?.outbox?.length ?? 0) >= 12) receipt.reason = "queue_full";
-          else if (submit(state, { kind: result.disposition, message: result.message,
-            key: eventKey(result.eventKey), expiresAt, reviewSlot: slot, interestGoalId: result.goalId, interestId: result.interestId }, { now: at, zone })) {
-            receipt.outcome = "queued";
-            receipt.reason = "useful_finding";
-          } else receipt.reason = "already_sent";
+          else {
+            if (result.verifiedEvidence) receipt.verifiedEvidence = {
+              ...result.verifiedEvidence, privacyRevision: state.forgetSourceRevision,
+            };
+            const key = calendarKey ?? eventKey(followUp ? `commitment:${followUp.id}:${followUp.fingerprint}` : result.eventKey);
+            const alreadyQueued = a.gate?.outbox?.some(item => item.key === key);
+            const commitment = current && { id: current.id, updatedAt: current.updatedAt };
+            const [offer] = result.draftOffer && !a.gate?.keys?.some(item => item.key === key) && !alreadyQueued
+              ? addOffers(state, [{ ...result.draftOffer, ...(commitment ? { commitment } : {}) }], at) : [];
+            const queued = !alreadyQueued && submit(state, { kind: result.disposition, key,
+              message: offer ? renderOfferText([offer]) : message, calendarMoves: result.calendarMoves,
+              expiresAt: offer ? Math.min(expiresAt, offer.expiresAt) : expiresAt,
+              reviewSlot: slot, interestGoalId: result.goalId, interestId: result.interestId,
+              ...(offer ? { offerIds: [offer.id] } : {}),
+              ...(commitment ? { commitment } : {}),
+            }, { now: at, zone });
+            if (queued) {
+              receipt.outcome = "queued";
+              receipt.reason = "useful_finding";
+            } else {
+              receipt.reason = "already_sent";
+              if (offer) settleOffers(state, [offer.id], "stale", "This change was already queued or sent.");
+            }
+          }
         }
       }
       await saveCached(state, revision);
@@ -825,7 +861,7 @@ export function attachBackgroundLoop({ store, serial, assistant, deliver, mail =
     ownerSpoke: (state, at) => ownerSpoke(state, { now: now(), zone, at }),
     propose: (state, item) => submit(state, item, { now: now(), zone }),
     rundown(state, body) {
-      const lines = takeRollup(state, { now: now(), zone });
+      const lines = takeRollup(state, { now: now(), zone, reviewed: true });
       return lines.length ? `${body}\nHandled since the last rundown:\n${lines.map(line => "• " + line).join("\n")}` : body;
     },
     async tick() {

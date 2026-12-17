@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomically } from "../memory/write-file-atomically.mjs";
-import { draftOutcomes, draftRecord, autonomyOf, liveInterests, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
+import { draftOutcomes, draftRecord, autonomyOf, liveInterests, maxDailyCheckIns, modelName, settingsOf, settingsSchema, skillName } from "./autonomy-state.mjs";
 import { attachBackgroundLoop } from "./background-loop.mjs";
 import { goalCompletedForReview, goalReady, goalRevision, goalStatus, openGoals } from "./goals/goal.mjs";
 import { stepLimits } from "./goals/goal-pace.mjs";
@@ -136,7 +136,7 @@ const upkeepReport = z.strictObject({
   message: z.string().trim().min(1).max(900).optional().describe("The one text for Alex, in your voice. Omit when quiet."),
   eventKey: z.string().trim().min(1).max(200).optional().describe("Stable item ID plus the material change. Reuse it while the same issue persists."),
   evidence: z.array(z.string().min(1).max(160)).max(8).optional(),
-  urgent: z.boolean().optional(),
+  urgent: z.boolean().optional().describe("Only with decide, for a verified blocker that needs the owner before the next brief."),
   handled: z.array(z.string().trim().min(3).max(160)).max(6).optional().describe("Things you changed or prepared, one short line each, for the morning rundown: a CRM record added or corrected, a draft saved, a task added, a fact saved. Never something you only checked or read. Leave it out when you changed nothing."),
   document: z.strictObject({
     title: z.string().trim().min(1).max(100), markdown: z.string().trim().min(1).max(8000),
@@ -147,6 +147,7 @@ const upkeepReport = z.strictObject({
 }).refine(value => value.disposition === "quiet" || (value.message && value.eventKey && value.evidence?.length),
   "A text needs a message, an event key and evidence IDs.");
 const settingsChange = settingsSchema.omit({ models: true, sitePermissions: true, sitePrograms: true, siteFolders: true, siteAccounts: true, agentFolders: true }).extend({
+  dailyTexts: z.int().min(0).max(maxDailyCheckIns).optional().describe("Daily limit for discretionary check-ins."),
   paused: z.boolean().optional().describe("True pauses sweeps, learning and self-edits. False resumes them."),
 });
 const skillModelChange = z.strictObject({
@@ -404,7 +405,7 @@ export function createAutonomy({ mcp, calendarReader, memoryPort, vault, complet
     const accepted = [...(gate.log ?? []), ...(rundown ? [rundown] : [])]
       .filter(item => item.deliveryOutcome === "accepted").map(item => item.deliveryAt ?? item.at);
     const counts = {
-      admittedToday: gate.day === today ? gate.sent ?? 0 : 0,
+      admittedToday: gate.day === today ? (gate.sent ?? 0) + (gate.prepared ?? 0) : 0,
       acceptedToday: accepted.filter(value => localDay(value, zone) === today).length,
       preparedAdmittedToday: gate.day === today ? gate.prepared ?? 0 : 0,
     };
@@ -776,7 +777,7 @@ export function createAutonomy({ mcp, calendarReader, memoryPort, vault, complet
         { name: "reply_track", schema: z.strictObject({
           who: z.string().trim().min(1).max(100).describe("Who is waiting."), about: z.string().trim().min(1).max(180).describe("What they are waiting for, in a few words."),
           level: z.enum(levels).describe("How much time matters. now: hours matter today. today: before the day ends. this_week: this week. whenever: nothing is lost by waiting."),
-          thread: z.string().trim().min(1).max(300).optional().describe("Where it lives: the account and thread ID, or a link."),
+          thread: z.string().trim().min(1).max(300).optional().describe("Where it lives. For a verified Gmail thread, use gmail:<connectionId>:<threadId> so a later review can check the same account and thread. Otherwise use the original link."),
           remindAt: iso.optional().describe("Only when Alex gave a time to be reminded."),
           draftSaved: z.boolean().optional().describe("True when a reply draft is saved in the thread.") }),
         description: "Record that someone is waiting on Alex's reply, or update one already recorded, with how much time matters. He is then reminded by level.",

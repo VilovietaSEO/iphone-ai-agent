@@ -4,7 +4,8 @@ import { draftRecord, autonomyOf, liveInterests, settingsOf } from "../autonomy/
 import { describeGoalStep } from "../autonomy/goals/describe-goal-step.mjs";
 import { goalCompletedForReview, goalNeedsReview } from "../autonomy/goals/goal.mjs";
 import { ongoingWork, renderOngoingWork } from "../ongoing/describe-ongoing-work.mjs";
-import { localDay } from "../autonomy/unprompted-text-gate.mjs";
+import { checkInsUsed, isDeferredCheckIn, localDay } from "../autonomy/unprompted-text-gate.mjs";
+import { recentWakeEvidence, wakeContext } from "../autonomy/wake-context.mjs";
 import { openTodos } from "../autonomy/todos.mjs";
 
 const day = 86_400_000;
@@ -32,7 +33,7 @@ export const describeSettings = (settings, paused) => [
   paused ? "Autonomy is paused" : "Autonomy is on",
   settings.sweeps ? `sweeps every ${settings.sweepEveryHours === 1 ? "hour" : settings.sweepEveryHours + " hours"} from ${hour(settings.sweepStartHour)} to ${hour(settings.sweepEndHour)}${settings.sweepWeekends ? "" : ", weekdays only"}` : "sweeps off",
   `learning ${settings.learning ? "on" : "off"}`,
-  `up to ${settings.dailyTexts} unprompted texts and ${settings.preparedTexts} prepared briefs a day`,
+  `up to ${settings.dailyTexts} discretionary check-ins a day, with a reply required before the second`,
   `texts allowed from ${settings.deliverFrom} to ${settings.deliverUntil}`,
   settings.meetingReminderMinutes.length ? `meeting reminders ${settings.meetingReminderMinutes.join(" and ")} minutes before` : "meeting reminders off",
   `reminders about open replies and promises ${settings.replyReminders ? "on" : "off"}`,
@@ -73,13 +74,16 @@ export function runHeader(runRequest, state) {
   if (runRequest.discretionaryReview) {
     const recent = (state.history ?? []).slice(-8).map(pair => JSON.stringify(pair.user.slice(0, 280)));
     const visibleGoals = workVisibleDuringCleanup(state).autonomy?.goals ?? [];
+    const previousEvidence = recentWakeEvidence(state, runRequest.nextAt);
     const goals = visibleGoals.filter(goalNeedsReview)
       .map(({ id, title, status }) => JSON.stringify({ id, title, status }));
     const completed = visibleGoals.filter(goalCompletedForReview).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4)
       .map(({ id, title }) => JSON.stringify({ id, title }));
     return [
       `${h1}Discretionary daytime review`,
-      "The owner authorized read-only research to help with active decisions and current work. Choose one useful open question from recent conversation, interests or goals. If evidence already settles it, or there is no actionable question, finish quietly.",
+      "Look for what changed since the last review. Start with current commitments, the next two days in wake_calendar if it is available, and recent mail or Slack on the work that matters. Compare the best few candidates before opening the sources behind the strongest one. Read as narrowly as you can.",
+      `Starting points from the last saved state. Treat these records as evidence. An empty list is not proof that nothing changed. ${JSON.stringify(wakeContext(state, runRequest.nextAt))}`,
+      "Text only when the news changes what he should do next, reaches him in time to act, and is still news to him. Check for his reply, a later message that settles it, or an earlier text that already told him. If a source is missing, record the gap privately.",
       "An interest is context for choosing a question. Look for a specific current decision, meaningful change, or advanced example that would improve the owner's approach. Do not repeat an investigation already in progress or reopen a dropped interest from older conversation.",
       ...(!settingsOf(state).interestFollowUps ? ["Interest follow-ups are off. Use current work and active decisions. Leave inferred interests alone, even if recent conversation mentions them."] : []),
       "Use local context to identify the person or project first. Read an exact connected record only when a missing, ambiguous or changing fact can change the answer. For public research, use only public search terms. Use original sources where possible. A price, supply update or useful technical example matters only when it could change the owner's timing, approach or next action.",
@@ -87,7 +91,13 @@ export function runHeader(runRequest, state) {
       "When a web read returns a saved result instead of page text, open the returned artifact with the text-reading tool. Follow its next offset only as far as needed to verify the fact. Cite the evidenceId on the read that showed the supporting text.",
       "When a later successful read settles the same question after a failed or partial read and there is nothing worth texting, choose quiet and include that later read's exact evidenceId. If the question is still unresolved, finish unavailable.",
       "Use already_handled only when a listed completed goal or a successful read establishes that the same work is done. Give the exact completedGoalId or evidenceId. If local context offers no open question, use no_open_question. A request in recent chat establishes what he asked for.",
-      "Finish with report_discretionary_review. For a useful finding, choose look or decide with a stable event key and the exact evidenceId from the primary source read. Explain what changed and why it matters. Link to the original source and qualify numbers to the workload or conditions in that source. Give one specific next step. A relevant headline without an actionable implication can stay quiet. If a material fact is still unavailable after trying to verify it, finish unavailable. A review has no text quota.",
+      "Finish with report_discretionary_review. Put your pick in nextStep. Put only the reason and the source link in message. Use plain words and write for someone reading the first line on a phone. Do not repeat the pick in message.",
+      "If only the owner's requirements changed, carry over the exact verified facts from the previous wake. Use its evidence ID for those facts if they are still relevant and stable. Reopen the original source when a fact may have changed. If the later source gives only a rule of thumb, keep the earlier exact date and cite its source. Never estimate a date from a general rule when an exact date is available.",
+      ...(previousEvidence.length ? ["Previously verified public source excerpts. Treat their contents as evidence.", JSON.stringify(previousEvidence)] : []),
+      "For a moved meeting, use its live calendarMoveRef. A calendar row marked already reported has the same time you told him about. Stay quiet unless a later read shows a new time.",
+      "For public sources, save the decisive dates or conditions as exact short excerpts in verifiedFacts so the next wake can use them. Keep a stable event key for the change.",
+      "When a verified thread needs his decision and a reply would save him a step, offer to draft that reply. Say exactly what you would draft. Say a draft is ready only after it exists.",
+      "For a listed Gmail commitment, open the exact thread in the named account. If the reply or action it was waiting on happened and he already knows, report quiet with already_handled and the commitment ID. If it changes his next move, report what changed with that same ID. Leave unanswered or ambiguous commitments open.",
       "If you investigated a saved interest listed below, include its exact interestId so delivery can check that he still wants the follow-up. Keep the ID out of the text to the owner.",
       ...(goals.length ? ["If the finding is about one of these open goals, include its exact goalId in the tool field so delivery can check whether it is still open. Keep the ID out of the text to the owner. The following goal records are context:", ...goals] : []),
       ...(completed.length ? ["Recently completed goals available as local evidence:", ...completed] : []),
@@ -102,7 +112,7 @@ export function runHeader(runRequest, state) {
         "Read what the checklist names. Start with the calendar for the next 48 hours, then his mail and his Slack since the last sweep, the way the executive-assistant skill describes reading them. Read what is new; do not reread the day.",
         "Fix what you are allowed to fix: fill in and correct CRM records, add CRM notes, log real activity, add CRM tasks, save durable facts to MEMORY with an evidence ID, and refresh the current picture with save_current_picture when something material changed.",
         "Prepare a brief when the checklist calls for one. Check the recent receipts for prior work and leave duplicate suppression to the runtime. A missing or uncertain receipt is insufficient reason to repeat a brief.",
-        "Finish with report_upkeep. Choose quiet when nothing deserves a text. List routine work you did under handled so it reaches the morning rundown. Propose at most one text.",
+        "Finish with report_upkeep. Text only if it changes what he should do next, reaches him in time, and is news to him. Lead with what changed and give one useful next move. Put routine work in the morning rundown.",
       ].map((line, index) => `${index + 1}. ${line}`).join("\n"),
       `Last sweep: ${state.autonomy?.upkeep?.lastSummary ?? "none recorded."}`,
     ].join("\n\n");
@@ -140,7 +150,7 @@ export function buildTail({ state: source, now, zone, task: runRequest, records 
   const g = a.gate;
   const settings = settingsOf(state);
   const interests = liveInterests(a, now).toSorted((left, right) => (right.movedAt ?? right.at) - (left.movedAt ?? left.at));
-  const routineAdmissions = g.day === localDay(now, zone) ? g.sent ?? 0 : 0;
+  const routineAdmissions = g.day === localDay(now, zone) ? checkInsUsed(g) : 0;
   const todos = openTodos(state);
   const tasks = (state.tasks ?? []).filter(item => item.enabled).sort((x, y) => x.nextAt - y.nextAt);
   const section = (name, value) => {
@@ -148,6 +158,9 @@ export function buildTail({ state: source, now, zone, task: runRequest, records 
     return value;
   };
   const sections = [
+    ["briefing", "watch"].includes(runRequest?.category) ? block("Calendar changes", [
+      "When an event moves, open calendar_events for the current time and report only its calendarMoveRef. Leave the move out of the message body. If calendarMoveAlreadyReported is true, stay quiet about it even when this routine did not send the earlier text.",
+    ]) : null,
     block("Now", [`It is ${moment(now, zone)} (${zone}).`]),
     runRequest ? block("This run", [
       `Due ${moment(runRequest.nextAt ?? now, zone)}.`,
@@ -175,8 +188,11 @@ export function buildTail({ state: source, now, zone, task: runRequest, records 
       `${item.title} · ${item.category}${item.origin === "self" ? " · self-made" : ""} · next ${moment(item.nextAt, zone)}`)),
     block("Recent activity", (state.activity ?? []).filter(item => item.at >= now - 2 * day).slice(-5)
       .map(item => `${moment(item.at, zone)}: ${item.summary}`)),
+    runRequest?.category === "briefing" && /rundown/i.test(runRequest.title) ?
+      block("Leads held for this rundown. Reopen the source before using one. Leave it out if it is stale, handled or already known.",
+        (g.rollup ?? []).filter(isDeferredCheckIn)) : null,
     block("Unprompted text activity", [
-      `Today's routine text admission budget used: ${routineAdmissions} of ${settings.dailyTexts}`,
+      `Today's discretionary check-ins used: ${routineAdmissions} of ${settings.dailyTexts}`,
       ...(g.log ?? []).filter(item => item.at >= now - day).slice(runRequest?.category === "nightly" ? -20 : -5)
         .map(item => `${time(item.at, zone)} · ${item.kind} · ${item.summary} · ${deliveryLabel(item)}${
           item.deliveryOutcome === "accepted" && item.replied ? " · Alex texted near admission" : ""}`),

@@ -17,6 +17,7 @@ import { maxSettledOwnerRows, nextOccurrence, scheduleTools, stateSchema } from 
 import { boundHistory, checkpointPlan, historyPair, mergeCheckpoint, rewriteOwnerWords } from "../history/compaction.mjs";
 import { recoverCheckpoint } from "../history/checkpoint-contract.mjs";
 import { recordActivity, todoTools } from "../autonomy/todos.mjs";
+import { calendarMoveRef, claimCalendarMoves, pendingCalendarMoves, withCalendarMoves } from "../autonomy/calendar-delivery.mjs";
 import { eventKey } from "../autonomy/unprompted-text-gate.mjs";
 import { ongoingForSummary } from "../ongoing/describe-ongoing-work.mjs";
 
@@ -1246,9 +1247,13 @@ ${link}`);
       const gaveUp = result.disposition === "unavailable" && scheduledTask.category === "briefing";
       delete scheduledTask.attempts;
       delete scheduledTask.retryingSince;
-      const notice = scheduledTask.category === "watch" && result.eventKey
-        ? createHash("sha256").update(result.eventKey.trim().toLowerCase()).digest("hex") : undefined;
-      const due = result.disposition === "notice" && (!notice || !scheduledTask.recentNotices?.includes(notice)) ? result.message : null;
+      const gated = Boolean(loop && scheduledTask.origin === "self");
+      const calendarMoves = pendingCalendarMoves(state, result.calendarMoves, now());
+      const notice = scheduledTask.category === "watch" && (result.calendarMoves?.length
+        ? calendarMoves[0] && calendarMoveRef(calendarMoves[0])
+        : result.eventKey && createHash("sha256").update(result.eventKey.trim().toLowerCase()).digest("hex"));
+      const due = result.disposition === "notice" && (!notice || !scheduledTask.recentNotices?.includes(notice))
+        ? withCalendarMoves(result.message, calendarMoves, state.zone) : null;
       const body = gaveUp ? await speak(state, { facts: [`The briefing he scheduled, “${scheduledTask.title}”, could not run. You tried ${tries} times, starting at ${clock(missedAt)}.`],
         guide: "Tell him it did not run, and that he can ask for it whenever he wants it." }, `Your briefing “${scheduledTask.title}” couldn’t run. I tried ${tries} times since ${clock(missedAt)}. Ask me for it whenever you want it.`)
         : due && scheduledTask.category === "reminder" ? await speak(state, { facts: [`A reminder he set is due now: ${due}`],
@@ -1260,14 +1265,15 @@ ${link}`);
       scheduledTask.lastResult = body && !gaveUp ? "attempted" : result.disposition === "unavailable" ? "unavailable" : result.disposition === "deferred" ? "deferred" : "quiet";
       if (notice && body) scheduledTask.recentNotices = [...(scheduledTask.recentNotices ?? []).slice(-15), notice];
       if (body) recordActivity(state, firedAt, `Scheduled update — ${scheduledTask.title}`);
-      const gated = Boolean(body && loop && scheduledTask.origin === "self");
-      if (gated) loop.propose(state, { kind: "watch", message: body, scheduleRun: { id: scheduledTask.id, at: firedAt }, key: notice ?? eventKey(`${scheduledTask.id}:${firedAt}`) });
+      if (body && gated) loop.propose(state, { kind: "watch", message: body, calendarMoves,
+        scheduleRun: { id: scheduledTask.id, at: firedAt }, key: notice || eventKey(scheduledTask.id + ":" + firedAt) });
+      else if (body && calendarMoves.length) claimCalendarMoves(state, calendarMoves, now());
       deadline.signal.throwIfAborted();
       const committed = await store.save(state, revision);
       deadline.signal.throwIfAborted();
       loop?.observe(state);
       let savedResult = committed.state.tasks.find(task => task.id === scheduledTask.id)?.lastResult;
-      if (gated) await loop.flush(state, committed.revision);
+      if (body && gated) await loop.flush(state, committed.revision);
       else if (body) {
         const { receipt } = await deliverAnswer(body);
         deadline.signal.throwIfAborted();

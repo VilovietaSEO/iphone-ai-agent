@@ -1,6 +1,6 @@
 import { workUnderCleanup } from "../../privacy/reviewed-work-cleanup.mjs";
-import { wallTime } from "../schedules.mjs";
-import { goalDelivery, goalOutcome, goalReady, goalRevision, goalStatus } from "./goal.mjs";
+import { inDeliveryWindow } from "../unprompted-text-gate.mjs";
+import { askedFor, goalDelivery, goalOutcome, goalReady, goalRevision, goalStatus } from "./goal.mjs";
 
 export function createGoalDelivery({ store, serial, work, gate, zone, now, log, limits, saveCached, dispatchText, saveDeliverySettlement,
   hasPendingOwnerMessages = () => false }) {
@@ -33,16 +33,12 @@ export function createGoalDelivery({ store, serial, work, gate, zone, now, log, 
 
 async function deliver() {
   const context = gate();
-  const local = new Date(wallTime(context.now, zone));
-  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
-  const open = context.window.start < context.window.end ? minutes >= context.window.start && minutes < context.window.end
-    : minutes >= context.window.start || minutes < context.window.end;
-  if (!open) return;
-  await deliverUpdates().catch(() => log("A goal update could not be delivered."));
+  const open = inDeliveryWindow(context.now, zone, context.window);
+  if (open) await deliverUpdates().catch(() => log("A goal update could not be delivered."));
   await serial(async () => {
     const { state, revision } = await store.load();
     if (state.autonomy?.paused || hasPendingOwnerMessages()) return;
-    const ready = (state.autonomy?.goals ?? []).filter(goal => goalReady(goal) && !workUnderCleanup(state, "goal", goal.id));
+    const ready = (state.autonomy?.goals ?? []).filter(goal => goalReady(goal) && (open || askedFor(goal)) && !workUnderCleanup(state, "goal", goal.id));
     for (const id of attachmentRetryAt.keys()) {
       if (!ready.some(goal => goal.id === id)) attachmentRetryAt.delete(id);
     }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Daytime check-ins lead with a recommendation, carry verified findings into the next wake, and send at most two texts a day. The second waits for your reply. The morning rundown, requested results, and blockers have separate delivery rules.
+- A meeting time already reported in the rundown, a watch, or a wake stays quiet until the meeting moves again.
+
 ## [0.40.18] - 2026-12-16
 
 ### Added
